@@ -1,4 +1,4 @@
-// Protocol smoke test for the private server. Plays the client side of the documented flow:
+﻿// Protocol smoke test for the private server. Plays the client side of the documented flow:
 //   HTTP /email/login -> TCP CS_Login -> startup requests -> inventory/gacha/dorm requests -> reconnect.
 // It never touches the user's game client. Test account credentials come from args/env, never hardcoded secrets.
 //
@@ -805,6 +805,40 @@ if (scenario is "all" or "lobbyroom")
 // Each check pins a bug that was fixed after a player report; it must fail on the code before the fix.
 if (scenario is "all" or "regress")
 {
+    // R-35 (2026-11-28, players) OA-1-9 (stage 34009) forces doll 1075 (preset 107510023) on point 1572897: every unit of the player vanished.
+    {
+        int PlayerUnits(SC_StageInto? into)
+        {
+            int units = 0;
+            foreach (var camp in into?.Stage?.Camps ?? [])
+            {
+                var r = new CodedInputStream(camp.ToByteArray());
+                int side = 0, count = 0;
+                uint tag;
+                while ((tag = r.ReadTag()) != 0)
+                {
+                    if (tag >> 3 == 1 && (tag & 7) == 0) side = r.ReadEnum();
+                    else if (tag >> 3 == 2 && (tag & 7) == 2) { r.ReadBytes(); count++; }
+                    else r.SkipLastField();
+                }
+                if (side == 1) units += count;
+            }
+            return units;
+        }
+        main.Send(new CS_StageStart { StcStageId = 34009 });
+        main.ReadFor(TimeSpan.FromSeconds(3));
+        main.Send(new CS_StageInto { Guns = { [1703969u] = 1017u, [1638433u] = 1008u, [1572897u] = 107510023u } });
+        var r33a = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_StageInto>().FirstOrDefault();
+        Check("regress R-35: OA-1-9 keeps the player's units next to the forced one (preset id sent)", PlayerUnits(r33a) >= 3, $"units={PlayerUnits(r33a)}");
+        main.Send(new CS_StageStart { StcStageId = 34009 });
+        main.ReadFor(TimeSpan.FromSeconds(3));
+        main.Send(new CS_StageInto { Guns = { [1703969u] = 1017u, [1638433u] = 1008u, [1572897u] = 1075u } });
+        var r33b = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_StageInto>().FirstOrDefault();
+        Check("regress R-35: OA-1-9 keeps the player's units next to the forced one (doll id sent)", PlayerUnits(r33b) >= 3, $"units={PlayerUnits(r33b)}");
+        main.Send(new CS_StageExit());
+        main.ReadFor(TimeSpan.FromSeconds(1));
+    }
+
     main.Send(new CS_Chat { Uid = 1, Message = "/inventory addall gun" });
     main.ReadFor(TimeSpan.FromSeconds(4));
     // R-33 (2026-11-26, players) the MOD costume on the base doll was refused with 10114: ClothesData 1108400 is owned by 1084 and also lists 1009 (col 40)
