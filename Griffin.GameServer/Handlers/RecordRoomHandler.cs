@@ -10,8 +10,8 @@ namespace Griffin.GameServer.Handlers
 {
     /// <summary>
     /// The archive center ("record room"). Each story (<c>InformationDetailCsData</c> col 2) has details numbered by col 3; a detail id is
-    /// story * 100 + number. Unlocking detail N spends col 8 (an archive item) and needs detail N-1 already unlocked; the reward of the details unlocked
-    /// since the last claim (col 9) is paid by <c>RecordRoomGetDetailReward</c>. The client keeps "last unlocked number" and "reward taken" per story
+    /// story * 100 + number. Unlocking detail N spends col 9 (an archive item, e.g. 8138:1; col 8 is the effect name "Electron") and needs detail N-1 already unlocked; the reward of the details unlocked
+    /// since the last claim (col 10) is paid by <c>RecordRoomGetDetailReward</c>. The client keeps "last unlocked number" and "reward taken" per story
     /// (and resets "reward taken" at every unlock). ASSUMPTION A-29: this is how the client treats those fields (read in <c>OCLBJJHACOD</c>).
     /// </summary>
     public sealed class RecordRoomHandler(ITableService tableService, IAccountStateService accountState, IItemUseService itemUse, IRewardService rewardService) : RecordRoomHandlerBase
@@ -62,7 +62,7 @@ namespace Griffin.GameServer.Handlers
                 }
 
                 List<IMessage> messages = [];
-                Dictionary<uint, int> cost = TableFields.Map(row, 8).Where(p => p.Value > 0).ToDictionary(p => p.Key, p => (int)p.Value);
+                Dictionary<uint, int> cost = TableFields.Map(row, 9).Where(p => p.Value > 0).ToDictionary(p => p.Key, p => (int)p.Value);
                 if (cost.Count > 0 && !itemUse.Spend(uid, cost, messages))
                 {
                     connection.Refuse(MsgId.MsgCsRecordRoomUnLockDetail, HNINDAOJCKP.ItemNotEnough);
@@ -100,7 +100,7 @@ namespace Griffin.GameServer.Handlers
 
                 List<IMessage> messages = [];
                 foreach (IMessage row in Details().Where(r => TableFields.U(r, 2) == request.StoryId && TableFields.U(r, 3) > state.Claimed && TableFields.U(r, 3) <= state.Detail))
-                    foreach ((uint item, uint count) in TableFields.Map(row, 9))
+                    foreach ((uint item, uint count) in TableFields.Map(row, 10))
                         rewardService.Grant(uid, item, (int)count, messages);
 
                 state.Claimed = state.Detail;
