@@ -2629,12 +2629,13 @@ message ButtgamePropData {
   uint32 NLHNEDAJMAD = 1;
   LanguageStringData KIDFPJJOJMK = 2;
   string KAEFKFFGKHG = 3;
-  string ECCCIBOPNOG = 4;
-  LanguageStringData GHMGJJCMFIB = 5;
-  LanguageStringData GLPHLIJAGKG = 6;
-  int32 basic_value = 7;
-  int32 GGEEMKOEKPM = 8;
-  uint32 COPDAOCJFPH = 9;
+  uint32 prop_type = 4;
+  string ECCCIBOPNOG = 5;
+  LanguageStringData GHMGJJCMFIB = 6;
+  LanguageStringData GLPHLIJAGKG = 7;
+  int32 basic_value = 8;
+  int32 GGEEMKOEKPM = 9;
+  uint32 COPDAOCJFPH = 10;
 }
 
 message ButtgameTaskByTaskGroupData {
@@ -9212,13 +9213,13 @@ message InformationDetailCsData {
   uint32 group_id = 2;
   uint32 sort = 3;
   LanguageStringData title = 4;
-  LanguageStringData text = 5;
-  LanguageStringData type_name = 6;
-  string type = 7;
-  map<uint32, uint32> unlock_item = 8;
-  map<uint32, uint32> reward = 9;
-  uint32 stage_id = 10;
-  uint32 icon = 11;
+  LanguageStringData text = 6;
+  LanguageStringData type_name = 7;
+  string type = 8;
+  map<uint32, uint32> unlock_item = 9;
+  map<uint32, uint32> reward = 10;
+  uint32 stage_id = 11;
+  uint32 icon = 12;
 }
 
 message InformationDetailData {

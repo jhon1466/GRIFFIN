@@ -805,6 +805,25 @@ if (scenario is "all" or "lobbyroom")
 // Each check pins a bug that was fixed after a player report; it must fail on the code before the fix.
 if (scenario is "all" or "regress")
 {
+    // R-36 (2026-11-28, players) unlocking an archive (record room) failed with "client data abnormal" and spent nothing: InformationDetailCsData
+    // gained a text column in tables 1214807 (cost 9, reward 10) and the server could not even load the table.
+    if (Environment.GetEnvironmentVariable("GRIFFIN_GM_TOKEN") is { Length: > 0 } r36Token)
+    {
+        httpClient.DefaultRequestHeaders.Remove("X-GM-Token");
+        httpClient.DefaultRequestHeaders.Add("X-GM-Token", r36Token);
+        string r36Acc = await httpClient.GetStringAsync($"{http}/api/gm/accounts?q={Uri.EscapeDataString(email)}");
+        var r36Uid = System.Text.RegularExpressions.Regex.Match(r36Acc, @"""uid""\s*:\s*(\d+)");
+        if (r36Uid.Success)
+            await httpClient.PostAsync($"{http}/api/gm/accounts/{r36Uid.Groups[1].Value}/items",
+                new StringContent("{\"itemId\":8102,\"count\":3}", System.Text.Encoding.UTF8, "application/json"));
+        main.ReadFor(TimeSpan.FromSeconds(2));
+        main.Send(new CS_RecordRoomUnLockDetail { DetailId = 100301 });
+        var r36 = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).ToList();
+        Check("regress R-36: an archive detail unlocks and spends its item (8102)",
+            r36.OfType<SC_RecordRoomUnLockDetail>().Any(d => d.DetailId == 100301) && r36.OfType<SC_Items>().Any(i => i.Items.TryGetValue(8102, out int left) && left == 2),
+            string.Join(',', r36.Select(m => m.GetType().Name)));
+    }
+
     // R-35 (2026-11-28, players) OA-1-9 (stage 34009) forces doll 1075 (preset 107510023) on point 1572897: every unit of the player vanished.
     {
         int PlayerUnits(SC_StageInto? into)
