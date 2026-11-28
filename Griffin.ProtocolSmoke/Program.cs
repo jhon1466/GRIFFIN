@@ -874,6 +874,18 @@ if (scenario is "all" or "regress")
         string.Join(",", r34Guns.Select(g => $"{g.Id}:{g.Preset}")));
     main.Send(new CS_StageExit());
     main.ReadFor(TimeSpan.FromSeconds(1));
+    // the same report names CA-1-8 (33607): its forced doll 1070 (preset 3360701) must come as a normal unit too
+    main.Send(new CS_StageStart { StcStageId = 33607 });
+    main.ReadFor(TimeSpan.FromSeconds(2));
+    main.Send(new CS_StageInto());
+    var r34b = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_StageInto>().FirstOrDefault();
+    var r34bGuns = (r34b?.Stage?.Camps ?? []).SelectMany(c => Nested(c.ToByteArray(), 6))
+        .Select(b => { try { return Gun.Parser.ParseFrom(b); } catch { return null; } }).Where(g => g is { Id: 1070 }).Select(g => g!).ToList();
+    Check("regress R-34: the forced unit of CA-1-8 is sent as a normal unit, not marked as preset",
+        r34bGuns.Any(g => g.Id == 1070) && r34bGuns.All(g => g.Preset == GunPresetType.None),
+        string.Join(",", r34bGuns.Select(g => $"{g.Id}:{g.Preset}")));
+    main.Send(new CS_StageExit());
+    main.ReadFor(TimeSpan.FromSeconds(1));
 
     // R-35 (2026-11-26, players) heroic mode: SC_StageInto lost the hero_chapter the client sent in CS_StageStart (the client gives it to its battle core)
     main.Send(new CS_StageStart { StcStageId = 33604, Other = new StageOther { HeroChapter = new GKAIDEKFIKC { LBCHINFNBCM = true, MIELBFDOBBE = 60, ChapterId = 1017 } } });
