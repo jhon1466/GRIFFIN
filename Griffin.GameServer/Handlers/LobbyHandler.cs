@@ -1540,8 +1540,7 @@ namespace Griffin.GameServer.Handlers
                 .ToHashSet();
             foreach (PlacedGun entry in roster.Where(gun => gun.GunId != 0 && gun.Costume != 0))
             {
-                if (!tableService.GetTable<ClothesData>().Any(clothes =>
-                    clothes.Id == entry.Costume && TableFields.U(clothes, 21) == entry.GunId))
+                if (!CostumeFit.Fits(tableService, entry.Costume, entry.GunId))
                     continue;
 
                 if (ownedCostumes.Add(entry.Costume))
@@ -1738,7 +1737,7 @@ namespace Griffin.GameServer.Handlers
                 uint uid = connection.Account.Uid;
                 lock (AccountLock.For(uid))
                 {
-                    if (request.GunId != 0 && tableService.GetTable<ClothesData>().Any(c => c.Id == request.CostumeId && TableFields.U(c, 21) == request.GunId))
+                    if (request.GunId != 0 && CostumeFit.Fits(tableService, request.CostumeId, request.GunId))
                     {
                         Dictionary<uint, uint> costumes = accountState.Get<Dictionary<uint, uint>>(uid, "dorm.costumes") ?? [];
                         costumes[request.GunId] = request.CostumeId;

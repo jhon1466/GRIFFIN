@@ -64,8 +64,7 @@ namespace Griffin.GameServer.Services
             if (packet.Message is CS_AdjutantSet adjutant
                 && connection.Account is not null
                 && adjutant.CostumeId != 0
-                && tableService.GetTable<ClothesData>().Any(clothes =>
-                    clothes.Id == adjutant.CostumeId && TableFields.U(clothes, 21) == adjutant.AdjutantId))
+                && CostumeFit.Fits(tableService, adjutant.CostumeId, adjutant.AdjutantId))
             {
                 uint uid = connection.Account.Uid;
                 if (!inventoryService.GetPlayerInventory<CostumeEntity>(uid).Any(costume => costume.CostumeId == adjutant.CostumeId))

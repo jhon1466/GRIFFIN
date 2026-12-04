@@ -1,4 +1,4 @@
-using Griffin.Common.Networking;
+﻿using Griffin.Common.Networking;
 using Griffin.Common.Proto;
 using Griffin.Common.Table;
 using Griffin.Common.Protocol;
@@ -66,7 +66,7 @@ namespace Griffin.GameServer.Handlers
                     continue;
 
                 uint dormCostume = tableService.GetTable<ClothesData>()
-                    .Where(c => TableFields.U(c, 21) == gun.GunId && ownedCostumes.Contains(c.Id) && !string.IsNullOrEmpty(TableFields.S(c, 29)))
+                    .Where(c => CostumeFit.Fits(tableService, c, gun.GunId) && ownedCostumes.Contains(c.Id) && !string.IsNullOrEmpty(TableFields.S(c, 29)))
                     .Select(c => c.Id).DefaultIfEmpty(0u).Min();
                 if (dormCostume == 0)
                     continue;
@@ -174,7 +174,7 @@ namespace Griffin.GameServer.Handlers
                 return;
             }
 
-            if (request.CostumeId != 0 && !tableService.GetTable<ClothesData>().Any(c => c.Id == request.CostumeId && TableFields.U(c, 21) == request.GunId))
+            if (request.CostumeId != 0 && !CostumeFit.Fits(tableService, request.CostumeId, request.GunId))
             {
                 connection.Refuse(MsgId.MsgCsDormSkinChange, HNINDAOJCKP.GunConfigNotExist);
                 return;

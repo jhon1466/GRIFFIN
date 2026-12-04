@@ -805,6 +805,25 @@ if (scenario is "all" or "lobbyroom")
 // Each check pins a bug that was fixed after a player report; it must fail on the code before the fix.
 if (scenario is "all" or "regress")
 {
+    // R-42 (2026-12-03, players) Colphne: Doppelgänger (1084) in Colphne's outfit 1100901 in the lounge: error 10114. Variants share outfits with
+    // their base doll (ClothesData column 40 = [1009, 1084]); the dormitory only accepted the owner of column 21.
+    if (Environment.GetEnvironmentVariable("GRIFFIN_GM_TOKEN") is { Length: > 0 } r42Token)
+    {
+        httpClient.DefaultRequestHeaders.Remove("X-GM-Token");
+        httpClient.DefaultRequestHeaders.Add("X-GM-Token", r42Token);
+        string r42Acc = await httpClient.GetStringAsync($"{http}/api/gm/accounts?q={Uri.EscapeDataString(email)}");
+        var r42Uid = System.Text.RegularExpressions.Regex.Match(r42Acc, @"""uid""\s*:\s*(\d+)");
+        if (r42Uid.Success)
+            await httpClient.PostAsync($"{http}/api/gm/accounts/{r42Uid.Groups[1].Value}/characters",
+                new StringContent("{\"gunId\":1084,\"level\":1}", System.Text.Encoding.UTF8, "application/json"));
+        main.ReadFor(TimeSpan.FromSeconds(2));
+        main.Send(new CS_DormSkinChange { GunId = 1084, CostumeId = 1100901 });
+        var r42 = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).ToList();
+        Check("regress R-42: a variant doll can wear its base doll's outfit in the lounge (1084 in 1100901)",
+            r42.OfType<SC_DormSkinChange>().Any(s => s.GunId == 1084 && s.CostumeId == 1100901) && !r42.OfType<SC_ReportError>().Any(),
+            string.Join(',', r42.Select(m => m.GetType().Name)));
+    }
+
     // R-41 (2026-12-03, players) the parts included with an outfit (PartsListData column 4 = 1, e.g. the vehicle 52040301 of 绀星绮愿 1105204)
     // stayed locked and the parts screen offered to buy them: owning the outfit must unlock them (index 14), also at the next login index.
     if (Environment.GetEnvironmentVariable("GRIFFIN_GM_TOKEN") is { Length: > 0 } r41Token)
@@ -835,7 +854,10 @@ if (scenario is "all" or "regress")
         main.Send(new CS_StageStart { StcStageId = 20111, Other = new StageOther { Mythic = new OKIBJBKOFAD { Level = 1, Floor = 1 } } });
         main.ReadFor(TimeSpan.FromSeconds(3));
         main.Send(new CS_StageResult { BattleResult = BattleResult.Win, Count = 1 });
+        // the first mythic win loads the mode's tables: the gap before the update can pass ReadFor's 500 ms between packets, so read on until the result
         var r40Win = main.ReadFor(TimeSpan.FromSeconds(6)).Select(p => p.Message).ToList();
+        for (int r40Try = 0; r40Try < 3 && !r40Win.OfType<SC_StageResult>().Any(); r40Try++)
+            r40Win.AddRange(main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message));
         Check("regress R-40: a won mythic battle sends the level update the client waits for (group 1, level 1, new pass)",
             r40Win.OfType<SC_SimCombatMythicUpdate>().Any(u => u.Floor == 1 && u.Level == 1 && u.Hard == 2),
             string.Join(',', r40Win.Select(m => m.GetType().Name)));
