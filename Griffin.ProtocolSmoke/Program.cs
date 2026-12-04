@@ -805,6 +805,48 @@ if (scenario is "all" or "lobbyroom")
 // Each check pins a bug that was fixed after a player report; it must fail on the code before the fix.
 if (scenario is "all" or "regress")
 {
+    // R-37 (2026-12-02, players) the doll's own affinity rewards (LoveSpecData: portrait frame at level 6, accessory skin at level 7) were never
+    // paid and, paid, they went to the bag: the frame stayed "未解锁" and the accessory skin locked. Raised with "upgrade directly" (free), the
+    // doll must announce them in collection indices 39 and 61, keep them there at the next index, and pay each level only once.
+    {
+        main.Send(new CS_Guns());
+        var r37Guns = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_Guns>().FirstOrDefault();
+        var r37Doll = r37Guns?.Guns.FirstOrDefault(g => g.Id is > 1000 and < 2000 && (g.Love is null || g.Love.KFIAKLNJHMB <= 1));
+        if (r37Doll is not null)
+        {
+            List<IMessage> raised = [];
+            for (int step = 0; step < 6; step++)
+            {
+                main.Send(new CS_LoveUpgradeDirectly { GunId = r37Doll.Id });
+                raised.AddRange(main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message));
+            }
+
+            uint reachedLevel = raised.OfType<SC_LoveUpgradeDirectly>().LastOrDefault()?.JLHFICPMAEI ?? 0;
+            var frames = raised.OfType<SC_AddIndex>().Where(a => a.Type == 39).Select(a => a.Id).ToList();
+            var modSkins = raised.OfType<SC_AddIndex>().Where(a => a.Type == 61).Select(a => a.Id).ToList();
+            Check("regress R-37: affinity level 6 and 7 announce the doll's portrait frame (index 39) and accessory skin (index 61)",
+                reachedLevel >= 7 && frames.Count == 1 && modSkins.Count == 1,
+                $"gun={r37Doll.Id} level={reachedLevel} frames=[{string.Join(',', frames)}] modskins=[{string.Join(',', modSkins)}]");
+
+            main.Send(new CS_Index());
+            var r37Index = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_Index>().FirstOrDefault();
+            Check("regress R-37: the frame and the accessory skin stay unlocked in the login index",
+                r37Index is not null && frames.Count == 1 && modSkins.Count == 1
+                && r37Index.Indices.TryGetValue(39, out var idx39) && idx39.Details.ContainsKey(frames[0])
+                && r37Index.Indices.TryGetValue(61, out var idx61) && idx61.Details.ContainsKey(modSkins[0]),
+                $"index39={(r37Index?.Indices.TryGetValue(39, out var a39) == true ? a39.Details.Count : -1)} index61={(r37Index?.Indices.TryGetValue(61, out var a61) == true ? a61.Details.Count : -1)}");
+
+            // reloading the guns runs the login backfill: nothing may be paid r37Again
+            main.Send(new CS_Guns());
+            var r37Again = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).ToList();
+            Check("regress R-37: reloading the guns pays no affinity reward a second time",
+                !r37Again.OfType<SC_AddIndex>().Any(a => a.Type is 39 or 61 && (frames.Contains(a.Id) || modSkins.Contains(a.Id))),
+                string.Join(',', r37Again.Select(m => m.GetType().Name).Distinct()));
+        }
+        else
+            Check("regress R-37: there is a doll without affinity to raise", false);
+    }
+
     // R-36 (2026-11-28, players) unlocking an archive (record room) failed with "client data abnormal" and spent nothing: InformationDetailCsData
     // gained a text column in tables 1214807 (cost 9, reward 10) and the server could not even load the table.
     if (Environment.GetEnvironmentVariable("GRIFFIN_GM_TOKEN") is { Length: > 0 } r36Token)

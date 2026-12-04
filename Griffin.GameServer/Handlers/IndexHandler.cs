@@ -742,14 +742,29 @@ namespace Griffin.GameServer.Handlers
                 if (item.Type == RewardService.CostumePartItemType && item.Count > 0)
                     scIndex.Indices[14].Details.TryAdd(item.ItemId, false);
 
+            // Collection items kept in the bag (avatars, titles, portrait frames, badges...: RewardService.CollectionItemTypes) belong to the index of
+            // their type; the hardcoded lists above only hold the starting ones, so a frame or title earned in game stayed locked (A-280).
+            // Accessory / weapon skins that an older server put in the bag as plain items (type 61 / 60) are registered the same way.
+            HashSet<uint> modSkinIds = tableService.GetTable<WeaponModSkinData>().Select(row => row.Id).ToHashSet();
+            HashSet<uint> weaponSkinIds = tableService.GetTable<WeaponSkinData>().Select(row => row.Id).ToHashSet();
             foreach (ItemEntity item in inventoryService.GetPlayerInventory<ItemEntity>(connection.Account.Uid))
             {
-                if (item.Type != 162)
-                {
+                if (item.Count <= 0)
                     continue;
-                }
 
-                scIndex.Indices[162u].Details[item.ItemId] = false;
+                uint type = item.Type switch
+                {
+                    _ when RewardService.IsCollectionItemType(item.Type) => (uint)item.Type,
+                    RewardService.WeaponModSkinItemType when modSkinIds.Contains(item.ItemId) => (uint)RewardService.WeaponModSkinItemType,
+                    60 when weaponSkinIds.Contains(item.ItemId) => 60u,
+                    _ => 0u,
+                };
+                if (type == 0)
+                    continue;
+
+                if (!scIndex.Indices.TryGetValue(type, out Griffin.Common.Proto.Index? collection))
+                    scIndex.Indices[type] = collection = new Griffin.Common.Proto.Index { Type = type };
+                collection.Details.TryAdd(item.ItemId, type is 60 or 61);
             }
 
             //connection.Send(2, scIndex);

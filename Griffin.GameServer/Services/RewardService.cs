@@ -114,6 +114,17 @@ namespace Griffin.GameServer.Services
                 return new GrantResult(true, Relate: itemId);
             }
 
+            // An accessory skin (WeaponModSkinData, ItemData type 61) is owned through collection index 61 (A-201): as a plain item it went to the
+            // bag and the accessory skin stayed locked (the affinity level 7 reward 涂装·狂猎魔犬, A-280).
+            if (tableService.GetTable<WeaponModSkinData>().Any(skin => skin.Id == itemId))
+            {
+                if (!account.WeaponModSkins.Any(skin => skin.WeaponModSkinId == itemId))
+                    inventoryService.Add(accountUid, new WeaponModSkinEntity { WeaponModSkinId = itemId });
+
+                messages.Add(new SC_AddIndex { Type = WeaponModSkinItemType, Id = itemId, Ts = 0 });
+                return new GrantResult(true, Relate: itemId);
+            }
+
             // Character outfits are ClothesData rows, not ordinary ItemData. Treating
             // them as generic items left index 13 unset, so the client showed a lock even
             // when the reward flow had announced the outfit and the equip handler accepted it.
@@ -170,6 +181,12 @@ namespace Griffin.GameServer.Services
                     messages.Add(new SC_Items { Items = { [itemId] = item.Count } });
             }
 
+            // Avatars, titles, portrait frames, badges, name cards, wallpapers...: the client unlocks them from the collection index of their
+            // ItemData type, not from the bag. Kept as an item (the login index is rebuilt from it) and announced in that index, otherwise the
+            // portrait frame of affinity level 6 (绘像框·稚拙涂鸦) stayed "未解锁" (A-280).
+            if (IsCollectionItemType(data.Type))
+                messages.Add(new SC_AddIndex { Type = (uint)data.Type, Id = itemId, Ts = 0 });
+
             return new GrantResult(true);
         }
 
@@ -197,6 +214,19 @@ namespace Griffin.GameServer.Services
         public const int CostumeItemType = 13;
 
         public const int CostumePartItemType = 14;
+
+        /// <summary>ItemData type of an accessory skin (WeaponModSkinData) and of its collection index.</summary>
+        public const int WeaponModSkinItemType = 61;
+
+        /// <summary>
+        /// ItemData types whose items the client reads from the collection index of the same number (SC_Index / SC_AddIndex), not from the bag:
+        /// 12 avatar, 36 badge, 37 title, 39 portrait frame, 40 name card, 41 theme, 133 wallpaper, 162 couple story, 171, 181, 201
+        /// (the types the official login index carries). Types with their own entity (13 outfit, 14 outfit part, 60 weapon skin, 61 accessory skin)
+        /// are handled before.
+        /// </summary>
+        public static readonly IReadOnlySet<int> CollectionItemTypes = new HashSet<int> { 12, 36, 37, 39, 40, 41, 133, 162, 171, 181, 201 };
+
+        public static bool IsCollectionItemType(int type) => CollectionItemTypes.Contains(type);
 
         private GrantResult GrantGun(uint uid, AccountEntity account, uint gunId, List<IMessage> messages)
         {

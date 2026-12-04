@@ -29,6 +29,14 @@ namespace Griffin.GameServer.Services
 
         /// <summary>Raises the level by one (the pending event is done) and pays the reward of the new level.</summary>
         void Advance(uint uid, GunEntity gun, List<IMessage> messages);
+
+        /// <summary>
+        /// Pays, once, everything the levels up to the doll's current level give: <c>LoveLevelData</c> column 7, the vow-start extras (level 5) and
+        /// the doll's own rewards (<c>LoveSpecData</c>: frame, accessory skin, title, weapon skin, avatar). Every path that raises the level calls it
+        /// and login calls it too; what was paid is remembered in the doll, so nothing is paid twice and nothing is skipped (A-280).
+        /// The caller saves the doll.
+        /// </summary>
+        void PayLevelRewards(uint uid, GunEntity gun, uint fromLevel, List<IMessage> messages);
     }
 
     public sealed class LoveService : ILoveService
@@ -36,14 +44,25 @@ namespace Griffin.GameServer.Services
         private const uint VowEvent = 9999;
         private readonly ITableService tableService;
         private readonly IRewardService rewardService;
+        private readonly ILoveBackfillService loveBackfill;
 
         /// <summary>The tables of the last service built: <see cref="PendingSuffix"/> serves the gun protos built outside a handler.</summary>
         private static ITableService? tables;
 
-        public LoveService(ITableService tableService, IRewardService rewardService)
+        /// <summary>Keys of <c>GunEntity.GunTalentConsume</c> (reserved range, never sent to the client): bit n = level n / spec n already paid.</summary>
+        public const uint LevelPaidKey = 0xFFFF0043;
+        public const uint SpecPaidKey = 0xFFFF0042;
+
+        /// <summary>Bit 0 of <see cref="LevelPaidKey"/>: the mask was initialised (levels reached before it existed count as paid).</summary>
+        private const uint MaskReady = 1;
+
+        private const uint VowLevel = 9;
+
+        public LoveService(ITableService tableService, IRewardService rewardService, ILoveBackfillService loveBackfill)
         {
             this.tableService = tableService;
             this.rewardService = rewardService;
+            this.loveBackfill = loveBackfill;
             tables = tableService;
         }
 
@@ -52,7 +71,7 @@ namespace Griffin.GameServer.Services
         /// shows a full bar with no event button after leaving the dormitory or losing the together-battle, and the affection is stuck (A-227).
         /// </summary>
         public static uint PendingSuffix(GunEntity gun) =>
-            tables is null ? 0 : new LoveService(tables, null!).Pending(gun)?.Suffix ?? 0;
+            tables is null ? 0 : new LoveService(tables, null!, null!).Pending(gun)?.Suffix ?? 0;
 
         public uint Cap => tableService.GetTable<LoveLevelData>().Where(l => TableFields.U(l, 2) > 0).Select(l => TableFields.U(l, 1)).DefaultIfEmpty(8u).Max();
 
@@ -85,15 +104,95 @@ namespace Griffin.GameServer.Services
         {
             uint level = gun.LoveLevel == 0 ? 1 : gun.LoveLevel;
             gun.LoveLevel = Math.Min(level + 1, Cap);
-            for (uint reached = level + 1; reached <= gun.LoveLevel; reached++)
-            {
-                IMessage? row = tableService.GetTable<LoveLevelData>().FirstOrDefault(l => TableFields.U(l, 1) == reached);
-                if (row is null)
-                    continue;
+            PayLevelRewards(uid, gun, level, messages);
+        }
 
-                foreach ((uint item, uint count) in TableFields.Map(row, 7))
-                    rewardService.Grant(uid, item, (int)count, messages);
+        public void PayLevelRewards(uint uid, GunEntity gun, uint fromLevel, List<IMessage> messages)
+        {
+            uint current = gun.LoveLevel == 0 ? 1 : gun.LoveLevel;
+            uint paid = gun.GunTalentConsume.GetValueOrDefault(LevelPaidKey);
+            if ((paid & MaskReady) == 0)
+            {
+                // First time for this doll: the older code already paid column 7 of the levels it had reached (fromLevel), and the ring of
+                // level 9 only when RingPaidKey says so. Those are not paid again.
+                paid = MaskReady;
+                for (uint level = 2; level <= Math.Min(fromLevel, VowLevel); level++)
+                    // a doll already at 9 with the vow made got its ring from the old vow flow, which did not set RingPaidKey
+                    if (level != VowLevel || gun.GunTalentConsume.GetValueOrDefault(Handlers.LoveHandler.RingPaidKey) != 0
+                        || gun.GunTalentConsume.GetValueOrDefault(Handlers.LoveHandler.VowTimeKey) != 0)
+                        paid |= 1u << (int)level;
             }
+
+            uint vowStart = VowStartLevel();
+            for (uint level = 2; level <= Math.Min(current, VowLevel); level++)
+            {
+                uint bit = 1u << (int)level;
+                if ((paid & bit) != 0)
+                    continue;
+                paid |= bit;
+
+                if (tableService.GetTable<LoveLevelData>().FirstOrDefault(l => TableFields.U(l, 1) == level) is { } row)
+                    foreach ((uint item, uint count) in TableFields.Map(row, 7))
+                        rewardService.Grant(uid, item, (int)count, messages);
+                if (level == VowLevel)
+                    gun.GunTalentConsume[Handlers.LoveHandler.RingPaidKey] = 1;
+
+                // the level that opens the vow also lists LoveConfigData column 9 (300002 铭契投影) and the doll's affinity key (both idempotent)
+                if (level == vowStart && loveBackfill is not null)
+                {
+                    foreach ((uint item, uint count) in loveBackfill.Claim(uid, gun.GunId))
+                        rewardService.Grant(uid, item, (int)count, messages);
+                    foreach (Handlers.PublicTalentHandler.ExtraItem key in loveBackfill.GrantAffinityKeys(uid, [gun.GunId]))
+                        messages.Add(new SC_NewPublicTalentSkillItem { PublicSkillItem = Handlers.PublicTalentHandler.ToProto(key.Id, key.StcId, 0) });
+                }
+            }
+
+            gun.GunTalentConsume[LevelPaidKey] = paid;
+            PaySpecRewards(uid, gun, current, messages);
+        }
+
+        private uint VowStartLevel() =>
+            tableService.GetTable<LoveConfigData>().Select(row => TableFields.U(row, 5)).FirstOrDefault(level => level > 0) is var configured and > 0 ? configured : 5;
+
+        /// <summary>
+        /// The doll's own rewards (<c>LoveSpecData</c>: column 2 doll, 3 = reward index, 4 = items). <c>LoveLevelData</c> column 9 names the index a
+        /// level unlocks (5 -> 1 affinity key, 6 -> 2 portrait frame, 7 -> 3 accessory skin, 8 -> 4 title and weapon skin); the last index (avatar)
+        /// has no level and comes with the vow (level 9). ASSUMPTION A-280 (from the affinity panel "默契回馈" and the frame text "契合度达到6级解锁").
+        /// Never paid before: login pays every index already reached. The affinity key and the LoveConfigData column 9 items have their own path.
+        /// </summary>
+        private void PaySpecRewards(uint uid, GunEntity gun, uint current, List<IMessage> messages)
+        {
+            List<IMessage> specs = tableService.GetTable<LoveSpecData>().Cast<IMessage>().Where(row => TableFields.U(row, 2) == gun.GunId).ToList();
+            if (specs.Count == 0)
+                return;
+
+            HashSet<uint> reached = tableService.GetTable<LoveLevelData>().Cast<IMessage>()
+                .Where(row => TableFields.U(row, 1) <= current && TableFields.U(row, 9) > 0).Select(row => TableFields.U(row, 9)).ToHashSet();
+            HashSet<uint> byLevel = tableService.GetTable<LoveLevelData>().Cast<IMessage>().Select(row => TableFields.U(row, 9)).Where(spec => spec > 0).ToHashSet();
+            if (current >= VowLevel)
+                foreach (IMessage row in specs)
+                    if (!byLevel.Contains(TableFields.U(row, 3)))
+                        reached.Add(TableFields.U(row, 3));
+
+            HashSet<uint> skip = [LoveBackfillService.AffinityKeyBase + gun.GunId];
+            if (tableService.GetTable<LoveConfigData>().FirstOrDefault() is { } config)
+                skip.UnionWith(TableFields.Map(config, 9).Select(p => p.Key));
+
+            uint paid = gun.GunTalentConsume.GetValueOrDefault(SpecPaidKey);
+            uint before = paid;
+            foreach (IMessage row in specs.OrderBy(row => TableFields.U(row, 3)))
+            {
+                uint spec = TableFields.U(row, 3);
+                if (spec is 0 or > 31 || !reached.Contains(spec) || (paid & (1u << (int)spec)) != 0)
+                    continue;
+                paid |= 1u << (int)spec;
+                foreach ((uint item, uint count) in TableFields.Map(row, 4))
+                    if (!skip.Contains(item))
+                        rewardService.Grant(uid, item, (int)Math.Max(1, count), messages);
+            }
+
+            if (paid != before)
+                gun.GunTalentConsume[SpecPaidKey] = paid;
         }
     }
 }

@@ -21,6 +21,7 @@ namespace Griffin.GameServer.Handlers
         IItemUseService itemUse,
         ILobbyCookingService cooking,
         IRewardService rewardService,
+        ILoveService love,
         IAchievementService achievements, ILoadingPictureService loadingPictures,
         IWeaponRepository weaponRepositoryForReset) : GunHandlerBase
     {
@@ -304,18 +305,16 @@ namespace Griffin.GameServer.Handlers
             List<Google.Protobuf.IMessage> ringMessages = [];
             foreach (GunEntity gun in inventoryService.GetPlayerInventory<GunEntity>(connection.Account.Uid))
             {
-                // level 9 completed by the server (A-111): pay the reward of that level (the vow ring) once (A-112)
-                if (LoveHandler.PromoteIfMaxed(gun) || (gun.LoveLevel >= LoveHandler.VowLevel && gun.GunTalentConsume.GetValueOrDefault(LoveHandler.RingPaidKey) == 0))
+                // level 9 completed by the server (A-111) and every affinity reward not paid yet: the ring of level 9 (A-112) and the doll's own
+                // LoveSpecData rewards (portrait frame, accessory skin, title...), never paid before A-280. Idempotent: what was paid is kept in the doll.
+                uint loveBefore = gun.LoveLevel;
+                LoveHandler.PromoteIfMaxed(gun);
+                if (gun.LoveLevel > 1)
                 {
-                    if (gun.GunTalentConsume.GetValueOrDefault(LoveHandler.RingPaidKey) == 0)
-                    {
-                        gun.GunTalentConsume[LoveHandler.RingPaidKey] = 1;
-                        if (tableService.GetTable<LoveLevelData>().FirstOrDefault(l => TableFields.U(l, 1) == LoveHandler.VowLevel) is { } row)
-                            foreach ((uint item, uint count) in TableFields.Map(row, 7))
-                                rewardService.Grant(connection.Account.Uid, item, (int)count, ringMessages);
-                    }
-
-                    gunService.Save();
+                    Dictionary<uint, uint> paidBefore = new(gun.GunTalentConsume);
+                    love.PayLevelRewards(connection.Account.Uid, gun, loveBefore, ringMessages);
+                    if (gun.LoveLevel != loveBefore || !paidBefore.OrderBy(p => p.Key).SequenceEqual(gun.GunTalentConsume.OrderBy(p => p.Key)))
+                        gunService.Save();
                 }
 
                 Gun reported = gun.ToProtoGunCharacter(RemouldingPlugins.SlotsOf(accountState, connection.Account.Uid, gun.GunId), cooking.FoodBytes(connection.Account.Uid, gun.GunId));
