@@ -406,14 +406,14 @@ namespace Griffin.GameServer.Handlers
                         // If this point is a type-2 fixed unit and the client sent the raw gunId instead of presetId, use its preset.
                         if (fixedEntries.FirstOrDefault(e => e.PointId == unitId && e.PresetId != 0 && e.GunOrPresetId == gunId) is { PresetId: not 0 } fixedMatch
                             && tableService.GetTable<GunPresetData>().FirstOrDefault(row => row.Id == fixedMatch.PresetId) is { } fixedPreset)
-                            return PresetUnitOf(fixedPreset, owned);
+                            return PresetUnitOf(fixedPreset, owned, heroLevel);
                         return owned;
                     }
                     if (tableService.GetTable<GunPresetData>().FirstOrDefault(row => row.Id == gunId) is { } preset)
-                        return PresetUnitOf(preset, ownedGuns.GetValueOrDefault(TableFields.U(preset, 2)));
+                        return PresetUnitOf(preset, ownedGuns.GetValueOrDefault(TableFields.U(preset, 2)), heroLevel);
                     if (fixedEntries.FirstOrDefault(e => e.PointId == unitId && e.PresetId != 0) is { PresetId: not 0 } fallbackFixed
                         && tableService.GetTable<GunPresetData>().FirstOrDefault(row => row.Id == fallbackFixed.PresetId) is { } fallbackPreset)
-                        return PresetUnitOf(fallbackPreset, ownedGuns.GetValueOrDefault(TableFields.U(fallbackPreset, 2)));
+                        return PresetUnitOf(fallbackPreset, ownedGuns.GetValueOrDefault(TableFields.U(fallbackPreset, 2)), heroLevel);
                     return null;
                 }
 
@@ -503,10 +503,12 @@ namespace Griffin.GameServer.Handlers
             return battle;
         }
 
-        private GunEntity PresetUnitOf(GunPresetData preset, GunEntity? owned)
+        private GunEntity PresetUnitOf(GunPresetData preset, GunEntity? owned, uint heroLevel = 0)
         {
             uint source = TableFields.U(preset, 2);
-            uint level = Math.Max(1u, TableFields.U(preset, 6));
+            // a heroic battle (英雄模式) scales the forced units to the heroic level like its enemies: they kept the normal-mode level of their
+            // preset (Lv.18 against Lv.60 enemies, stage 34804 of chapter 4052) (A-282)
+            uint level = Math.Max(Math.Max(1u, TableFields.U(preset, 6)), heroLevel);
             uint costume = TableFields.U(preset, 3);
             GunEntity gun = RougeUnitOf(new RougeService.TeamGun(source, TableFields.U(preset, 16), preset.Id, level), owned);
             // No Preset/PresetId marking (A-257): every unit built with it vanished as soon as the battle began (CA-1-6 33605 / CA-1-8 33607 forced
