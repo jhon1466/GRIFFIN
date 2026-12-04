@@ -446,16 +446,22 @@ namespace Griffin.GameServer.Handlers
                 connection.Refuse(MsgId.MsgCsGunUpgrade, progress.LastError);
         }
 
+        private const string GrowthDataMigratedKey = "plugins.growthdata.migrated";
+        private const int MaxGrowthDataToConvert = 100;
+
         public override void HandleGunRemouldingPlugins(CS_GunRemouldingPlugins request, Connection connection)
         {
-            // growth data (ItemData type 99) that an older server put in the bag become the plugins they are, once (A-287)
-            if (connection.Account is { } holder)
+            // growth data (ItemData type 99) that an older server put in the bag become the plugins they are (A-287). Once per account, and only
+            // small stacks (what a box gave): the "all items" tools fill the bag with 99 999 of each of the 156 kinds, and turning those into
+            // plugins created millions of them and flooded the connection.
+            if (connection.Account is { } holder && !(accountState.Get<bool?>(holder.Uid, GrowthDataMigratedKey) ?? false))
             {
                 lock (AccountLock.For(holder.Uid))
                 {
                     var stuck = inventoryService.GetPlayerInventory<ItemEntity>(holder.Uid)
-                        .Where(item => item.Type == 99 && item.Count > 0 && PluginInventory.DirectRow(tableService, item.ItemId) is not null)
+                        .Where(item => item.Type == 99 && item.Count is > 0 and <= MaxGrowthDataToConvert && PluginInventory.DirectRow(tableService, item.ItemId) is not null)
                         .Select(item => (item.ItemId, item.Count)).ToList();
+                    accountState.Set<bool?>(holder.Uid, GrowthDataMigratedKey, true);
                     List<Google.Protobuf.IMessage> converted = [];
                     foreach ((uint itemId, int count) in stuck)
                         if (itemUse.Spend(holder.Uid, new Dictionary<uint, int> { [itemId] = count }, converted))
