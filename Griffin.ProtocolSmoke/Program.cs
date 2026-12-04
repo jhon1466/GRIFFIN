@@ -805,6 +805,26 @@ if (scenario is "all" or "lobbyroom")
 // Each check pins a bug that was fixed after a player report; it must fail on the code before the fix.
 if (scenario is "all" or "regress")
 {
+    // R-43 (2026-12-04, players) opening the selection box 996001 (至臻成长箱) choosing growth data 995106 x10 left the reward screen stuck on a
+    // "Text" placeholder and the game could not go on.
+    if (Environment.GetEnvironmentVariable("GRIFFIN_GM_TOKEN") is { Length: > 0 } r43Token)
+    {
+        httpClient.DefaultRequestHeaders.Remove("X-GM-Token");
+        httpClient.DefaultRequestHeaders.Add("X-GM-Token", r43Token);
+        string r43Acc = await httpClient.GetStringAsync($"{http}/api/gm/accounts?q={Uri.EscapeDataString(email)}");
+        var r43Uid = System.Text.RegularExpressions.Regex.Match(r43Acc, @"""uid""\s*:\s*(\d+)");
+        if (r43Uid.Success)
+            await httpClient.PostAsync($"{http}/api/gm/accounts/{r43Uid.Groups[1].Value}/items",
+                new StringContent("{\"itemId\":996001,\"count\":10}", System.Text.Encoding.UTF8, "application/json"));
+        main.ReadFor(TimeSpan.FromSeconds(2));
+        main.Send(new CS_UseGiftPick { Item = 996001, Select = { 995106 }, Num = 10 });
+        var r43 = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).ToList();
+        Check("regress R-43: growth data 995106 chosen from the box 996001 x10 arrives as 10 core plugins, not as bag items",
+            r43.OfType<SC_UseGiftPick>().Any() && !r43.OfType<SC_ReportError>().Any()
+            && r43.OfType<SC_AddGunRemouldingPlugin>().Count() == 10 && !r43.OfType<SC_Items>().Any(i => i.Items.ContainsKey(995106)),
+            string.Join(',', r43.Select(m => m.GetType().Name)));
+    }
+
     // R-42 (2026-12-03, players) Colphne: Doppelgänger (1084) in Colphne's outfit 1100901 in the lounge: error 10114. Variants share outfits with
     // their base doll (ClothesData column 40 = [1009, 1084]); the dormitory only accepted the owner of column 21.
     if (Environment.GetEnvironmentVariable("GRIFFIN_GM_TOKEN") is { Length: > 0 } r42Token)

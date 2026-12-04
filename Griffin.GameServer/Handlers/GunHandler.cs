@@ -448,6 +448,23 @@ namespace Griffin.GameServer.Handlers
 
         public override void HandleGunRemouldingPlugins(CS_GunRemouldingPlugins request, Connection connection)
         {
+            // growth data (ItemData type 99) that an older server put in the bag become the plugins they are, once (A-287)
+            if (connection.Account is { } holder)
+            {
+                lock (AccountLock.For(holder.Uid))
+                {
+                    var stuck = inventoryService.GetPlayerInventory<ItemEntity>(holder.Uid)
+                        .Where(item => item.Type == 99 && item.Count > 0 && PluginInventory.DirectRow(tableService, item.ItemId) is not null)
+                        .Select(item => (item.ItemId, item.Count)).ToList();
+                    List<Google.Protobuf.IMessage> converted = [];
+                    foreach ((uint itemId, int count) in stuck)
+                        if (itemUse.Spend(holder.Uid, new Dictionary<uint, int> { [itemId] = count }, converted))
+                            PluginInventory.Create(tableService, accountState, holder.Uid, itemId, count, converted);
+                    if (converted.Count > 0)
+                        connection.SendAutoEncrypted(converted.ToArray());
+                }
+            }
+
             SC_GunRemouldingPlugins plugins = connection.Account is null ? PluginCatalog(tableService)
                 : PluginInventory.Catalog(tableService, accountState, connection.Account.Uid);
             if (connection.Account is not null)

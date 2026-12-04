@@ -1,4 +1,4 @@
-using Google.Protobuf;
+﻿using Google.Protobuf;
 using Griffin.Common.Proto;
 using Griffin.Common.Table;
 
@@ -59,7 +59,20 @@ namespace Griffin.GameServer.Services
             return rowsByItem = map;
         }
 
-        public static bool IsPluginItem(ITableService tables, uint item) => RowsByItem(tables).ContainsKey(item);
+        public static bool IsPluginItem(ITableService tables, uint item) => RowsByItem(tables).ContainsKey(item) || DirectRow(tables, item) is not null;
+
+        /// <summary>
+        /// A growth-data item (ItemData type 99, 生长数据, e.g. 995106 from the selection box 至臻成长箱) IS a PluginData row: it becomes one plugin of
+        /// that exact row, filed under the instance item (98...) that stands for it. In the bag the client could not show it and the reward
+        /// screen stuck on a "Text" placeholder (A-287).
+        /// </summary>
+        public static (uint InstanceItem, PluginData Row)? DirectRow(ITableService tables, uint item)
+        {
+            if (tables.GetTable<PluginData>().FirstOrDefault(r => r.Id == item) is not { } row)
+                return null;
+            uint instance = RowsByItem(tables).Where(pair => pair.Value.Any(r => r.Id == row.Id)).Select(pair => pair.Key).DefaultIfEmpty(0u).Min();
+            return instance == 0 ? null : (instance, row);
+        }
 
         /// <summary>The effect entries of a PluginData row (columns 7-9 -> EntryLibraryData column 5 -> FeaturesEntryData), as the catalog draws them.</summary>
         private static uint[] EntriesOf(ITableService tables, PluginData row)
@@ -153,8 +166,13 @@ namespace Griffin.GameServer.Services
         public static IReadOnlyList<ulong> Create(ITableService tables, IAccountStateService accountState, uint uid, uint item, int count, List<IMessage> messages)
         {
             if (!RowsByItem(tables).TryGetValue(item, out List<PluginData>? rows))
-                return [];
-            List<PluginData> usable = rows.Where(r => EntriesOf(tables, r).Length > 0).ToList();
+            {
+                if (DirectRow(tables, item) is not { } direct)
+                    return [];
+                item = direct.InstanceItem;
+                rows = [direct.Row];
+            }
+            List<PluginData> usable = rows.Count == 1 ? rows : rows.Where(r => EntriesOf(tables, r).Length > 0).ToList();
             if (usable.Count == 0)
                 usable = rows;
             List<ulong> ids = [];
