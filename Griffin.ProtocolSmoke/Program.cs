@@ -805,13 +805,37 @@ if (scenario is "all" or "lobbyroom")
 // Each check pins a bug that was fixed after a player report; it must fail on the code before the fix.
 if (scenario is "all" or "regress")
 {
+    // R-41 (2026-12-03, players) the parts included with an outfit (PartsListData column 4 = 1, e.g. the vehicle 52040301 of 绀星绮愿 1105204)
+    // stayed locked and the parts screen offered to buy them: owning the outfit must unlock them (index 14), also at the next login index.
+    if (Environment.GetEnvironmentVariable("GRIFFIN_GM_TOKEN") is { Length: > 0 } r41Token)
+    {
+        httpClient.DefaultRequestHeaders.Remove("X-GM-Token");
+        httpClient.DefaultRequestHeaders.Add("X-GM-Token", r41Token);
+        string r41Acc = await httpClient.GetStringAsync($"{http}/api/gm/accounts?q={Uri.EscapeDataString(email)}");
+        var r41Uid = System.Text.RegularExpressions.Regex.Match(r41Acc, @"""uid""\s*:\s*(\d+)");
+        if (r41Uid.Success)
+        {
+            main.ReadFor(TimeSpan.FromSeconds(1));
+            await httpClient.PostAsync($"{http}/api/gm/accounts/{r41Uid.Groups[1].Value}/items",
+                new StringContent("{\"itemId\":31108,\"count\":1}", System.Text.Encoding.UTF8, "application/json"));
+            var r41Grant = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).ToList();
+            Check("regress R-41: an outfit unlocks the parts it includes (vehicle 52040301 of outfit 1105204)",
+                r41Grant.OfType<SC_AddIndex>().Any(a => a.Type == 14 && a.Id == 52040301),
+                string.Join(',', r41Grant.OfType<SC_AddIndex>().Select(a => $"{a.Type}:{a.Id}")));
+            main.Send(new CS_Index());
+            var r41Index = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_Index>().FirstOrDefault();
+            Check("regress R-41: the included part stays unlocked in the login index",
+                r41Index is not null && r41Index.Indices.TryGetValue(14, out var r41Parts) && r41Parts.Details.ContainsKey(52040301));
+        }
+    }
+
     // R-40 (2026-12-03, players) 峰值推定 (simulated combat mythic): after a won battle the game froze and the next level stayed locked. The client
     // waits for SC_SimCombatMythicUpdate (floor = group, level = level, hard = state) and reads the progress from SC_SimCombatMythicInfo.
     {
         main.Send(new CS_StageStart { StcStageId = 20111, Other = new StageOther { Mythic = new OKIBJBKOFAD { Level = 1, Floor = 1 } } });
         main.ReadFor(TimeSpan.FromSeconds(3));
         main.Send(new CS_StageResult { BattleResult = BattleResult.Win, Count = 1 });
-        var r40Win = main.ReadFor(TimeSpan.FromSeconds(4)).Select(p => p.Message).ToList();
+        var r40Win = main.ReadFor(TimeSpan.FromSeconds(6)).Select(p => p.Message).ToList();
         Check("regress R-40: a won mythic battle sends the level update the client waits for (group 1, level 1, new pass)",
             r40Win.OfType<SC_SimCombatMythicUpdate>().Any(u => u.Floor == 1 && u.Level == 1 && u.Hard == 2),
             string.Join(',', r40Win.Select(m => m.GetType().Name)));

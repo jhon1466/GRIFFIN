@@ -708,6 +708,9 @@ namespace Griffin.GameServer.Handlers
             foreach (CostumeEntity costume in inventoryService.GetPlayerInventory<CostumeEntity>(connection.Account.Uid))
             {
                 scIndex.Indices[13].Details[costume.CostumeId] = true;
+                // the parts included with an owned outfit (vehicle, effects...) are unlocked with it, also for outfits owned before A-285
+                foreach (uint part in RewardService.IncludedParts(tableService, costume.CostumeId))
+                    scIndex.Indices[14].Details.TryAdd(part, false);
             }
 
             foreach (CostumePartEntity costumePart in inventoryService.GetPlayerInventory<CostumePartEntity>(connection.Account.Uid))

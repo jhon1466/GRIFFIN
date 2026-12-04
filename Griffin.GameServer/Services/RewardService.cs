@@ -1,4 +1,4 @@
-using Google.Protobuf;
+﻿using Google.Protobuf;
 using Griffin.Common.Proto;
 using Griffin.Common.Table;
 using Griffin.Database.Entities;
@@ -134,6 +134,15 @@ namespace Griffin.GameServer.Services
                     inventoryService.Add(accountUid, new CostumeEntity { CostumeId = itemId });
 
                 messages.Add(new SC_AddIndex { Type = 13, Id = itemId, Ts = 0 });
+                // the parts that come with the outfit (PartsListData column 4 = 1: e.g. the vehicle of 绀星绮愿) are owned with it; without them
+                // the parts screen showed them locked and offered to buy them (A-285)
+                HashSet<uint> ownedParts = costumePartService.GetPlayerCostumeParts(accountUid).Select(p => p.CostumePartId).ToHashSet();
+                foreach (uint part in IncludedParts(tableService, itemId))
+                {
+                    if (ownedParts.Add(part))
+                        costumePartService.AddCostumePart(accountUid, new CostumePartEntity { CostumePartId = part });
+                    messages.Add(new SC_AddIndex { Type = CostumePartItemType, Id = part, Ts = 0 });
+                }
                 return new GrantResult(true, Relate: itemId);
             }
 
@@ -246,6 +255,22 @@ namespace Griffin.GameServer.Services
         }
 
         public const int CostumeItemType = 13;
+
+        /// <summary>
+        /// The parts an outfit includes: the parts of its groups (PartsGroupData column 5 = outfit, column 3 = parts) whose PartsListData row has
+        /// column 4 = 1 (the others are sold apart, column 5 = store good). Returns the part item ids (PartsListData column 6).
+        /// </summary>
+        public static IReadOnlyList<uint> IncludedParts(ITableService tables, uint costumeId)
+        {
+            Dictionary<uint, Google.Protobuf.IMessage> parts = tables.GetTable<PartsListData>().Cast<Google.Protobuf.IMessage>()
+                .GroupBy(row => TableFields.U(row, 1)).ToDictionary(group => group.Key, group => group.First());
+            List<uint> included = [];
+            foreach (Google.Protobuf.IMessage group in tables.GetTable<PartsGroupData>().Cast<Google.Protobuf.IMessage>().Where(row => TableFields.U(row, 5) == costumeId))
+                foreach (uint partId in TableFields.List(group, 3))
+                    if (parts.TryGetValue(partId, out Google.Protobuf.IMessage? part) && TableFields.U(part, 4) == 1)
+                        included.Add(TableFields.U(part, 6) is var item and > 0 ? item : partId);
+            return included;
+        }
 
         public const int CostumePartItemType = 14;
 

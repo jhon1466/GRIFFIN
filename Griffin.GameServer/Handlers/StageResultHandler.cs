@@ -327,9 +327,16 @@ namespace Griffin.GameServer.Handlers
             if (won && pending?.StartOther is { Length: > 0 } startOther)
             {
                 StageOther other = StageOther.Parser.ParseFrom(Convert.FromBase64String(startOther));
-                if (other.Mythic is { } mythic && MythicProgress.OnWin(tableService, accountState, uid, mythic) is { } mythicUpdate)
-                    connection.Send(mythicUpdate);
+                if (other.Mythic is { } mythic)
+                {
+                    if (MythicProgress.OnWin(tableService, accountState, uid, mythic) is { } mythicUpdate)
+                        connection.Send(mythicUpdate);
+                    else
+                        Log.Warning("Mythic win of account {Uid}: group {Group} level {Level} is not in SimCombatMythicGroupData/ConfigData.", uid, mythic.Floor, mythic.Level);
+                }
             }
+            else if (won && pending is not null && stage.Id is >= 20000 and < 21000)
+                Log.Information("Stage {Stage} won without the StageOther of its start (mythic update not sent).", stage.Id);
 
             if (announce)
                 connection.Send(response);
