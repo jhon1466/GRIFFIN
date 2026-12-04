@@ -323,6 +323,14 @@ namespace Griffin.GameServer.Handlers
                 push.Remove(newMod);
             }
 
+            // 峰值推定: the client waits for the level update before it leaves the result screen and opens the next level (A-284)
+            if (won && pending?.StartOther is { Length: > 0 } startOther)
+            {
+                StageOther other = StageOther.Parser.ParseFrom(Convert.FromBase64String(startOther));
+                if (other.Mythic is { } mythic && MythicProgress.OnWin(tableService, accountState, uid, mythic) is { } mythicUpdate)
+                    connection.Send(mythicUpdate);
+            }
+
             if (announce)
                 connection.Send(response);
             foreach (Google.Protobuf.IMessage message in push)

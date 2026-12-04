@@ -805,6 +805,28 @@ if (scenario is "all" or "lobbyroom")
 // Each check pins a bug that was fixed after a player report; it must fail on the code before the fix.
 if (scenario is "all" or "regress")
 {
+    // R-40 (2026-12-03, players) 峰值推定 (simulated combat mythic): after a won battle the game froze and the next level stayed locked. The client
+    // waits for SC_SimCombatMythicUpdate (floor = group, level = level, hard = state) and reads the progress from SC_SimCombatMythicInfo.
+    {
+        main.Send(new CS_StageStart { StcStageId = 20111, Other = new StageOther { Mythic = new OKIBJBKOFAD { Level = 1, Floor = 1 } } });
+        main.ReadFor(TimeSpan.FromSeconds(3));
+        main.Send(new CS_StageResult { BattleResult = BattleResult.Win, Count = 1 });
+        var r40Win = main.ReadFor(TimeSpan.FromSeconds(4)).Select(p => p.Message).ToList();
+        Check("regress R-40: a won mythic battle sends the level update the client waits for (group 1, level 1, new pass)",
+            r40Win.OfType<SC_SimCombatMythicUpdate>().Any(u => u.Floor == 1 && u.Level == 1 && u.Hard == 2),
+            string.Join(',', r40Win.Select(m => m.GetType().Name)));
+        main.Send(new CS_SimCombatMythicInfo());
+        var r40Info = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_SimCombatMythicInfo>().FirstOrDefault();
+        Check("regress R-40: the mythic progress keeps the passed level",
+            r40Info?.Info?.StageInfo.TryGetValue(1, out var r40Group) == true && r40Group.Level.GetValueOrDefault(1u) != 0,
+            r40Info?.Info?.ToString() ?? "no reply");
+        main.Send(new CS_SimCombatMythicClaimLevelReward { NLINMGNPOHP = { 1011 } });
+        var r40Claim = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).ToList();
+        Check("regress R-40: the reward of the passed level can be claimed (not refused as a closed mode)",
+            r40Claim.OfType<SC_SimCombatMythicClaimLevelReward>().Any() && !r40Claim.OfType<SC_ReportError>().Any(),
+            string.Join(',', r40Claim.Select(m => m.GetType().Name)));
+    }
+
     // R-39 (2026-12-03, players) heroic mode: "continue" after a heroic stage opened the next one in normal mode. The client rebuilds every chapter
     // from SC_Chapters and reads the heroic choice from Chapter field 7, which the server never filled: the choice must survive the chapter list.
     {
