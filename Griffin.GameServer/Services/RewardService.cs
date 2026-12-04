@@ -157,6 +157,40 @@ namespace Griffin.GameServer.Services
                 return new GrantResult(false);
             }
 
+            // A talent key (ItemData type 31 with a TalentKeyData row) is not a bag item. The pluggable ones (9xxxxx) live in the account's public
+            // key list (like the key of a completed talent tree): in the bag the client never listed them ("runes" sent by GM, A-281). The doll's
+            // fixed keys (20xxxx, 天赋专属技能) open with its talent tree, never as an item: refused instead of leaving a dead item in the bag.
+            if (data.Type == TalentKeyItemType && tableService.GetTable<TalentKeyData>().Cast<IMessage>().Any(row => TableFields.U(row, 1) == itemId))
+            {
+                if (itemId < PublicTalentKeyMin)
+                {
+                    Log.Warning("Reward item {ItemId} is a doll's fixed talent key: it opens with the talent tree, not granted as an item.", itemId);
+                    return new GrantResult(false);
+                }
+
+                lock (AccountLock.For(accountUid))
+                {
+                    List<Handlers.PublicTalentHandler.ExtraItem> extra =
+                        accountState.Get<List<Handlers.PublicTalentHandler.ExtraItem>>(accountUid, Handlers.PublicTalentHandler.ExtraKey) ?? [];
+                    HashSet<ulong> used = Handlers.PublicTalentHandler.ItemsOf(accountState, accountUid).Select(key => key.Id).ToHashSet();
+                    // same id scheme as the key of a completed talent tree; further copies step by 1 000 000 (key ids stay below it)
+                    ulong next = 1843288605358900000UL + itemId;
+                    for (int i = 0; i < count; i++)
+                    {
+                        while (used.Contains(next))
+                            next += 1_000_000UL;
+                        Handlers.PublicTalentHandler.ExtraItem key = new() { Id = next, StcId = itemId };
+                        extra.Add(key);
+                        used.Add(next);
+                        messages.Add(new SC_NewPublicTalentSkillItem { PublicSkillItem = Handlers.PublicTalentHandler.ToProto(key.Id, key.StcId, 0) });
+                    }
+
+                    accountState.Set(accountUid, Handlers.PublicTalentHandler.ExtraKey, extra);
+                }
+
+                return new GrantResult(true, Relate: itemId);
+            }
+
             // An outfit sold in the store comes as an ItemData row of type 13 whose column 18 names the ClothesData it unlocks (31131 -> 1108801):
             // it unlocks the outfit like the official game instead of sitting in the bag (the outfit was lost unless worn at once) (A-204)
             if (CostumeOfItem(tableService, data) is { } costumeId)
@@ -214,6 +248,11 @@ namespace Griffin.GameServer.Services
         public const int CostumeItemType = 13;
 
         public const int CostumePartItemType = 14;
+
+        /// <summary>ItemData type of a talent key (TalentKeyData); ids from <see cref="PublicTalentKeyMin"/> are pluggable public keys.</summary>
+        public const int TalentKeyItemType = 31;
+
+        public const uint PublicTalentKeyMin = 900000;
 
         /// <summary>ItemData type of an accessory skin (WeaponModSkinData) and of its collection index.</summary>
         public const int WeaponModSkinItemType = 61;

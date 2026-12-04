@@ -805,6 +805,29 @@ if (scenario is "all" or "lobbyroom")
 // Each check pins a bug that was fixed after a player report; it must fail on the code before the fix.
 if (scenario is "all" or "regress")
 {
+    // R-38 (2026-12-03, players) "runes" (talent keys, ItemData type 31) sent by GM went to the bag and were never usable: a pluggable key must
+    // arrive in the public key list (SC_NewPublicTalentSkillItem); a doll's fixed key (20xxxx) is not an item and must be refused.
+    if (Environment.GetEnvironmentVariable("GRIFFIN_GM_TOKEN") is { Length: > 0 } r38Token)
+    {
+        httpClient.DefaultRequestHeaders.Remove("X-GM-Token");
+        httpClient.DefaultRequestHeaders.Add("X-GM-Token", r38Token);
+        string r38Acc = await httpClient.GetStringAsync($"{http}/api/gm/accounts?q={Uri.EscapeDataString(email)}");
+        var r38Uid = System.Text.RegularExpressions.Regex.Match(r38Acc, @"""uid""\s*:\s*(\d+)");
+        if (r38Uid.Success)
+        {
+            main.ReadFor(TimeSpan.FromSeconds(1));
+            var publicKey = await httpClient.PostAsync($"{http}/api/gm/accounts/{r38Uid.Groups[1].Value}/items",
+                new StringContent("{\"itemId\":901009,\"count\":1}", System.Text.Encoding.UTF8, "application/json"));
+            var r38 = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).ToList();
+            Check("regress R-38: a pluggable talent key sent by GM arrives as a public key, not as a bag item",
+                publicKey.IsSuccessStatusCode && r38.OfType<SC_NewPublicTalentSkillItem>().Any() && !r38.OfType<SC_Items>().Any(i => i.Items.ContainsKey(901009)),
+                $"status={(int)publicKey.StatusCode} messages={string.Join(',', r38.Select(m => m.GetType().Name))}");
+            var fixedKey = await httpClient.PostAsync($"{http}/api/gm/accounts/{r38Uid.Groups[1].Value}/items",
+                new StringContent("{\"itemId\":200904,\"count\":1}", System.Text.Encoding.UTF8, "application/json"));
+            Check("regress R-38: a doll's fixed talent key is refused instead of left dead in the bag", !fixedKey.IsSuccessStatusCode, $"status={(int)fixedKey.StatusCode}");
+        }
+    }
+
     // R-37 (2026-12-02, players) the doll's own affinity rewards (LoveSpecData: portrait frame at level 6, accessory skin at level 7) were never
     // paid and, paid, they went to the bag: the frame stayed "未解锁" and the accessory skin locked. Raised with "upgrade directly" (free), the
     // doll must announce them in collection indices 39 and 61, keep them there at the next index, and pay each level only once.
