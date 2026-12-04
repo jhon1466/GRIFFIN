@@ -18,6 +18,10 @@ namespace Griffin.GameServer.Handlers
         public override void HandleChapters(CS_Chapters request, Connection connection)
         {
             var chapters = new SC_Chapters();
+            // chapters the player put in heroic mode (Chapter field 7): without it the list switched them back to normal (A-283)
+            HashSet<uint> heroic = connection.Account is { } owner
+                ? accountState.Get<HashSet<uint>>(owner.Uid, HeroModeHandler.StateKey) ?? []
+                : [];
             var chapterIds = tableService.GetTable<ChapterData>().Select(row => row.Id).ToHashSet();
             var storiesByChapter = tableService.GetTable<StoryByChapterData>()
                 .Where(row => chapterIds.Contains(row.Chapter))
@@ -33,6 +37,7 @@ namespace Griffin.GameServer.Handlers
                     Stories = { storiesByChapter.GetValueOrDefault(data.Id, Array.Empty<uint>()) },
                     Rewards = { data.ChapterRewardValue },
                     Main = chapterType == 0 ? 1u : 0u,
+                    DFJBDNGOLPG = heroic.Contains(data.Id),
                 };
                 chapters.Chapters[data.Id] = chapter;
             }

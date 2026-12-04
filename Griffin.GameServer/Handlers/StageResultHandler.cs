@@ -231,8 +231,12 @@ namespace Griffin.GameServer.Handlers
                     .Distinct()
                     .ToArray() ?? [];
 
+                // a heroic battle (英雄模式) keeps its own objectives: the client reads them from StageRecord field 8 (BEGDAIAHIBG), the normal
+                // ones from field 4; filed together the heroic progress never showed and the normal stars took the heroic ones (A-283)
+                bool heroic = pending?.HeroLevel > 0;
+                string challengeKey = heroic ? "stage.challenge_ids.hero" : "stage.challenge_ids";
                 Dictionary<string, HashSet<uint>> challengeState =
-                    accountState.Get<Dictionary<string, HashSet<uint>>>(uid, "stage.challenge_ids") ?? [];
+                    accountState.Get<Dictionary<string, HashSet<uint>>>(uid, challengeKey) ?? [];
                 string stageKey = stage.Id.ToString(System.Globalization.CultureInfo.InvariantCulture);
                 if (!challengeState.TryGetValue(stageKey, out HashSet<uint>? completedChallenges))
                     challengeState[stageKey] = completedChallenges = [];
@@ -251,12 +255,16 @@ namespace Griffin.GameServer.Handlers
                 // complete_challenges is a BITMASK, not a count (the client counts the set bits for the stars and tests bit j for the
                 // j-th entry of StageData.challenge_list on the result screen; the original server's records hold 7 for 3 objectives).
                 // Separate runs accumulate: an objective met once stays met.
-                record.CompleteChallenges = ChallengeMask(stage, completedChallenges);
+                uint newMask = ChallengeMask(stage, completedChallenges);
+                if (heroic)
+                    record.BEGDAIAHIBG = newMask;
+                else
+                    record.CompleteChallenges = newMask;
                 // old_ccs / new_ccs of SC_StageResult (fields 10 / 11): ASSUMPTION (no official capture) that they are the objective masks
                 // before and after this clear; the result screen only lit the objectives it saw change while both were 0.
                 response.OldCcs = oldMask;
-                response.NewCcs = record.CompleteChallenges;
-                accountState.Set(uid, "stage.challenge_ids", challengeState);
+                response.NewCcs = newMask;
+                accountState.Set(uid, challengeKey, challengeState);
                 records[stage.Id.ToString()] = record;
                 accountState.Set(uid, "stage.records", records);
                 // Type = the stage type (StageData col 20): the client files its records per type (11, 12, 13...) and looks a stage up

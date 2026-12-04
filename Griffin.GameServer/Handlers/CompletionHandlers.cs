@@ -54,11 +54,30 @@ namespace Griffin.GameServer.Handlers
         public override void HandleBattlePlayerReadyForAction(CS_BattlePlayerReadyForAction request, Connection connection) { }
     }
 
-    /// <summary>Hero (hard) mode of a chapter: the choice is confirmed back (the server keeps no hero-mode rules).</summary>
-    public sealed class HeroModeHandler : HeroModeHandlerBase
+    /// <summary>
+    /// Hero (hard) mode of a chapter. The client keeps it in <c>Chapter</c> field 7 and rebuilds every chapter from <c>SC_Chapters</c>, so a choice
+    /// that was only echoed was lost at the next chapter list: "continue" after a heroic stage opened the next one in normal mode (A-283).
+    /// The chapters in heroic mode are kept per account and sent back in SC_Chapters.
+    /// </summary>
+    public sealed class HeroModeHandler(IAccountStateService accountState) : HeroModeHandlerBase
     {
-        public override void HandleChapterHeroMode(CS_ChapterHeroMode request, Connection connection) =>
+        public const string StateKey = "chapter.heromode";
+
+        public override void HandleChapterHeroMode(CS_ChapterHeroMode request, Connection connection)
+        {
+            if (connection.Account is { } account)
+            {
+                lock (AccountLock.For(account.Uid))
+                {
+                    HashSet<uint> heroic = accountState.Get<HashSet<uint>>(account.Uid, StateKey) ?? [];
+                    bool changed = request.COFDFFJMNMA ? heroic.Add(request.ChapterId) : heroic.Remove(request.ChapterId);
+                    if (changed)
+                        accountState.Set(account.Uid, StateKey, heroic);
+                }
+            }
+
             connection.Send(new SC_ChapterHeroMode { ChapterId = { request.ChapterId }, COFDFFJMNMA = request.COFDFFJMNMA });
+        }
     }
 
     /// <summary>Treasure (collection pass) level-up: reports the stored level and experience (the pass levels itself from its experience).</summary>

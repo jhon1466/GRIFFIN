@@ -805,6 +805,24 @@ if (scenario is "all" or "lobbyroom")
 // Each check pins a bug that was fixed after a player report; it must fail on the code before the fix.
 if (scenario is "all" or "regress")
 {
+    // R-39 (2026-12-03, players) heroic mode: "continue" after a heroic stage opened the next one in normal mode. The client rebuilds every chapter
+    // from SC_Chapters and reads the heroic choice from Chapter field 7, which the server never filled: the choice must survive the chapter list.
+    {
+        main.Send(new CS_ChapterHeroMode { ChapterId = 4052, COFDFFJMNMA = true });
+        main.ReadFor(TimeSpan.FromSeconds(1));
+        main.Send(new CS_Chapters());
+        var r39On = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_Chapters>().FirstOrDefault();
+        Check("regress R-39: a chapter put in heroic mode stays heroic in the chapter list",
+            r39On is not null && r39On.Chapters.TryGetValue(4052, out var heroOn) && heroOn.DFJBDNGOLPG,
+            $"chapters={r39On?.Chapters.Count ?? -1}");
+        main.Send(new CS_ChapterHeroMode { ChapterId = 4052, COFDFFJMNMA = false });
+        main.ReadFor(TimeSpan.FromSeconds(1));
+        main.Send(new CS_Chapters());
+        var r39Off = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_Chapters>().FirstOrDefault();
+        Check("regress R-39: switching heroic mode off is kept too",
+            r39Off is not null && r39Off.Chapters.TryGetValue(4052, out var heroOff) && !heroOff.DFJBDNGOLPG);
+    }
+
     // R-38 (2026-12-03, players) "runes" (talent keys, ItemData type 31) sent by GM went to the bag and were never usable: a pluggable key must
     // arrive in the public key list (SC_NewPublicTalentSkillItem); a doll's fixed key (20xxxx) is not an item and must be refused.
     if (Environment.GetEnvironmentVariable("GRIFFIN_GM_TOKEN") is { Length: > 0 } r38Token)
