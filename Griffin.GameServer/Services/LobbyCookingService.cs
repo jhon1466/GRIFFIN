@@ -79,6 +79,17 @@ namespace Griffin.GameServer.Services
         /// <summary>Active dinner buff of today: (group, level, free dinner already used).</summary>
         (uint Group, uint Level, bool Used) Dinner(uint uid);
 
+        /// <summary>
+        /// Today's dinner as the client reads it (A-289, from the client's meal panel): field 3 = the LobbyCookBuffData ROW of the dinner (its group
+        /// at its upgrade level; column 2 = the battle buff), field 5 = the battle buff of today's condiment (LobbyCookDailyData row of the weekday:
+        /// column 3 when it is the favourite condiment of the character who cooked, column 4 otherwise). Before, the group and the level were sent:
+        /// group 3 (战斧牛排) became row 3 (芝士烤土豆 level 3), so the steak showed and applied the potato.
+        /// </summary>
+        (uint BuffRow, uint CondimentBuff, bool Used) DinnerForClient(uint uid);
+
+        /// <summary>The favourite condiment (LobbyCookDailyData id) of each character (SC_LobbyBuffInfo field KGHAGBOFCMD).</summary>
+        static readonly IReadOnlyDictionary<uint, uint> Condiments = new Dictionary<uint, uint> { [1001] = 5, [1008] = 4, [1009] = 5, [1013] = 48, [1015] = 5, [1017] = 5, [1021] = 5, [1022] = 4, [1023] = 4, [1024] = 5, [1025] = 4, [1026] = 5, [1027] = 4, [1029] = 4, [1032] = 7, [1033] = 4, [1034] = 5, [1035] = 4, [1036] = 4, [1038] = 5, [1039] = 8, [1040] = 4, [1042] = 5, [1043] = 4, [1044] = 5, [1045] = 5, [1047] = 4, [1048] = 4, [1049] = 4, [1050] = 4, [1051] = 4, [1052] = 4, [1053] = 5, [1054] = 4, [1055] = 4, [1056] = 4, [1057] = 4, [1058] = 4, [1059] = 4, [1060] = 5, [1061] = 5, [1062] = 4, [1063] = 4, [1064] = 5, [1065] = 5, [1066] = 4, [1068] = 4, [1069] = 4, [1070] = 5, [1071] = 4, [1072] = 4, [1073] = 5, [1074] = 4, [1076] = 4, [1077] = 4 };
+
         /// <summary>Row of <c>LobbyCafeBuffData</c> of today's coffee (0 = none).</summary>
         uint CoffeeBuff(uint uid);
 
@@ -179,6 +190,29 @@ namespace Griffin.GameServer.Services
                 CookState state = Load(uid);
                 bool today = state.DinnerDay == Day(Now());
                 return today ? (state.DinnerType, Math.Max(1u, DinnerLevel(state, state.DinnerType)), true) : (0u, 0u, false);
+            }
+        }
+
+        public (uint BuffRow, uint CondimentBuff, bool Used) DinnerForClient(uint uid)
+        {
+            lock (Gate)
+            {
+                CookState state = Load(uid);
+                if (state.DinnerDay != Day(Now()))
+                    return (0u, 0u, false);
+
+                uint level = Math.Max(1u, DinnerLevel(state, state.DinnerType));
+                IMessage? row = tableService.GetTable<LobbyCookBuffData>().Cast<IMessage>()
+                    .Where(r => TableFields.U(r, 3) == state.DinnerType && TableFields.U(r, 6) <= level)
+                    .OrderByDescending(r => TableFields.U(r, 6)).FirstOrDefault();
+
+                // the condiment of the weekday (Monday 1 ... Sunday 7, on the game day that resets at 05:00), stronger when it is the cook's favourite
+                int weekday = (int)GameDay.Now().DayOfWeek;
+                uint today = (uint)(weekday == 0 ? 7 : weekday);
+                IMessage? condiment = tableService.GetTable<LobbyCookDailyData>().Cast<IMessage>().FirstOrDefault(r => TableFields.U(r, 1) == today);
+                uint condimentBuff = condiment is null ? 0
+                    : ILobbyCookingService.Condiments.GetValueOrDefault(state.DinnerGun) == today ? TableFields.U(condiment, 3) : TableFields.U(condiment, 4);
+                return (row is null ? 0 : TableFields.U(row, 1), condimentBuff, true);
             }
         }
 

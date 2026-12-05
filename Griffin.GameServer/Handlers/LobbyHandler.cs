@@ -1071,68 +1071,11 @@ namespace Griffin.GameServer.Handlers
 
         public override void HandleLobbyBuffInfo(CS_LobbyBuffInfo request, Connection connection)
         {
-            (uint dinnerGroup, uint dinnerLevel, bool dinnerUsed) = connection.Account is null ? (0u, 0u, false) : cooking.Dinner(connection.Account.Uid);
+            (uint dinnerGroup, uint dinnerLevel, bool dinnerUsed) = connection.Account is null ? (0u, 0u, false) : cooking.DinnerForClient(connection.Account.Uid);
                     connection.Send(1, new SC_LobbyBuffInfo
                     {
                         KFNCPJPPGEF = dinnerGroup,
-                        KGHAGBOFCMD =
-                        {
-                            [1001] = 5,
-                            [1008] = 4,
-                            [1009] = 5,
-                            [1013] = 48,
-                            [1015] = 5,
-                            [1017] = 5,
-                            [1021] = 5,
-                            [1022] = 4,
-                            [1023] = 4,
-                            [1024] = 5,
-                            [1025] = 4,
-                            [1026] = 5,
-                            [1027] = 4,
-                            [1029] = 4,
-                            [1032] = 7,
-                            [1033] = 4,
-                            [1034] = 5,
-                            [1035] = 4,
-                            [1036] = 4,
-                            [1038] = 5,
-                            [1039] = 8,
-                            [1040] = 4,
-                            [1042] = 5,
-                            [1043] = 4,
-                            [1044] = 5,
-                            [1045] = 5,
-                            [1047] = 4,
-                            [1048] = 4,
-                            [1049] = 4,
-                            [1050] = 4,
-                            [1051] = 4,
-                            [1052] = 4,
-                            [1053] = 5,
-                            [1054] = 4,
-                            [1055] = 4,
-                            [1056] = 4,
-                            [1057] = 4,
-                            [1058] = 4,
-                            [1059] = 4,
-                            [1060] = 5,
-                            [1061] = 5,
-                            [1062] = 4,
-                            [1063] = 4,
-                            [1064] = 5,
-                            [1065] = 5,
-                            [1066] = 4,
-                            [1068] = 4,
-                            [1069] = 4,
-                            [1070] = 5,
-                            [1071] = 4,
-                            [1072] = 4,
-                            [1073] = 5,
-                            [1074] = 4,
-                            [1076] = 4,
-                            [1077] = 4,
-                        },
+                        KGHAGBOFCMD = { ILobbyCookingService.Condiments.ToDictionary(pair => pair.Key, pair => pair.Value) },
                         AJLCMPKKNAA = { (connection.Account is null ? [] : cooking.DinnerLevels(connection.Account.Uid).ToDictionary(p => p.Key, p => p.Value)) },
                         AEPCLIFECCC = 0,
                         MGIKONEONBF = dinnerLevel,
@@ -1907,7 +1850,7 @@ namespace Griffin.GameServer.Handlers
                 return;
             }
 
-            (uint group, uint level, bool used) = cooking.Dinner(connection.Account.Uid);
+            (uint group, uint level, bool used) = cooking.DinnerForClient(connection.Account.Uid);
             // Result (field 4) is read by the client as `quality = result - 1` (0 Good, 1 Normal, 2 Bad); left at 0 it becomes -1 and the cooking
             // timeline never ends (the character stays frozen at the stove; real client 2026-10-16 14:19). A dinner always turns out well: 1. ASSUMPTION A-43.
             messages.Add(new SC_LobbyStartCook { Type = request.Type, GunId = request.GunId, KFNCPJPPGEF = group, Result = 1, MGIKONEONBF = level, LHGLNJNFIPM = used });

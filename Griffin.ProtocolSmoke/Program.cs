@@ -805,6 +805,24 @@ if (scenario is "all" or "lobbyroom")
 // Each check pins a bug that was fixed after a player report; it must fail on the code before the fix.
 if (scenario is "all" or "regress")
 {
+    // R-46 (2026-12-05, players) the dinner 烈焰战斧牛排 (group 3) showed and applied 芝士烤土豆: the client reads field 3 of the dinner as the
+    // LobbyCookBuffData ROW (group 3 at level 1 = row 7), not as the group (row 3 = the potato), and field 5 as the condiment's battle buff.
+    {
+        main.Send(new CS_Guns());
+        uint r46Gun = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_Guns>().FirstOrDefault()?.Guns.FirstOrDefault()?.Id ?? 0;
+        main.Send(new CS_LobbyStartCook { Type = 3, GunId = r46Gun });
+        var r46 = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).ToList();
+        var r46Cook = r46.OfType<SC_LobbyStartCook>().FirstOrDefault();
+        Check("regress R-46: today's steak dinner names its own buff row (7, 烈焰战斧牛排) and a condiment buff, not the potato row",
+            r46Cook is not null && r46Cook.KFNCPJPPGEF == 7 && r46Cook.MGIKONEONBF / 10000 == 4100,
+            r46Cook?.ToString() ?? string.Join(',', r46.Select(m => m.GetType().Name)));
+        main.Send(new CS_LobbyBuffInfo());
+        var r46Info = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_LobbyBuffInfo>().FirstOrDefault();
+        Check("regress R-46: the lobby buff info keeps the same dinner row after the cooking",
+            r46Info is not null && r46Info.KFNCPJPPGEF == 7 && r46Info.LHGLNJNFIPM,
+            $"row={r46Info?.KFNCPJPPGEF} condiment={r46Info?.MGIKONEONBF}");
+    }
+
     // R-44 (2026-12-05, players) DA-1-5 of 沉没夜潮 (stage 32705): the score never rose and the stage could not be won. Its fixed units are presets
     // 3270501/3270502 whose own skills (GunPresetData columns 9/47/48: the dice throws 精准稳掷 / 狂热豪掷 that give the points) were replaced by the
     // dolls' normal skills. The units must carry the preset skills.
