@@ -361,7 +361,8 @@ namespace Griffin.GameServer.Handlers
                     .Select(k => (k.StcId, PublicTalentHandler.AffixesOf(accountState, account.Uid, k.Id))).ToList(),
                 PluginAffixesOf(account.Uid, gun.GunId), cooking.FoodRows(account.Uid, gun.GunId), supportRows,
                 ModSkillsOf(WeaponOf(gun)?.EquippedModIds ?? [], mods),
-                WeaponOf(gun) is { } own ? WeaponModSkins.Of(accountState, account.Uid, own.Id) : null);
+                WeaponOf(gun) is { } own ? WeaponModSkins.Of(accountState, account.Uid, own.Id) : null,
+                PresetSkillsOf.TryGetValue(gun, out IReadOnlyList<uint>? presetSkills) ? presetSkills : null);
             // The squad of a 遗珍回收 battle (A-121; the client names each unit by its GunPresetData id, A-123) is the preset squad of the map, not the account's own characters: a character the account
             // does not own (or owns at another level) fights with the level and grade of its preset (GunPresetData col 6 / 16).
             IReadOnlyList<RougeService.TeamGun> rougeTeam = rougePlan == 0 ? [] : rouge.Team((uint)uid, rougePlan);
@@ -380,6 +381,10 @@ namespace Griffin.GameServer.Handlers
                 foreach ((uint unitId, RougeService.TeamGun? member) in chosen)
                 {
                     GunEntity gun = RougeUnitOf(member!, ownedGuns.GetValueOrDefault(member!.GunId));
+                    // a preset member brings its own skills too (A-288)
+                    if (member.PresetId != 0 && tableService.GetTable<GunPresetData>().FirstOrDefault(row => row.Id == member.PresetId) is { } memberPreset
+                        && BattleUnitBuilder.PresetSkills(tableService, memberPreset) is { Count: > 0 } memberSkills)
+                        PresetSkillsOf.AddOrUpdate(gun, memberSkills);
                     playerUnits.Add(BattleUnitBuilder.GunUnit(tableService, unitId, gun.GunId, gun.ToProtoGunCharacter(), WeaponOf(gun), RotationOf(unitId), InputsOf(gun)));
                 }
             }
@@ -470,8 +475,8 @@ namespace Griffin.GameServer.Handlers
                     {
                         // the stage lends its own character (story missions such as 2-10 and SL-4-5 name a GunPresetData id here, not one of the account's characters): without a
                         // unit the client has nothing to control, skips every turn by itself and freezes (A-170)
-                        uint source = TableFields.U(presetRow, 2);
-                        gun = RougeUnitOf(new RougeService.TeamGun(source, TableFields.U(presetRow, 16), gunId, TableFields.U(presetRow, 6)), ownedGuns.GetValueOrDefault(source));
+                        // same builder as every other preset unit: level (heroic too), costume and the preset's own skills (A-288)
+                        gun = PresetUnitOf(presetRow, ownedGuns.GetValueOrDefault(TableFields.U(presetRow, 2)), heroLevel);
                     }
                     else
                         continue;
@@ -503,6 +508,9 @@ namespace Griffin.GameServer.Handlers
             return battle;
         }
 
+        /// <summary>The skills a preset unit brings from its GunPresetData row (A-288), keyed by the unit built for the battle.</summary>
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<GunEntity, IReadOnlyList<uint>> PresetSkillsOf = new();
+
         private GunEntity PresetUnitOf(GunPresetData preset, GunEntity? owned, uint heroLevel = 0)
         {
             uint source = TableFields.U(preset, 2);
@@ -517,6 +525,10 @@ namespace Griffin.GameServer.Handlers
             gun.GunClass = Math.Max(gun.GunClass, GunService.ClassForLevel((int)level));
             if (costume != 0)
                 gun.CostumeId = costume;
+            // the stage's own skills of the preset (GunPresetData columns 9, 47, 48): the dice throws that score in DA-1-5 (精准稳掷 / 狂热豪掷 of presets
+            // 3270501/3270502). Built with the doll's own skills the unit could never score and the stage could not be won (A-288).
+            if (BattleUnitBuilder.PresetSkills(tableService, preset) is { Count: > 0 } skills)
+                PresetSkillsOf.AddOrUpdate(gun, skills);
             return gun;
         }
 

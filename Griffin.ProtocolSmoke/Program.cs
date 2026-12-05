@@ -805,6 +805,33 @@ if (scenario is "all" or "lobbyroom")
 // Each check pins a bug that was fixed after a player report; it must fail on the code before the fix.
 if (scenario is "all" or "regress")
 {
+    // R-44 (2026-12-05, players) DA-1-5 of 沉没夜潮 (stage 32705): the score never rose and the stage could not be won. Its fixed units are presets
+    // 3270501/3270502 whose own skills (GunPresetData columns 9/47/48: the dice throws 精准稳掷 / 狂热豪掷 that give the points) were replaced by the
+    // dolls' normal skills. The units must carry the preset skills.
+    {
+        static bool HasVarint(byte[] data, uint value)
+        {
+            var bytes = new List<byte>();
+            do { byte b = (byte)(value & 0x7F); value >>= 7; if (value != 0) b |= 0x80; bytes.Add(b); } while (value != 0);
+            for (int i = 0; i + bytes.Count <= data.Length; i++)
+                if (data.AsSpan(i, bytes.Count).SequenceEqual(bytes.ToArray()))
+                    return true;
+            return false;
+        }
+
+        main.Send(new CS_StageStart { StcStageId = 32705 });
+        main.ReadFor(TimeSpan.FromSeconds(3));
+        main.Send(new CS_StageInto());
+        var r44 = main.ReadFor(TimeSpan.FromSeconds(4)).Select(p => p.Message).OfType<SC_StageInto>().FirstOrDefault();
+        byte[] r44Bytes = r44 is null ? [] : Google.Protobuf.MessageExtensions.ToByteArray(r44);
+        uint[] r44Skills = [327050101, 327050102, 327050201, 327050202];
+        Check("regress R-44: the fixed units of DA-1-5 carry their preset's own skills (the dice throws that score)",
+            r44 is not null && r44Skills.All(skill => HasVarint(r44Bytes, skill)),
+            $"into={(r44 is null ? "none" : r44Bytes.Length + " bytes")} skills={string.Join(',', r44Skills.Where(skill => HasVarint(r44Bytes, skill)))}");
+        main.Send(new CS_StageExit());
+        main.ReadFor(TimeSpan.FromSeconds(1));
+    }
+
     // R-43 (2026-12-04, players) opening the selection box 996001 (至臻成长箱) choosing growth data 995106 x10 left the reward screen stuck on a
     // "Text" placeholder and the game could not go on.
     if (Environment.GetEnvironmentVariable("GRIFFIN_GM_TOKEN") is { Length: > 0 } r43Token)
