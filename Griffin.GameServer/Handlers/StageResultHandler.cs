@@ -257,7 +257,17 @@ namespace Griffin.GameServer.Handlers
                 // Separate runs accumulate: an objective met once stays met.
                 uint newMask = ChallengeMask(stage, completedChallenges);
                 if (heroic)
+                {
                     record.BEGDAIAHIBG = newMask;
+                    // a heroic clear also clears the normal stage with the same objectives (field 4): since the heroic ones went to field 8 alone, a
+                    // stage won only in heroic mode stayed unfinished in the normal map (A-290)
+                    Dictionary<string, HashSet<uint>> normalState = accountState.Get<Dictionary<string, HashSet<uint>>>(uid, "stage.challenge_ids") ?? [];
+                    if (!normalState.TryGetValue(stageKey, out HashSet<uint>? normalDone))
+                        normalState[stageKey] = normalDone = [];
+                    normalDone.UnionWith(validChallenges);
+                    record.CompleteChallenges = ChallengeMask(stage, normalDone);
+                    accountState.Set(uid, "stage.challenge_ids", normalState);
+                }
                 else
                     record.CompleteChallenges = newMask;
                 // old_ccs / new_ccs of SC_StageResult (fields 10 / 11): ASSUMPTION (no official capture) that they are the objective masks

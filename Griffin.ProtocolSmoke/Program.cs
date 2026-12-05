@@ -823,6 +823,81 @@ if (scenario is "all" or "regress")
             $"row={r46Info?.KFNCPJPPGEF} condiment={r46Info?.MGIKONEONBF}");
     }
 
+    // R-48 (2026-12-06, players) a stage won in heroic mode stayed unfinished in the normal map: since R-39 the heroic objectives go to field 8 of the
+    // record alone. A heroic win must also fill the normal objectives (field 4).
+    {
+        main.Send(new CS_StageStart { StcStageId = 34605, Other = new StageOther { HeroChapter = new GKAIDEKFIKC { LBCHINFNBCM = true, MIELBFDOBBE = 60, ChapterId = 4050 } } });
+        main.ReadFor(TimeSpan.FromSeconds(2));
+        main.Send(new CS_StageInto { Guns = { [2424868u] = 1017u } });
+        main.ReadFor(TimeSpan.FromSeconds(3));
+        main.Send(new CS_StageResult { BattleResult = BattleResult.Win, Count = 1, StageCount = 1 });
+        main.ReadFor(TimeSpan.FromSeconds(2));
+        var r48Report = new CS_StageResult.Types.DGCMCOFLOJF { BattleResult = BattleResult.Win, StageProgress = new StageProgress { Challenges = { 10101u } } };
+        main.Send(new CS_StageResultNext { SeqId = 0, Type = StageResultType.StageResult, Data = Google.Protobuf.ByteString.CopyFrom(Google.Protobuf.MessageExtensions.ToByteArray(r48Report)) });
+        var r48Record = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_StageRecordUpdate>().Select(u => u.Record).FirstOrDefault(r => r.StageId == 34605);
+        Check("regress R-48: a heroic win fills the heroic objectives (field 8) and also the normal ones (field 4)",
+            r48Record is not null && (r48Record.BEGDAIAHIBG & 1) == 1 && (r48Record.CompleteChallenges & 1) == 1 && r48Record.FirstPassTime != 0,
+            r48Record?.ToString() ?? "no record");
+        main.Send(new CS_StageExit { State = EDDABKEADDC.StageExitStateLeave });
+        main.ReadFor(TimeSpan.FromSeconds(1));
+    }
+
+    // R-47 (2026-12-06, players) the accessories of a doll's weapon and the remoulding of its core no longer counted once the unit spawned (the
+    // deployment screen showed them): the unit's Gun.details must carry the full accessories (field 9) and their affixes must change its stats.
+    {
+        main.Send(new CS_Chat { Uid = 1, Message = "/inventory addall weaponmod" });
+        main.ReadFor(TimeSpan.FromSeconds(8));
+        main.Send(new CS_GunWeaponMods());
+        var r47Mods = main.ReadFor(TimeSpan.FromSeconds(8)).Select(p => p.Message).OfType<SC_GunWeaponMods>().SelectMany(m => m.Mods).ToList();
+        main.Send(new CS_GunWeapons());
+        var r47Weapon = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_GunWeapons>().SelectMany(m => m.Weapons.Where(w => m.FEDCFGGDNBN.GetValueOrDefault(w.Id) == 1017u)).FirstOrDefault();
+        static List<byte[]> R47Fields(byte[] bytes, int number)
+        {
+            var found = new List<byte[]>();
+            var reader = new CodedInputStream(bytes);
+            uint tag;
+            while ((tag = reader.ReadTag()) != 0)
+            {
+                if ((tag >> 3) == number && (tag & 7) == 2) found.Add(reader.ReadBytes().ToByteArray());
+                else reader.SkipLastField();
+            }
+            return found;
+        }
+        static int R47Side(byte[] camp) { var r = new CodedInputStream(camp); uint t = r.ReadTag(); return (t >> 3) == 1 ? r.ReadEnum() : 0; }
+        byte[]? R47Unit()
+        {
+            main.Send(new CS_StageStart { StcStageId = 34605 });
+            main.ReadFor(TimeSpan.FromSeconds(2));
+            main.Send(new CS_StageInto { Guns = { [2424868u] = 1017u } });
+            var into = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_StageInto>().FirstOrDefault()?.Stage;
+            main.Send(new CS_StageExit());
+            main.ReadFor(TimeSpan.FromSeconds(1));
+            return into?.Camps.Select(c => c.ToByteArray()).Where(c => R47Side(c) == 1).SelectMany(c => R47Fields(c, 2)).Select(u => R47Fields(u, 1).FirstOrDefault()).FirstOrDefault(u => u is not null);
+        }
+
+        if (r47Weapon is not null && r47Mods.Count >= 3)
+        {
+            for (uint slot = 1; slot <= 3; slot++)
+                main.Send(new CS_GunWeaponModBelong { WeaponId = r47Weapon.Id, Slot = slot, WeaponModId = 0 });
+            main.ReadFor(TimeSpan.FromSeconds(2));
+            byte[]? bare = R47Unit();
+            var worn = r47Mods.Take(3).ToList();
+            for (int i = 0; i < 3; i++)
+                main.Send(new CS_GunWeaponModBelong { WeaponId = r47Weapon.Id, Slot = (uint)i + 1, WeaponModId = worn[i].Id });
+            main.ReadFor(TimeSpan.FromSeconds(2));
+            byte[]? dressed = R47Unit();
+            byte[] Stats(byte[]? unit) => unit is null ? [] : R47Fields(unit, 22).FirstOrDefault() ?? [];
+            byte[] GunOf(byte[]? unit) => unit is null ? [] : R47Fields(unit, 1).FirstOrDefault() ?? [];
+            // the unit's Gun.details (field 30): field 9 = the full accessories (with affixes), field 6 = the core plugins (A-289)
+            int FullMods(byte[]? unit) => unit is null ? -1 : R47Fields(GunOf(unit), 30).SelectMany(d => R47Fields(d, 9)).Count();
+            Check("regress R-47: the doll's weapon carries its accessories in battle and their affixes change its stats",
+                dressed is not null && bare is not null && FullMods(bare) == 0 && FullMods(dressed) == 3 && !Stats(dressed).SequenceEqual(Stats(bare)),
+                $"full mods {FullMods(bare)}->{FullMods(dressed)} stats bytes {Stats(bare).Length}->{Stats(dressed).Length} same={Stats(dressed).SequenceEqual(Stats(bare))}");
+        }
+        else
+            Check("regress R-47: the account has 1017's weapon and accessories", false, $"weapon={r47Weapon?.Id} mods={r47Mods.Count}");
+    }
+
     // R-44 (2026-12-05, players) DA-1-5 of 沉没夜潮 (stage 32705): the score never rose and the stage could not be won. Its fixed units are presets
     // 3270501/3270502 whose own skills (GunPresetData columns 9/47/48: the dice throws 精准稳掷 / 狂热豪掷 that give the points) were replaced by the
     // dolls' normal skills. The units must carry the preset skills.

@@ -365,7 +365,10 @@ namespace Griffin.GameServer.Handlers
                     .Select(k => (k.StcId, PublicTalentHandler.AffixesOf(accountState, account.Uid, k.Id))).ToList(),
                 PluginAffixesOf(account.Uid, gun.GunId), cooking.FoodRows(account.Uid, gun.GunId), supportRows,
                 ModSkillsOf(WeaponOf(gun)?.EquippedModIds ?? [], mods),
-                WeaponOf(gun) is { } own ? WeaponModSkins.Of(accountState, account.Uid, own.Id) : null);
+                WeaponOf(gun) is { } own ? WeaponModSkins.Of(accountState, account.Uid, own.Id) : null,
+                WeaponMods: (WeaponOf(gun)?.EquippedModIds ?? []).Where(id => id != 0).Select(id => mods.FirstOrDefault(m => m.Id == id)).Where(m => m is not null)
+                    .Select(m => ModPolarity.ToProto(tableService, allRefine, m!)).ToList(),
+                Plugins: PluginsOf(account.Uid, gun.GunId));
             // The squad of a 遗珍回收 battle (A-121; the client names each unit by its GunPresetData id, A-123) is the preset squad of the map, not the account's own characters: a character the account
             // does not own (or owns at another level) fights with the level and grade of its preset (GunPresetData col 6 / 16).
             IReadOnlyList<RougeService.TeamGun> rougeTeam = rougePlan == 0 ? [] : rouge.Team((uint)uid, rougePlan);
@@ -605,10 +608,13 @@ namespace Griffin.GameServer.Handlers
         }
 
         /// <summary>The affixes of the plugins in the six slots of the core of a character (A-75).</summary>
-        private IReadOnlyList<uint> PluginAffixesOf(uint uid, uint gunId)
+        private IReadOnlyList<uint> PluginAffixesOf(uint uid, uint gunId) => PluginsOf(uid, gunId).SelectMany(plugin => plugin.ACEIFDEGLMH).ToList();
+
+        /// <summary>The plugins in the six slots of the core of a character.</summary>
+        private IReadOnlyList<GunRemouldingPlugin> PluginsOf(uint uid, uint gunId)
         {
             ulong[] slots = RemouldingPlugins.SlotsOf(accountState, uid, gunId);
-            return PluginInventory.Catalog(tableService, accountState, uid).RemouldingPlugins.Where(plugin => slots.Contains(plugin.Id)).SelectMany(plugin => plugin.ACEIFDEGLMH).ToList();
+            return PluginInventory.Catalog(tableService, accountState, uid).RemouldingPlugins.Where(plugin => slots.Contains(plugin.Id)).ToList();
         }
 
         /// <summary>TogetherGun/TogetherLevel: the character of a together-battle (affection event, A-55) that the client names in <c>StageOther.together</c>. HeroLevel/HeroChapterId: the enemy level a heroic chapter battle (英雄模式) scales to, named by the client in <c>StageOther.hero_chapter</c>.</summary>
