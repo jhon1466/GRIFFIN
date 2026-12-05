@@ -930,6 +930,36 @@ if (scenario is "all" or "regress")
         main.ReadFor(TimeSpan.FromSeconds(1));
     }
 
+    // R-49 (2026-12-06, players) a player who forgot the password could not get in ("账户登录信息已失效" = 10004 incorrect password) and there was no
+    // way to give a new one: GM POST /api/gm/accounts/{uid}/password sets it; the new one logs in, the old one no longer does.
+    if (Environment.GetEnvironmentVariable("GRIFFIN_GM_TOKEN") is { Length: > 0 } r49Token)
+    {
+        httpClient.DefaultRequestHeaders.Remove("X-GM-Token");
+        httpClient.DefaultRequestHeaders.Add("X-GM-Token", r49Token);
+        string r49Acc = await httpClient.GetStringAsync($"{http}/api/gm/accounts?q={Uri.EscapeDataString(email)}");
+        var r49Uid = System.Text.RegularExpressions.Regex.Match(r49Acc, @"""uid""\s*:\s*(\d+)");
+        async Task<int> R49Login(string pass)
+        {
+            using var r = await httpClient.PostAsJsonAsync($"{http}/email/login", new { email, passwd = pass });
+            using var d = JsonDocument.Parse(await r.Content.ReadAsStringAsync());
+            return d.RootElement.GetProperty("code").GetInt32();
+        }
+
+        if (r49Uid.Success)
+        {
+            string newPassword = password + "-r49";
+            var set = await httpClient.PostAsJsonAsync($"{http}/api/gm/accounts/{r49Uid.Groups[1].Value}/password", new { password = newPassword });
+            int withNew = await R49Login(newPassword), withOld = await R49Login(password);
+            var tooShort = await httpClient.PostAsJsonAsync($"{http}/api/gm/accounts/{r49Uid.Groups[1].Value}/password", new { password = "123" });
+            await httpClient.PostAsJsonAsync($"{http}/api/gm/accounts/{r49Uid.Groups[1].Value}/password", new { password });
+            Check("regress R-49: the GM password reset lets the new password in, keeps the old one out and refuses a too short one",
+                set.IsSuccessStatusCode && withNew == 0 && withOld == 10004 && (int)tooShort.StatusCode == 400 && await R49Login(password) == 0,
+                $"set={(int)set.StatusCode} new={withNew} old={withOld} short={(int)tooShort.StatusCode}");
+        }
+        else
+            Check("regress R-49: the smoke account is found by the GM API", false, r49Acc);
+    }
+
     // R-43 (2026-12-04, players) opening the selection box 996001 (至臻成长箱) choosing growth data 995106 x10 left the reward screen stuck on a
     // "Text" placeholder and the game could not go on.
     if (Environment.GetEnvironmentVariable("GRIFFIN_GM_TOKEN") is { Length: > 0 } r43Token)

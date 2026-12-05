@@ -1,4 +1,4 @@
-using Griffin.Common.Manager;
+﻿using Griffin.Common.Manager;
 using Griffin.Database.Entities;
 using Griffin.Database.Services;
 using Griffin.SDKServer.Models;
@@ -122,7 +122,8 @@ namespace Griffin.SDKServer.Services
             };
         }
 
-        private static string HashPassword(string password)
+        /// <summary>How a password is stored (AccountEntity.PasswordHash): SHA-256, lowercase hex. Also used by the GM password reset.</summary>
+        public static string HashPassword(string password)
         {
             var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(password));
             return Convert.ToHexString(bytes).ToLowerInvariant();

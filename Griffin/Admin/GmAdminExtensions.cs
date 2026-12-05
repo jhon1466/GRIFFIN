@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
@@ -165,6 +165,26 @@ public static class GmAdminExtensions
             try { await AuditAsync(app, uid, "account.delete", new { deleted = true }); }
             catch (Exception ex) { loggerFactory.CreateLogger("GmAdmin").LogError(ex, "Account {Uid} was deleted but its audit file could not be written.", uid); }
             return Results.Ok(new { uid, deleted = true });
+        });
+
+        // A player who forgot the password (the client only says "账户登录信息已失效": a wrong password answers 10004) gets a new one here.
+        api.MapPost("/accounts/{uid}/password", async (uint uid, ResetPasswordRequest request, GriffinDbContext db, ILoggerFactory loggerFactory) =>
+        {
+            if (uid == 0) return Results.BadRequest(new { error = "El UID debe ser positivo." });
+            string password = request.Password ?? string.Empty;
+            if (password.Length < 6 || password.Length > 64 || password.Trim() != password)
+                return Results.BadRequest(new { error = "La contraseña debe tener entre 6 y 64 caracteres, sin espacios al principio ni al final." });
+            lock (AccountLock.For(uid))
+            {
+                AccountEntity? account = db.Accounts.SingleOrDefault(a => a.Uid == uid);
+                if (account is null) return Results.NotFound(new { error = "No existe esa cuenta." });
+                account.PasswordHash = Griffin.SDKServer.Services.AuthService.HashPassword(password);
+                db.SaveChanges();
+            }
+
+            try { await AuditAsync(app, uid, "account.password", new { reset = true }); }
+            catch (Exception ex) { loggerFactory.CreateLogger("GmAdmin").LogError(ex, "Password of account {Uid} was reset but its audit file could not be written.", uid); }
+            return Results.Ok(new { uid, reset = true });
         });
 
         api.MapPost("/accounts/{uid}/items", async (uint uid, GrantItemRequest request,
@@ -656,6 +676,7 @@ public static class GmAdminExtensions
     }
 
     public sealed record GrantItemRequest(uint ItemId, int Count);
+    public sealed record ResetPasswordRequest(string? Password);
     public sealed record CharacterRequest(uint GunId, int Level = 1, int? Segment = null);
     public sealed record RemouldingTraitsRequest(string PluginId, List<uint> Traits);
     public sealed record GrantWeaponRequest(uint WeaponId, int Count = 1);
