@@ -25,7 +25,7 @@ namespace Griffin.GameServer.Services
     /// without level, class, weapon or module scaling (the tutorial units are level 1).
     /// </summary>
     /// <summary>What the account adds to the stats of a character besides its own tables (A-73): the character, the control room level and the stages passed.</summary>
-    public sealed record StatInputs(GunEntity Gun, uint ControlRoomLevel, IReadOnlySet<uint> PassedStages, IReadOnlyList<(int Property, int Value)> ModAffixes, IReadOnlyList<(uint Stc, ulong Affixes)> PublicKeys, IReadOnlyList<uint> PluginAffixes, IReadOnlyList<uint> FoodRows, IReadOnlyList<uint> SupportRows, IReadOnlyList<(uint Skill, int[] Values)>? ModSkills = null, IReadOnlyList<uint>? ModSkins = null, IReadOnlyList<uint>? PresetSkills = null);
+    public sealed record StatInputs(GunEntity Gun, uint ControlRoomLevel, IReadOnlySet<uint> PassedStages, IReadOnlyList<(int Property, int Value)> ModAffixes, IReadOnlyList<(uint Stc, ulong Affixes)> PublicKeys, IReadOnlyList<uint> PluginAffixes, IReadOnlyList<uint> FoodRows, IReadOnlyList<uint> SupportRows, IReadOnlyList<(uint Skill, int[] Values)>? ModSkills = null, IReadOnlyList<uint>? ModSkins = null, IReadOnlyList<uint>? PresetSkills = null, IReadOnlyList<uint>? PresetKeys = null);
 
     public static class BattleUnitBuilder
     {
@@ -118,7 +118,7 @@ namespace Griffin.GameServer.Services
                 output.WriteUInt32(pointId);
                 WriteBytes(output, 3, System.Text.Encoding.UTF8.GetBytes(rotation));
                 WriteBytes(output, 10, []);
-                WriteBytes(output, 11, SkillMessage(tables, gunId, character.Grade, weapon?.WeaponId ?? DefaultWeaponOf(tables, gunId), (uint)Math.Max(1, weapon?.BreakTimes ?? 1), CoreSkills(tables, inputs), KeySkills(tables, inputs), inputs?.ModSkills, inputs?.Gun.PrivateTalentSkillItems, inputs?.PresetSkills));
+                WriteBytes(output, 11, SkillMessage(tables, gunId, character.Grade, weapon?.WeaponId ?? DefaultWeaponOf(tables, gunId), (uint)Math.Max(1, weapon?.BreakTimes ?? 1), CoreSkills(tables, inputs), KeySkills(tables, inputs), inputs?.ModSkills, inputs?.Gun.PrivateTalentSkillItems, inputs?.PresetSkills, inputs?.PresetKeys));
                 WriteBytes(output, 12, []);
                 WriteBytes(output, 22, PropertyMap(StatsOf(tables, gunId, weapon, character.Level, character.GunClass, inputs)));
                 WriteBytes(output, 23, []);
@@ -619,7 +619,7 @@ namespace Griffin.GameServer.Services
             return new[] { 9, 47, 48 }.Select(column => TableFields.U(preset, column)).Where(id => id != 0 && known.Contains(id)).Distinct().ToList();
         }
 
-        private static byte[] SkillMessage(ITableService tables, uint gunId, uint grade, uint weaponId = 0, uint breaks = 1, IReadOnlyList<uint>? coreSkills = null, IReadOnlyList<uint>? keySkills = null, IReadOnlyList<(uint Skill, int[] Values)>? accessories = null, IReadOnlyList<uint>? privateKeys = null, IReadOnlyList<uint>? presetSkills = null)
+        private static byte[] SkillMessage(ITableService tables, uint gunId, uint grade, uint weaponId = 0, uint breaks = 1, IReadOnlyList<uint>? coreSkills = null, IReadOnlyList<uint>? keySkills = null, IReadOnlyList<(uint Skill, int[] Values)>? accessories = null, IReadOnlyList<uint>? privateKeys = null, IReadOnlyList<uint>? presetSkills = null, IReadOnlyList<uint>? presetKeys = null)
         {
             GunGradeData? gradeRow = tables.GetTable<GunGradeData>().FirstOrDefault(row => row.Id == gunId * 100 + grade + 1)
                 ?? tables.GetTable<GunGradeData>().FirstOrDefault(row => row.Id == gunId * 100 + 1);
@@ -685,6 +685,11 @@ namespace Griffin.GameServer.Services
                     if (skill != 0 && !skills.Contains(skill))
                         skills.Add(skill);
             }
+
+            // the fixed keys of a preset (GunPresetData column 56, BattleSkillData ids) are added to whatever skills the unit has (A-288)
+            foreach (uint key in presetKeys ?? [])
+                if (key != 0 && !skills.Contains(key))
+                    skills.Add(key);
 
             Dictionary<uint, uint> displayOrder = [];
             foreach (BattleSkillDisplayData display in tables.GetTable<BattleSkillDisplayData>().Where(row => skills.Contains(TableFields.U(row, 1))))

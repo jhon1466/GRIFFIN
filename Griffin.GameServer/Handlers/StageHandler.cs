@@ -331,6 +331,7 @@ namespace Griffin.GameServer.Handlers
                 .GroupBy(gun => gun.GunId).ToDictionary(group => group.Key, group => group.First());
             WeaponEntity[] weapons = weaponService.GetPlayerWeapons(account.Uid);
             WeaponEntity? WeaponOf(GunEntity gun) =>
+                PresetLoadouts.TryGetValue(gun, out PresetLoadout? loadout) ? loadout.Weapon :
                 weapons.FirstOrDefault(w => w.Id == gun.WeaponId && w.Id != 0) ?? weapons.FirstOrDefault(w => w.GunId == gun.GunId);
             // "pointId:(rotation):gunId:..." per starter unit: the facing the client expects for each deployment point
             // Merge col 16 (default_guns) and col 3 (gun_birth_points) so fixed/preset points also get their facing.
@@ -354,15 +355,17 @@ namespace Griffin.GameServer.Handlers
             Dictionary<string, ModRefineState> allRefine = ModPolarity.All(accountState, account.Uid);
             IReadOnlyList<uint> supportRows = SupportChips.ActiveRows(tableService, accountState, account.Uid);
             IReadOnlyList<(ulong Id, uint StcId)> publicKeys = PublicTalentHandler.ItemsOf(accountState, account.Uid);
-            StatInputs InputsOf(GunEntity gun) => new(gun, controlRoomLevel, passedStages,
+            StatInputs InputsOf(GunEntity gun) => PresetLoadouts.TryGetValue(gun, out PresetLoadout? preset)
+                ? BaseInputsOf(gun) with { ModAffixes = preset.ModAffixes, ModSkills = preset.ModSkills, PresetSkills = preset.Skills, PresetKeys = preset.Keys }
+                : BaseInputsOf(gun);
+            StatInputs BaseInputsOf(GunEntity gun) => new(gun, controlRoomLevel, passedStages,
                 (WeaponOf(gun)?.EquippedModIds ?? []).Where(id => id != 0).Select(id => mods.FirstOrDefault(m => m.Id == id)).Where(m => m is not null)
                     .SelectMany(m => ModPolarity.Values(m!.Field7, ModPolarity.From(allRefine, m.Id).Polarity)).ToList(),
                 gun.PublicTalentSkillItemsUid.Where(id => id != 0).Select(id => publicKeys.FirstOrDefault(k => k.Id == id)).Where(k => k.Id != 0)
                     .Select(k => (k.StcId, PublicTalentHandler.AffixesOf(accountState, account.Uid, k.Id))).ToList(),
                 PluginAffixesOf(account.Uid, gun.GunId), cooking.FoodRows(account.Uid, gun.GunId), supportRows,
                 ModSkillsOf(WeaponOf(gun)?.EquippedModIds ?? [], mods),
-                WeaponOf(gun) is { } own ? WeaponModSkins.Of(accountState, account.Uid, own.Id) : null,
-                PresetSkillsOf.TryGetValue(gun, out IReadOnlyList<uint>? presetSkills) ? presetSkills : null);
+                WeaponOf(gun) is { } own ? WeaponModSkins.Of(accountState, account.Uid, own.Id) : null);
             // The squad of a 遗珍回收 battle (A-121; the client names each unit by its GunPresetData id, A-123) is the preset squad of the map, not the account's own characters: a character the account
             // does not own (or owns at another level) fights with the level and grade of its preset (GunPresetData col 6 / 16).
             IReadOnlyList<RougeService.TeamGun> rougeTeam = rougePlan == 0 ? [] : rouge.Team((uint)uid, rougePlan);
@@ -382,9 +385,8 @@ namespace Griffin.GameServer.Handlers
                 {
                     GunEntity gun = RougeUnitOf(member!, ownedGuns.GetValueOrDefault(member!.GunId));
                     // a preset member brings its own skills too (A-288)
-                    if (member.PresetId != 0 && tableService.GetTable<GunPresetData>().FirstOrDefault(row => row.Id == member.PresetId) is { } memberPreset
-                        && BattleUnitBuilder.PresetSkills(tableService, memberPreset) is { Count: > 0 } memberSkills)
-                        PresetSkillsOf.AddOrUpdate(gun, memberSkills);
+                    if (member.PresetId != 0 && tableService.GetTable<GunPresetData>().FirstOrDefault(row => row.Id == member.PresetId) is { } memberPreset)
+                        PresetLoadouts.AddOrUpdate(gun, LoadoutOf(memberPreset, (uint)Math.Max(1, gun.Level)));
                     playerUnits.Add(BattleUnitBuilder.GunUnit(tableService, unitId, gun.GunId, gun.ToProtoGunCharacter(), WeaponOf(gun), RotationOf(unitId), InputsOf(gun)));
                 }
             }
@@ -508,8 +510,47 @@ namespace Griffin.GameServer.Handlers
             return battle;
         }
 
-        /// <summary>The skills a preset unit brings from its GunPresetData row (A-288), keyed by the unit built for the battle.</summary>
-        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<GunEntity, IReadOnlyList<uint>> PresetSkillsOf = new();
+        /// <summary>What a preset unit brings from its GunPresetData row instead of the account's copy of the doll (A-288).</summary>
+        private sealed record PresetLoadout(WeaponEntity? Weapon, IReadOnlyList<(int Property, int Value)> ModAffixes, IReadOnlyList<(uint Skill, int[] Values)> ModSkills, IReadOnlyList<uint> Skills, IReadOnlyList<uint> Keys);
+
+        /// <summary>The loadout of every preset unit built for a battle, keyed by that unit.</summary>
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<GunEntity, PresetLoadout> PresetLoadouts = new();
+
+        /// <summary>
+        /// The loadout of a GunPresetData row (A-288), columns read against the tables: 18 = weapon (GunWeaponData), 20 = its level, 21 = its breaks; 22 = the
+        /// accessories (WeaponModData; their affixes are rolled with the preset id as seed, so a preset always gets the same ones); 23 = "n:id" the
+        /// PowerSkillCsData row of the set power (skill = column 2, numbers = column 5); 9/47/48 = the stage's own skills and 56 = the fixed keys
+        /// (BattleSkillData ids). Before, a preset unit fought with the account's own weapon, no accessories and the doll's normal skills.
+        /// </summary>
+        private PresetLoadout LoadoutOf(GunPresetData preset, uint level)
+        {
+            uint weaponId = TableFields.U(preset, 18);
+            List<WeaponModEntity> mods = TableFields.List(preset, 22).Where(id => id != 0 && tableService.GetTable<WeaponModData>().Any(row => row.Id == id))
+                .Select((id, slot) => new WeaponModEntity { Id = 0, WeaponModId = id, Field7 = ModAffixes.Roll(tableService, id, preset.Id * 10UL + (ulong)slot) }).ToList();
+            WeaponEntity? weapon = weaponId == 0 || !tableService.GetTable<GunWeaponData>().Any(row => row.Id == weaponId) ? null : new WeaponEntity
+            {
+                Id = 0,
+                WeaponId = weaponId,
+                Level = (int)Math.Max(1u, TableFields.U(preset, 20) is var weaponLevel and > 0 ? weaponLevel : level),
+                BreakTimes = (int)Math.Max(1u, TableFields.U(preset, 21)),
+            };
+
+            List<(int Property, int Value)> affixes = mods.SelectMany(mod => ModPolarity.Values(mod.Field7, 0)).ToList();
+            List<(uint Skill, int[] Values)> powers = [];
+            string power = TableFields.S(preset, 23);
+            if (power.Split(':').LastOrDefault() is { } powerId && uint.TryParse(powerId, out uint powerRowId)
+                && tableService.GetTable<PowerSkillCsData>().FirstOrDefault(row => TableFields.U(row, 1) == powerRowId) is { } powerRow)
+            {
+                int[] numbers = TableFields.List(powerRow, 5).Select(v => (int)v).ToArray();
+                if (numbers.Length == 0)
+                    numbers = [TableFields.I(powerRow, 5)];
+                powers.Add((TableFields.U(powerRow, 2), numbers));
+            }
+
+            HashSet<uint> known = tableService.GetTable<BattleSkillData>().Select(row => TableFields.U(row, 1)).ToHashSet();
+            List<uint> keys = TableFields.List(preset, 56).Where(known.Contains).ToList();
+            return new PresetLoadout(weapon, affixes, powers, BattleUnitBuilder.PresetSkills(tableService, preset), keys);
+        }
 
         private GunEntity PresetUnitOf(GunPresetData preset, GunEntity? owned, uint heroLevel = 0)
         {
@@ -518,7 +559,8 @@ namespace Griffin.GameServer.Handlers
             // preset (Lv.18 against Lv.60 enemies, stage 34804 of chapter 4052) (A-282)
             uint level = Math.Max(Math.Max(1u, TableFields.U(preset, 6)), heroLevel);
             uint costume = TableFields.U(preset, 3);
-            GunEntity gun = RougeUnitOf(new RougeService.TeamGun(source, TableFields.U(preset, 16), preset.Id, level), owned);
+            // grade = column 17 (0..6; a 0 is left out of the row), not column 16, which no preset fills (every preset unit fought at grade 0)
+            GunEntity gun = RougeUnitOf(new RougeService.TeamGun(source, TableFields.U(preset, 17), preset.Id, level), owned);
             // No Preset/PresetId marking (A-257): every unit built with it vanished as soon as the battle began (CA-1-6 33605 / CA-1-8 33607 forced
             // units, also when the player put their own copy there, and the partner of the affection battle 42071), while the lent units of A-123/A-130/A-170,
             // built exactly like this without the marking, fight normally.
@@ -527,8 +569,7 @@ namespace Griffin.GameServer.Handlers
                 gun.CostumeId = costume;
             // the stage's own skills of the preset (GunPresetData columns 9, 47, 48): the dice throws that score in DA-1-5 (精准稳掷 / 狂热豪掷 of presets
             // 3270501/3270502). Built with the doll's own skills the unit could never score and the stage could not be won (A-288).
-            if (BattleUnitBuilder.PresetSkills(tableService, preset) is { Count: > 0 } skills)
-                PresetSkillsOf.AddOrUpdate(gun, skills);
+            PresetLoadouts.AddOrUpdate(gun, LoadoutOf(preset, level));
             return gun;
         }
 

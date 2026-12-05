@@ -828,6 +828,11 @@ if (scenario is "all" or "regress")
         Check("regress R-44: the fixed units of DA-1-5 carry their preset's own skills (the dice throws that score)",
             r44 is not null && r44Skills.All(skill => HasVarint(r44Bytes, skill)),
             $"into={(r44 is null ? "none" : r44Bytes.Length + " bytes")} skills={string.Join(',', r44Skills.Where(skill => HasVarint(r44Bytes, skill)))}");
+        // R-45 (2026-12-05) the rest of the preset loadout: its own weapon (column 18: 11044 / 11040) and its fixed keys (column 56)
+        uint[] r45Expected = [11044, 11040, 10270902, 10270905, 10240901, 10240903];
+        Check("regress R-45: the fixed units of DA-1-5 carry their preset's weapon and fixed keys",
+            r44 is not null && r45Expected.All(id => HasVarint(r44Bytes, id)),
+            $"found={string.Join(',', r45Expected.Where(id => HasVarint(r44Bytes, id)))}");
         main.Send(new CS_StageExit());
         main.ReadFor(TimeSpan.FromSeconds(1));
     }
