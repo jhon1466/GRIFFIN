@@ -1987,6 +1987,34 @@ if (scenario is "all" or "regress")
             $"pushed={R51Counts(r51Pushed)} login={R51Counts(r51Login)} same={r51Pushed?.Equals(r51Login)}");
     }
 
+    // R-52 (2026-12-05, players) saving the profile after "/inventory addall" froze the UI: the client marks every new entry as read, one
+    // CS_ReadIndex at a time (~1000), and each one re-read and re-saved the whole read set (~12 ms). Marks must be cheap and still kept.
+    // Name card collection slots must also be kept per category (only the last saved category survived) and returned by the options query.
+    {
+        var r52Watch = System.Diagnostics.Stopwatch.StartNew();
+        const int r52Count = 400;
+        for (uint i = 0; i < r52Count; i++)
+            main.Send(new CS_ReadIndex { Type = 37, Id = 900000 + i });
+        int r52Replies = 0;
+        var r52Until = DateTime.UtcNow.AddSeconds(20);
+        while (r52Replies < r52Count && DateTime.UtcNow < r52Until)
+            r52Replies += main.ReadFor(TimeSpan.FromMilliseconds(600)).Count(p => p.Message is SC_ReadIndex);
+        r52Watch.Stop();
+        Check("regress R-52: 400 read marks are answered quickly (each one saved the whole set and the profile froze)",
+            r52Replies == r52Count && r52Watch.Elapsed < TimeSpan.FromSeconds(3), $"replies={r52Replies} ms={r52Watch.ElapsedMilliseconds}");
+
+        main.Send(new CS_SetNameCardCollectionSlots { IMABPMACCPJ = (HLCNGJHKDDO)5, NNIHIEBCAGA = { 11u, 12u } });
+        main.Send(new CS_SetNameCardCollectionSlots { IMABPMACCPJ = (HLCNGJHKDDO)6, NNIHIEBCAGA = { 21u } });
+        main.ReadFor(TimeSpan.FromSeconds(1));
+        main.Send(new CS_QueryNameCardCollectionOptions { IMABPMACCPJ = (HLCNGJHKDDO)5 });
+        var r52Five = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_QueryNameCardCollectionOptions>().FirstOrDefault();
+        main.Send(new CS_QueryNameCardCollectionOptions { IMABPMACCPJ = (HLCNGJHKDDO)6 });
+        var r52Six = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_QueryNameCardCollectionOptions>().FirstOrDefault();
+        Check("regress R-52: name card collection slots are kept per category and returned by the options query",
+            r52Five is not null && r52Five.NNIHIEBCAGA.SequenceEqual([11u, 12u]) && r52Six is not null && r52Six.NNIHIEBCAGA.SequenceEqual([21u]),
+            $"5=[{string.Join(',', r52Five?.NNIHIEBCAGA ?? [])}] 6=[{string.Join(',', r52Six?.NNIHIEBCAGA ?? [])}]");
+    }
+
 }
 if (scenario is "all" or "formation")
 {

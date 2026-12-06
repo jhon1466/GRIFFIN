@@ -689,7 +689,7 @@ namespace Griffin.GameServer.Services
             // Doll index (type 10): the hardcoded list predates newer dolls, so register every owned doll (otherwise new characters
             // stay "未登记"). Value = "new, not yet seen" (the client sets true on SC_AddIndex and clears it when viewed), so owned entries go as false.
             // A doll obtained for the first time arrives through SC_AddIndex and stays new until the player looks at it.
-            HashSet<ulong> read = accountState.Get<HashSet<ulong>>(accountUid, Handlers.IndexHandler.ReadKey) ?? [];
+            IReadOnlySet<ulong> read = Handlers.IndexHandler.ReadSet(accountState, accountUid);
             foreach (GunEntity gun in inventoryService.GetPlayerInventory<GunEntity>(accountUid))
             {
                 if (gun.GunId != 0)

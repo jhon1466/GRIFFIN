@@ -37,7 +37,7 @@ namespace Griffin.GameServer.Services
             "LobbySchemeModifyName", "LobbySetCustomizeRoom", "LobbySetGunFavourite", "LobbySetSchemeV2",
             "LobbyShareCodeModifyName", "LockGunPublicTalentItem", "NamingCardGroup", "ReadNewDailyQuest", "SetAutoDismantleModRule", "TutorialSend", "SetBgm",
             "SetHandmadeCompart", "SetHandmadeData", "SetHandmadeWallPaper", "SetLobbyBgm", "SetLobbyMeilingConfig",
-            "SetLobbyPhotoCut", "SetNameCardCollectionSlots", "SetNameCardGameplaySlots", "SetNameCardTheme",
+            "SetLobbyPhotoCut", "SetNameCardGameplaySlots", "SetNameCardTheme",
             "SetPersonalInformationSetting", "SocialBlackRemove", "SocialBlackSet", "SupportAmmunitionAuto",
             "SupportChipDelLockPlan", "SupportChipLockPlan", "SupportChipSetLockPlan", "SupportFormationAmmunitionSequence",
             "SupportFormationModifyBaseChip", "SupportFormationModifyName", "SupportFormationSetBattleFormationId",
