@@ -79,80 +79,19 @@ namespace Griffin.GameServer.Handlers
             connection.SendAutoEncrypted(messages.ToArray());
         }
 
-        /// <summary>The first story of each character (id ends with 0301) is the one the lobby info announces as already done.</summary>
-        private static bool IsFirstStory(uint story) => story % 10000 == 301;
+        /// <summary>The first stories this server has always announced as done (characters up to 1078). A newer character (e.g. 1088) is not in
+        /// it: its first story comes unlocked (false) and must be claimable; it was refused as "already claimed" (-18025) because every id ending
+        /// in 0301 counted as done, and the story screen went black on the next try (A-295).</summary>
+        private static readonly HashSet<uint> DoneFirstStories = [10010301, 10080301, 10090301, 10130301, 10150301, 10170301, 10210301, 10220301, 10230301, 10240301, 10250301, 10260301, 10270301, 10280301, 10290301, 10320301, 10330301, 10340301, 10350301, 10360301, 10370301, 10380301, 10390301, 10400301, 10410301, 10420301, 10430301, 10440301, 10450301, 10470301, 10480301, 10490301, 10500301, 10510301, 10520301, 10530301, 10540301, 10550301, 10560301, 10570301, 10580301, 10590301, 10600301, 10610301, 10620301, 10630301, 10640301, 10650301, 10660301, 10670301, 10680301, 10690301, 10700301, 10710301, 10720301, 10730301, 10740301, 10750301, 10760301, 10770301, 10780301];
+
+        private static bool IsFirstStory(uint story) => DoneFirstStories.Contains(story);
 
 
         public override void HandleLobbyCharacterInfo(CS_LobbyCharacterInfo request, Connection connection)
         {
-            SC_LobbyCharacterInfo info = new()
-            {
-                ALPKEDLGCBP =
-                {
-                    [10010301u] = true,
-                    [10080301u] = true,
-                    [10090301u] = true,
-                    [10130301u] = true,
-                    [10150301u] = true,
-                    [10170301u] = true,
-                    [10210301u] = true,
-                    [10220301u] = true,
-                    [10230301u] = true,
-                    [10240301u] = true,
-                    [10250301u] = true,
-                    [10260301u] = true,
-                    [10270301u] = true,
-                    [10280301u] = true,
-                    [10290301u] = true,
-                    [10320301u] = true,
-                    [10330301u] = true,
-                    [10340301u] = true,
-                    [10350301u] = true,
-                    [10360301u] = true,
-                    [10370301u] = true,
-                    [10380301u] = true,
-                    [10390301u] = true,
-                    [10400301u] = true,
-                    [10410301u] = true,
-                    [10420301u] = true,
-                    [10430301u] = true,
-                    [10440301u] = true,
-                    [10450301u] = true,
-                    [10470301u] = true,
-                    [10480301u] = true,
-                    [10490301u] = true,
-                    [10500301u] = true,
-                    [10510301u] = true,
-                    [10520301u] = true,
-                    [10530301u] = true,
-                    [10540301u] = true,
-                    [10550301u] = true,
-                    [10560301u] = true,
-                    [10570301u] = true,
-                    [10580301u] = true,
-                    [10590301u] = true,
-                    [10600301u] = true,
-                    [10610301u] = true,
-                    [10620301u] = true,
-                    [10630301u] = true,
-                    [10640301u] = true,
-                    [10650301u] = true,
-                    [10660301u] = true,
-                    [10670301u] = true,
-                    [10680301u] = true,
-                    [10690301u] = true,
-                    [10700301u] = true,
-                    [10710301u] = true,
-                    [10720301u] = true,
-                    [10730301u] = true,
-                    [10740301u] = true,
-                    [10750301u] = true,
-                    [10760301u] = true,
-                    [10770301u] = true,
-                    [10780301u] = true,
-                },
-                NKDBHMMPFOO = { },
-            };
+            SC_LobbyCharacterInfo info = new();
+            foreach (uint story in DoneFirstStories)
+                info.ALPKEDLGCBP[story] = true;
 
             // stories claimed on this server are announced like the ones of the original state; the ones unlocked (LobbyCharacterUnlockStory)
             // and not claimed yet are announced with false (the client reads true = claimed, false = unlocked)

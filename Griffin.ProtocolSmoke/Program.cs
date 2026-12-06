@@ -2004,6 +2004,19 @@ if (scenario is "all" or "regress")
             r56Bg is not null && r56Bg.Details.Count > 5 && r56Bg.Details.Values.All(v => !v),
             $"count={r56Bg?.Details.Count} new={r56Bg?.Details.Values.Count(v => v)}");
 
+        // R-57 (2026-12-06, players) the first story of a newer doll (1088, not in the stories announced as done) was refused as "already
+        // claimed" (-18025) and the story screen went black. It is claimable once, and announced as claimed afterwards.
+        main.Send(new CS_LobbyCharacterUnlockStory { StoryId = 10880301 });
+        main.ReadFor(TimeSpan.FromSeconds(2));
+        main.Send(new CS_LobbyCharacterClaimReward { StoryId = 10880301 });
+        var r57 = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).ToList();
+        main.Send(new CS_LobbyCharacterInfo());
+        var r57Info = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_LobbyCharacterInfo>().FirstOrDefault();
+        Check("regress R-57: the first story of a newer doll (1088) is claimed, not refused as already claimed",
+            r57.OfType<SC_LobbyCharacterClaimReward>().Any(r => r.StoryId == 10880301) && !r57.OfType<SC_ReportError>().Any()
+                && r57Info?.ALPKEDLGCBP.GetValueOrDefault(10880301u) == true,
+            string.Join(",", r57.Select(m => m is SC_ReportError e ? $"error {e.ErrorNo}" : m.GetType().Name)));
+
         // R-54 (2026-12-05, players) the profile background card (CS_ModBackgroundCard) was stored but never sent back: after a new login it was
         // the default again. It travels in User field 38 of SC_Login.
         // R-55 (2026-12-05, players) the lobby showed no doll at login: the dozens of counter syncs that followed SC_QuestCount (~1 s on a full
