@@ -67,6 +67,8 @@ namespace Griffin.GameServer.Services
             if (state.Birthday is { } birthday) user.Birthday = birthday;
             if (state.Medal is { } medal) user.Medal = medal;
             if (state.Title is { } title) user.Title = title;
+            // field 38 = the name card background chosen with CS_ModBackgroundCard; it was stored but never sent back, so it reset on every login
+            if (state.BackgroundCard is { } card && card != 0) user.OAIMENKAOEO = card;
             if (state.Display is not null)
             {
                 user.DELPACHDBFG.Clear();

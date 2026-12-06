@@ -137,9 +137,45 @@ namespace Griffin.GameServer.Handlers
                     new CounterTypeCombination { CommonType = (CommonQuestCounters.Types.Type)72, CounterType = (PlayerCounterSystem)87 },
                 },
             });
-            if (connection.Account is not null)
-                connection.SendAutoEncrypted(questProgress.CounterSyncs(connection.Account.Uid)
-                    .Concat(battlepass.CounterSyncs(connection.Account.Uid)).Concat(eventTasks.CounterSyncs(connection.Account.Uid)).Cast<Google.Protobuf.IMessage>().ToArray());
+            if (connection.Account is not null && !LoginSyncs.Defer(connection))
+                connection.SendAutoEncrypted(LoginSyncs.Build(connection.Account.Uid, questProgress, battlepass, eventTasks));
+        }
+    }
+
+    /// <summary>
+    /// The counter syncs that follow SC_QuestCount at login (dozens of messages, ~1 s to build and send on a full account) held the next requests
+    /// back; the client builds the lobby while it waits and, when SC_BackgroundInfo came late, the lobby showed no doll (A-294). On the first
+    /// SC_QuestCount of a connection they wait and go right after SC_BackgroundInfo (built there: the services live only for one request);
+    /// a later CS_QuestCount sends them at once.
+    /// </summary>
+    internal static class LoginSyncs
+    {
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Connection, object> Seen = new();
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Connection, object> Pending = new();
+
+        public static Google.Protobuf.IMessage[] Build(uint uid, IDailyQuestProgressService questProgress, IBattlepassService battlepass, IEventTaskService eventTasks) =>
+            questProgress.CounterSyncs(uid).Concat(battlepass.CounterSyncs(uid)).Concat(eventTasks.CounterSyncs(uid)).Cast<Google.Protobuf.IMessage>().ToArray();
+
+        /// <summary>True when this is the first request of the connection: the syncs then wait for <see cref="TakePending"/>.</summary>
+        public static bool Defer(Connection connection)
+        {
+            lock (Pending)
+            {
+                if (!Seen.TryAdd(connection, new object()))
+                    return false;
+                Pending.AddOrUpdate(connection, new object());
+                return true;
+            }
+        }
+
+        public static bool TakePending(Connection connection)
+        {
+            lock (Pending)
+            {
+                // a CS_QuestCount that comes after SC_BackgroundInfo must not wait for it
+                Seen.TryAdd(connection, new object());
+                return Pending.Remove(connection);
+            }
         }
     }
 }

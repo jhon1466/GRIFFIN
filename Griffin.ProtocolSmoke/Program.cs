@@ -1992,6 +1992,26 @@ if (scenario is "all" or "regress")
         Check("regress R-53: what /inventory addall grants in the profile collections goes as already seen (true), so the profile editor does not re-mark it",
             r51Login is not null && r53Types.All(t => r51Login.Indices.TryGetValue(t, out var i) && i.Details.Count > 1 && i.Details.Values.All(v => v)),
             $"unseen={R53Unseen(r51Login)}");
+
+        // R-54 (2026-12-05, players) the profile background card (CS_ModBackgroundCard) was stored but never sent back: after a new login it was
+        // the default again. It travels in User field 38 of SC_Login.
+        // R-55 (2026-12-05, players) the lobby showed no doll at login: the dozens of counter syncs that followed SC_QuestCount (~1 s on a full
+        // account) held back SC_BackgroundInfo while the client built the lobby. At login they go after SC_BackgroundInfo.
+        main.Send(new CS_ModBackgroundCard { Id = 25037 });
+        main.ReadFor(TimeSpan.FromSeconds(2));
+        var r54 = await Connect(true);
+        var r54Login = r54.ReadFor(TimeSpan.FromSeconds(20)).Select(p => p.Message).OfType<SC_Login>().FirstOrDefault();
+        Check("regress R-54: the profile background card chosen is sent back at the next login (User field 38)",
+            r54Login?.User?.OAIMENKAOEO == 25037, $"card={r54Login?.User?.OAIMENKAOEO}");
+        r54.Send(new CS_QuestCount());
+        var r55Before = r54.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).ToList();
+        r54.Send(new CS_BackgroundInfo());
+        var r55After = r54.ReadFor(TimeSpan.FromSeconds(4)).Select(p => p.Message).ToList();
+        Check("regress R-55: at login the counter syncs wait for SC_BackgroundInfo and come right after it",
+            r55Before.OfType<SC_QuestCount>().Any() && !r55Before.OfType<SC_PlayerStatusCounterSync>().Any()
+                && r55After.OfType<SC_BackgroundInfo>().Any() && r55After.OfType<SC_PlayerStatusCounterSync>().Any(),
+            $"before={r55Before.OfType<SC_PlayerStatusCounterSync>().Count()} after={r55After.OfType<SC_PlayerStatusCounterSync>().Count()}");
+        r54.Dispose();
     }
 
     // R-52 (2026-12-05, players) saving the profile after "/inventory addall" froze the UI: the client marks every new entry as read, one

@@ -1,10 +1,11 @@
-using Griffin.Common.Networking;
+﻿using Griffin.Common.Networking;
 using Griffin.Common.Proto;
 using Griffin.GameServer.Services;
 
 namespace Griffin.GameServer.Handlers
 {
-    public sealed class BackgroundHandler(IBackgroundService backgroundService, IAccountStateService accountState) : BackgroundHandlerBase
+    public sealed class BackgroundHandler(IBackgroundService backgroundService, IAccountStateService accountState,
+        IDailyQuestProgressService questProgress, IBattlepassService battlepass, IEventTaskService eventTasks) : BackgroundHandlerBase
     {
         public override void HandleBackgroundInfo(CS_BackgroundInfo request, Connection connection)
         {
@@ -13,6 +14,9 @@ namespace Griffin.GameServer.Handlers
             if (connection.Account is not null && background == 998 && !ClientDataHandler.HasLobbyPreset(accountState, connection.Account.Uid))
                 background = BackgroundService.DefaultBackgroundId;
             connection.Send(new SC_BackgroundInfo { Background = background });
+            // the login counter syncs held back by the first CS_QuestCount (A-294)
+            if (connection.Account is not null && LoginSyncs.TakePending(connection))
+                connection.SendAutoEncrypted(LoginSyncs.Build(connection.Account.Uid, questProgress, battlepass, eventTasks));
         }
 
         public override void HandleBackgroundChange(CS_BackgroundChange request, Connection connection)
