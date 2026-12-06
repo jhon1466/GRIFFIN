@@ -411,14 +411,11 @@ namespace Griffin.GameServer.Handlers
 
                 GunEntity? ResolveUnit(uint unitId, uint gunId)
                 {
+                    // A type-2 point ("point:rot:gunId:2:presetId") offers the preset OR the player's own copy: the client sends the preset id when the
+                    // preset is chosen and the raw gun id for the player's own doll. The own doll used to be turned into the preset there (preset grade,
+                    // level and skills over the player's data) and fought with other stats than its preview (FA-1-7 34307, Dushevnaya, A-296).
                     if (ownedGuns.TryGetValue(gunId, out GunEntity? owned) && gunId < 100000)
-                    {
-                        // If this point is a type-2 fixed unit and the client sent the raw gunId instead of presetId, use its preset.
-                        if (fixedEntries.FirstOrDefault(e => e.PointId == unitId && e.PresetId != 0 && e.GunOrPresetId == gunId) is { PresetId: not 0 } fixedMatch
-                            && tableService.GetTable<GunPresetData>().FirstOrDefault(row => row.Id == fixedMatch.PresetId) is { } fixedPreset)
-                            return PresetUnitOf(fixedPreset, owned, heroLevel);
                         return owned;
-                    }
                     if (tableService.GetTable<GunPresetData>().FirstOrDefault(row => row.Id == gunId) is { } preset)
                         return PresetUnitOf(preset, ownedGuns.GetValueOrDefault(TableFields.U(preset, 2)), heroLevel);
                     if (fixedEntries.FirstOrDefault(e => e.PointId == unitId && e.PresetId != 0) is { PresetId: not 0 } fallbackFixed

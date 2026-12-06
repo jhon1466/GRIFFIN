@@ -916,6 +916,25 @@ if (scenario is "all" or "regress")
         }
         else
             Check("regress R-47: the account has 1017's weapon and accessories", false, $"weapon={r47Weapon?.Id} mods={r47Mods.Count}");
+
+        // R-58 (2026-12-06, players) FA-1-7 (34307) offers Dushevnaya (1023) at point 1507348 as preset 343071 OR the player's own copy. The player's
+        // own doll (raw gun id) was turned into the preset there and fought with other stats than its preview; it must fight as in any other stage.
+        byte[]? R58Unit(uint stage, uint point)
+        {
+            main.Send(new CS_StageStart { StcStageId = stage });
+            main.ReadFor(TimeSpan.FromSeconds(2));
+            main.Send(new CS_StageInto { Guns = { [point] = 1023u } });
+            var into = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_StageInto>().FirstOrDefault()?.Stage;
+            main.Send(new CS_StageExit());
+            main.ReadFor(TimeSpan.FromSeconds(1));
+            return into?.Camps.Select(c => c.ToByteArray()).Where(c => R47Side(c) == 1).SelectMany(c => R47Fields(c, 2)).Select(u => R47Fields(u, 1).FirstOrDefault())
+                .FirstOrDefault(u => u is not null && R47Fields(u, 1).FirstOrDefault() is { } g && new CodedInputStream(g) is var r && r.ReadTag() == 8 && r.ReadUInt32() == 1023);
+        }
+        byte[]? r58Normal = R58Unit(34605, 2424868), r58Preset = R58Unit(34307, 1507348);
+        byte[] R58Stats(byte[]? unit) => unit is null ? [] : R47Fields(unit, 22).FirstOrDefault() ?? [];
+        Check("regress R-58: the player's own doll at a preset point (FA-1-7) fights with its own stats, not the preset's",
+            r58Normal is not null && r58Preset is not null && R58Stats(r58Preset).Length > 0 && R58Stats(r58Preset).SequenceEqual(R58Stats(r58Normal)),
+            $"normal={r58Normal is not null} preset={r58Preset is not null} same={R58Stats(r58Preset).SequenceEqual(R58Stats(r58Normal))}");
     }
 
     // R-44 (2026-12-05, players) DA-1-5 of 沉没夜潮 (stage 32705): the score never rose and the stage could not be won. Its fixed units are presets
