@@ -261,6 +261,11 @@ public sealed class InventoryCommand(IInventoryService inventoryService, ITableS
         if (!sendIndex && !types.Contains(InventoryType.Item))
             return;
 
+        // what the command grants comes already seen: otherwise the profile editor marks each one as read, one request at a time (A-293)
+        if (types.Contains(InventoryType.Item))
+            Handlers.IndexHandler.MarkReadMany(accountState, accountUid, inventoryService.GetPlayerInventory<ItemEntity>(accountUid)
+                .Where(item => item.Count > 0 && IndexListService.SeenFlagTypes.Contains((uint)item.Type))
+                .Select(item => Handlers.IndexHandler.Key((uint)item.Type, item.ItemId)));
         ctx.Connection.SendAutoEncrypted(indexList.Build(accountUid));
         ctx.Reply("Índice actualizado.");
     }

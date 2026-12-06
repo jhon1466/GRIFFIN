@@ -69,6 +69,19 @@ namespace Griffin.GameServer.Handlers
             }
         }
 
+        /// <summary>Marks many entries at once (saved right away), e.g. what a GM command grants: nobody needs a "new" mark on thousands of them.</summary>
+        internal static void MarkReadMany(IAccountStateService state, uint uid, IEnumerable<ulong> keys)
+        {
+            lock (AccountLock.For(uid))
+            {
+                ReadMarks marks = MarksOf(state, uid);
+                foreach (ulong key in keys)
+                    marks.Dirty |= marks.Set.Add(key);
+                if (marks.Dirty)
+                    Save(state, uid, marks);
+            }
+        }
+
         /// <summary>The entries the account has looked at (also the ones not saved yet); saves pending marks.</summary>
         internal static IReadOnlySet<ulong> ReadSet(IAccountStateService state, uint uid)
         {

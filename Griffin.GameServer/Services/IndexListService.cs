@@ -19,6 +19,9 @@ namespace Griffin.GameServer.Services
 
     public sealed class IndexListService(IInventoryService inventoryService, ITableService tableService, IAccountStateService accountState) : IIndexListService
     {
+        /// <summary>Index types whose value is "already seen" (official capture): avatars, badges, titles, frames, name cards, themes.</summary>
+        public static readonly uint[] SeenFlagTypes = [12, 36, 37, 39, 40, 41];
+
         public SC_Index Build(uint accountUid)
         {
             // Older banner code only sent SC_AddIndex for a granted outfit and did not
@@ -773,6 +776,14 @@ namespace Griffin.GameServer.Services
                     scIndex.Indices[type] = collection = new Griffin.Common.Proto.Index { Type = type };
                 collection.Details.TryAdd(item.ItemId, type is 60 or 61);
             }
+
+            // In the profile collections the value means "already seen", the other way round from the dolls: the official server sends every owned
+            // avatar, title, frame, name card and theme as true. Sent as false, the client took them all as new and, on every visit to the profile
+            // editor, marked each one as read with its own request (thousands after "/inventory addall"): the screen froze (A-293).
+            foreach (uint type in SeenFlagTypes)
+                if (scIndex.Indices.TryGetValue(type, out Griffin.Common.Proto.Index? seen))
+                    foreach (uint id in seen.Details.Keys.ToList())
+                        seen.Details[id] = read.Contains(Handlers.IndexHandler.Key(type, id));
 
             return scIndex;
         }

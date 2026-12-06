@@ -1985,6 +1985,13 @@ if (scenario is "all" or "regress")
             r51Pushed is not null && r51Login is not null && r51Pushed.Equals(r51Login)
                 && r51Types.All(t => r51Pushed.Indices.TryGetValue(t, out var i) && i.Details.Count > 1),
             $"pushed={R51Counts(r51Pushed)} login={R51Counts(r51Login)} same={r51Pushed?.Equals(r51Login)}");
+        // R-53 (2026-12-05) in avatars, titles, frames, name cards and themes the value means "already seen" (official capture: all true).
+        // Sent as false, the profile editor marked every entry as read again, one request each, on every visit: it froze after addall.
+        uint[] r53Types = [12, 37, 39, 40, 41];
+        string R53Unseen(SC_Index? index) => string.Join(',', r53Types.Select(t => $"{t}:{(index?.Indices.TryGetValue(t, out var i) == true ? i.Details.Values.Count(v => !v) : -1)}"));
+        Check("regress R-53: what /inventory addall grants in the profile collections goes as already seen (true), so the profile editor does not re-mark it",
+            r51Login is not null && r53Types.All(t => r51Login.Indices.TryGetValue(t, out var i) && i.Details.Count > 1 && i.Details.Values.All(v => v)),
+            $"unseen={R53Unseen(r51Login)}");
     }
 
     // R-52 (2026-12-05, players) saving the profile after "/inventory addall" froze the UI: the client marks every new entry as read, one
