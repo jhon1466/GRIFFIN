@@ -1962,6 +1962,31 @@ if (scenario is "all" or "regress")
     // R-7 (2026-11-07) the delayed sign-in of an event answers its state (it was left without a handler).
     main.Send(new CS_ActivityDelaySignInGetInfo { IKDMNOBMIFE = 0 });
     Check("regress R-7: delayed sign-in info is answered", main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_ActivityDelaySignInGetInfo>().Any());
+
+    // R-51 (2026-12-06, players) "/inventory addall" gave no avatars, frames, titles, themes or profile backgrounds: the items went to the bag
+    // but the command sent a partial collection index (only a few types) and the client replaces its index with it. It must send the same
+    // complete index as the login one, with those collections in it.
+    {
+        main.Send(new CS_Chat { Uid = 1, Message = "/inventory addall item" });
+        SC_Index? r51Pushed = null;
+        var r51Until = DateTime.UtcNow.AddSeconds(40);
+        while (DateTime.UtcNow < r51Until)
+        {
+            var batch = main.ReadFor(TimeSpan.FromSeconds(5)).Select(p => p.Message).ToList();
+            r51Pushed = batch.OfType<SC_Index>().LastOrDefault() ?? r51Pushed;
+            if (r51Pushed is not null && batch.Count == 0)
+                break;
+        }
+        main.Send(new CS_Index());
+        var r51Login = main.ReadFor(TimeSpan.FromSeconds(4)).Select(p => p.Message).OfType<SC_Index>().FirstOrDefault();
+        uint[] r51Types = [12, 37, 39, 40, 41, 133];
+        string R51Counts(SC_Index? index) => string.Join(',', r51Types.Select(t => $"{t}:{(index?.Indices.TryGetValue(t, out var i) == true ? i.Details.Count : 0)}"));
+        Check("regress R-51: /inventory addall sends the complete index (avatars 12, titles 37, frames 39, name cards 40, themes 41, wallpapers 133) like the login",
+            r51Pushed is not null && r51Login is not null && r51Pushed.Equals(r51Login)
+                && r51Types.All(t => r51Pushed.Indices.TryGetValue(t, out var i) && i.Details.Count > 1),
+            $"pushed={R51Counts(r51Pushed)} login={R51Counts(r51Login)} same={r51Pushed?.Equals(r51Login)}");
+    }
+
 }
 if (scenario is "all" or "formation")
 {

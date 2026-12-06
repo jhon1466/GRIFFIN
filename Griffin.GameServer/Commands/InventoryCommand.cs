@@ -8,7 +8,7 @@ using Griffin.GameServer.Services;
 namespace Griffin.GameServer.Commands;
 
 [Command("inventory", "Gestiona el inventario del jugador", "inventory addall [type] | inventory provision", CommandSource.Client)]
-public sealed class InventoryCommand(IInventoryService inventoryService, ITableService tableService, IProvisioningService provisioning, IAccountStateService accountState, ILoveBackfillService loveBackfill, IGunService gunService, IGunListService gunList, IAchievementService achievements) : ICommand
+public sealed class InventoryCommand(IInventoryService inventoryService, ITableService tableService, IProvisioningService provisioning, IAccountStateService accountState, ILoveBackfillService loveBackfill, IGunService gunService, IGunListService gunList, IAchievementService achievements, IIndexListService indexList) : ICommand
 {
     private const int ItemsPerResponse = 7000;
 
@@ -257,20 +257,11 @@ public sealed class InventoryCommand(IInventoryService inventoryService, ITableS
             }
         }
 
-        if (!sendIndex)
+        // the whole index, as at login (A-292): the items (avatars, frames, titles, name cards, themes, wallpapers...) belong to it too
+        if (!sendIndex && !types.Contains(InventoryType.Item))
             return;
 
-        InventoryType[] indexTypes =
-        [
-            InventoryType.Costume,
-            InventoryType.CostumePart,
-            InventoryType.Background,
-            InventoryType.WeaponMod,
-            InventoryType.WeaponSkin,
-            InventoryType.WeaponModSkin,
-            InventoryType.Item,
-        ];
-        ctx.Connection.SendAutoEncrypted(CreateIndexResponse(accountUid, indexTypes));
+        ctx.Connection.SendAutoEncrypted(indexList.Build(accountUid));
         ctx.Reply("Índice actualizado.");
     }
 
@@ -336,74 +327,6 @@ public sealed class InventoryCommand(IInventoryService inventoryService, ITableS
                 response.Items[items[i].ItemId] = items[i].Count;
 
             yield return response;
-        }
-    }
-
-    private SC_Index CreateIndexResponse(uint accountUid, IEnumerable<InventoryType> types)
-    {
-        SC_Index response = new();
-
-        foreach (InventoryType type in types.Distinct())
-        {
-            uint indexType = type switch
-            {
-                InventoryType.Costume => 13,
-                InventoryType.CostumePart => 14,
-                InventoryType.Background => 30,
-                InventoryType.WeaponMod => 21,
-                InventoryType.WeaponSkin => 60,
-                InventoryType.WeaponModSkin => 61,
-                InventoryType.Item => 162,
-                _ => 0,
-            };
-            if (indexType == 0)
-                continue;
-
-            Griffin.Common.Proto.Index index = new Griffin.Common.Proto.Index { Type = indexType };
-            FillIndexDetails(accountUid, type, index);
-            response.Indices[indexType] = index;
-        }
-
-        return response;
-    }
-
-    private void FillIndexDetails(uint accountUid, InventoryType type, Griffin.Common.Proto.Index index)
-    {
-        switch (type)
-        {
-            case InventoryType.Costume:
-                foreach (CostumeEntity costume in inventoryService.GetPlayerInventory<CostumeEntity>(accountUid))
-                    index.Details[costume.CostumeId] = true;
-                break;
-            case InventoryType.CostumePart:
-                foreach (CostumePartEntity costumePart in inventoryService.GetPlayerInventory<CostumePartEntity>(accountUid))
-                    index.Details[costumePart.CostumePartId] = false;
-                break;
-            case InventoryType.Background:
-                foreach (BackgroundEntity background in inventoryService.GetPlayerInventory<BackgroundEntity>(accountUid))
-                    index.Details[background.BackgroundId] = true;
-                break;
-            case InventoryType.WeaponMod:
-                foreach (WeaponModEntity weaponMod in inventoryService.GetPlayerInventory<WeaponModEntity>(accountUid))
-                    index.Details[weaponMod.WeaponModId] = true;
-                break;
-            case InventoryType.WeaponSkin:
-                foreach (WeaponSkinEntity weaponSkin in inventoryService.GetPlayerInventory<WeaponSkinEntity>(accountUid))
-                    index.Details[weaponSkin.WeaponSkinId] = true;
-                break;
-            case InventoryType.WeaponModSkin:
-                foreach (WeaponModSkinEntity weaponModSkin in inventoryService.GetPlayerInventory<WeaponModSkinEntity>(accountUid))
-                    index.Details[weaponModSkin.WeaponModSkinId] = true;
-                break;
-            case InventoryType.Item:
-                foreach (ItemEntity item in inventoryService.GetPlayerInventory<ItemEntity>(accountUid))
-                {
-                    if (item.Type != 162)
-                        continue;
-
-                    index.Details[item.ItemId] = false;
-                }
-                break;
         }
     }
 }
