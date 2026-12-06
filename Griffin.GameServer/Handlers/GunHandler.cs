@@ -23,7 +23,8 @@ namespace Griffin.GameServer.Handlers
         IRewardService rewardService,
         ILoveService love,
         IAchievementService achievements, ILoadingPictureService loadingPictures,
-        IWeaponRepository weaponRepositoryForReset) : GunHandlerBase
+        IWeaponRepository weaponRepositoryForReset,
+        IGunListService gunList) : GunHandlerBase
     {
         /// <summary>
         /// The reset event (activity type 38, "重置详情"): the character goes back to level 1, class 1, without experience, keys and core, and the weapon to level 1 and
@@ -299,9 +300,6 @@ namespace Griffin.GameServer.Handlers
         {
             if (connection.Account == null) return;
 
-            SC_Guns scGuns = new SC_Guns();
-            Dictionary<string, uint> savedParts = SavedParts(connection.Account.Uid);
-
             List<Google.Protobuf.IMessage> ringMessages = [];
             foreach (GunEntity gun in inventoryService.GetPlayerInventory<GunEntity>(connection.Account.Uid))
             {
@@ -316,39 +314,10 @@ namespace Griffin.GameServer.Handlers
                     if (gun.LoveLevel != loveBefore || !paidBefore.OrderBy(p => p.Key).SequenceEqual(gun.GunTalentConsume.OrderBy(p => p.Key)))
                         gunService.Save();
                 }
-
-                Gun reported = gun.ToProtoGunCharacter(RemouldingPlugins.SlotsOf(accountState, connection.Account.Uid, gun.GunId), cooking.FoodBytes(connection.Account.Uid, gun.GunId));
-                LoveKeySlots.Slots loveKeys = LoveKeySlots.Of(accountState, connection.Account.Uid, gun.GunId);
-                reported.INKGHGACOKA.AddRange(TalentKeySlots.ForClient(gun.GunId, loveKeys.Stc, 18));
-                reported.HMKBFECHGJD.AddRange(TalentKeySlots.ForClient(gun.GunId, loveKeys.Uid, 18));
-                // the parts saved for the costume the character wears win over the copy kept in the character row (A-103: the preparation room "forgot" them at login)
-                if (savedParts.TryGetValue(PartsKey(reported.Costume, BAGPCFGACEF.Types.GCBADMLINMA.Barrack), out uint savedBarrack))
-                    reported.CostumeParts = savedBarrack;
-                scGuns.Guns.Add(reported);
-
             }
 
-            // field 2 of SC_Guns = the Barrack parts of EVERY costume (client dictionary of the character screen; the parts window reads its selection from it):
-            // without it the window showed no accessory after logging in again (A-104)
-            foreach ((string key, uint parts) in savedParts)
-            {
-                string[] pieces = key.Split(':');
-                if (pieces.Length == 2 && uint.TryParse(pieces[0], out uint costume) && pieces[1] == ((int)BAGPCFGACEF.Types.GCBADMLINMA.Barrack).ToString())
-                    scGuns.GDJOKNOBNBM[costume] = parts;
-            }
-
-            // field 4 of SC_Guns = which form of a transformable character is on show, as base character -> form (the same kind
-            // of client dictionary as field 2 above): the⇄ choice arrives with CS_GunSelected and used to be only echoed,
-            // so it was lost at every login and the character came back in its base form.
-            foreach ((uint gunId, uint form) in SelectedForms(connection.Account.Uid).Where(p => p.Value != 0))
-                scGuns.EBNELAOPLIE[gunId] = form;
-
-            //uint[] chars = new uint[] { 1017, 1024, 1001, 1008 };
-            //uint[] chars = new uint[] { 1032, 1063 };
-            //scGuns.Guns.Add(CreateNewGunCharacter(1032, 20));
-            //scGuns.Guns.Add(CreateNewGunCharacter(1063, 20));
-            
-            connection.SendAutoEncrypted(scGuns);
+            // the same complete list every sender uses (A-291)
+            connection.SendAutoEncrypted(gunList.Build(connection.Account.Uid));
             if (ringMessages.Count > 0)
                 connection.SendAutoEncrypted(ringMessages.ToArray());
         }
@@ -1176,14 +1145,14 @@ namespace Griffin.GameServer.Handlers
             });
         }
 
-        private const string PartsStateKey = "costume.parts";
+        private const string PartsStateKey = GunListService.PartsStateKey;
 
-        private static string PartsKey(uint costume, BAGPCFGACEF.Types.GCBADMLINMA place) => $"{costume}:{(int)place}";
+        private static string PartsKey(uint costume, BAGPCFGACEF.Types.GCBADMLINMA place) => GunListService.PartsKey(costume, place);
 
         private Dictionary<string, uint> SavedParts(uint uid) => accountState.Get<Dictionary<string, uint>>(uid, PartsStateKey) ?? [];
 
         /// <summary>The form shown for each transformable character (base character -> form, 0 when it shows its own form).</summary>
-        private const string SelectedStateKey = "gun.selected";
+        private const string SelectedStateKey = GunListService.SelectedStateKey;
 
         private Dictionary<uint, uint> SelectedForms(uint uid) => accountState.Get<Dictionary<uint, uint>>(uid, SelectedStateKey) ?? [];
 

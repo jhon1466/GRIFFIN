@@ -823,6 +823,19 @@ if (scenario is "all" or "regress")
             $"row={r46Info?.KFNCPJPPGEF} condiment={r46Info?.MGIKONEONBF}");
     }
 
+    // R-50 (2026-12-06, players) after "/inventory addall" the dormitory poses and the cores read the dolls wrong until the next login: the
+    // command sent a bare SC_Guns (no core plugin slots, cooking stats, affinity keys, costume parts) and the client replaces its whole list
+    // with it. It must send the same complete list as CS_Guns.
+    {
+        main.Send(new CS_Chat { Uid = 1, Message = "/inventory addall gun" });
+        var r50Pushed = main.ReadFor(TimeSpan.FromSeconds(6)).Select(p => p.Message).OfType<SC_Guns>().LastOrDefault();
+        main.Send(new CS_Guns());
+        var r50Login = main.ReadFor(TimeSpan.FromSeconds(4)).Select(p => p.Message).OfType<SC_Guns>().FirstOrDefault();
+        Check("regress R-50: the character list pushed by /inventory addall is the same complete list as the login one",
+            r50Pushed is not null && r50Login is not null && r50Pushed.Guns.Count > 0 && r50Pushed.Equals(r50Login),
+            $"pushed={r50Pushed?.Guns.Count} login={r50Login?.Guns.Count} same={r50Pushed?.Equals(r50Login)}");
+    }
+
     // R-48 (2026-12-06, players) a stage won in heroic mode stayed unfinished in the normal map: since R-39 the heroic objectives go to field 8 of the
     // record alone. A heroic win must also fill the normal objectives (field 4).
     {

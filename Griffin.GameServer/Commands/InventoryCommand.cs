@@ -1,4 +1,4 @@
-using Griffin.Command;
+﻿using Griffin.Command;
 using Griffin.Common.Proto;
 using Griffin.Common.Table;
 using Griffin.Database.Entities;
@@ -8,7 +8,7 @@ using Griffin.GameServer.Services;
 namespace Griffin.GameServer.Commands;
 
 [Command("inventory", "Gestiona el inventario del jugador", "inventory addall [type] | inventory provision", CommandSource.Client)]
-public sealed class InventoryCommand(IInventoryService inventoryService, ITableService tableService, IProvisioningService provisioning, IAccountStateService accountState, ILoveBackfillService loveBackfill, IGunService gunService) : ICommand
+public sealed class InventoryCommand(IInventoryService inventoryService, ITableService tableService, IProvisioningService provisioning, IAccountStateService accountState, ILoveBackfillService loveBackfill, IGunService gunService, IGunListService gunList) : ICommand
 {
     private const int ItemsPerResponse = 7000;
 
@@ -304,14 +304,8 @@ public sealed class InventoryCommand(IInventoryService inventoryService, ITableS
         return countSection;
     }
 
-    private SC_Guns CreateGunResponse(uint accountUid)
-    {
-        SC_Guns response = new();
-        foreach (GunEntity gun in inventoryService.GetPlayerInventory<GunEntity>(accountUid))
-            response.Guns.Add(gun.ToProtoGunCharacter());
-
-        return response;
-    }
+    // the complete list, as at login: the client replaces its whole list with it (A-291)
+    private SC_Guns CreateGunResponse(uint accountUid) => gunList.Build(accountUid);
 
     private SC_GunWeapons CreateWeaponResponse(uint accountUid)
     {

@@ -222,7 +222,7 @@ public static class GmAdminExtensions
 
         api.MapPost("/accounts/{uid}/characters", async (uint uid, CharacterRequest request,
             GriffinDbContext db, ITableService tables, IGunService guns, IInventoryService inventory, IAchievementService achievements,
-            ConnectionManager connections, ILoggerFactory loggerFactory) =>
+            ConnectionManager connections, ILoggerFactory loggerFactory, IGunListService gunList) =>
         {
             if (request.GunId == 0) return Results.BadRequest(new { error = "gunId debe ser positivo." });
             if (request.Level is < 1 or > 60) return Results.BadRequest(new { error = "El nivel de personaje debe estar entre 1 y 60." });
@@ -288,9 +288,7 @@ public static class GmAdminExtensions
                 if (request.Segment is int segment)
                     cached.Grade = (uint)Math.Clamp(segment, 0, 6);
                 guns.Save();
-                SC_Guns update = new();
-                foreach (GunEntity gun in guns.GetPlayerGuns(uid)) update.Guns.Add(gun.ToProtoGunCharacter());
-                live.Add(update);
+                live.Add(gunList.Build(uid));
                 existing = cached;
             }
 
