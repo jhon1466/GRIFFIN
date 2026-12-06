@@ -8,7 +8,7 @@ using Griffin.GameServer.Services;
 namespace Griffin.GameServer.Commands;
 
 [Command("inventory", "Gestiona el inventario del jugador", "inventory addall [type] | inventory provision", CommandSource.Client)]
-public sealed class InventoryCommand(IInventoryService inventoryService, ITableService tableService, IProvisioningService provisioning, IAccountStateService accountState, ILoveBackfillService loveBackfill, IGunService gunService, IGunListService gunList) : ICommand
+public sealed class InventoryCommand(IInventoryService inventoryService, ITableService tableService, IProvisioningService provisioning, IAccountStateService accountState, ILoveBackfillService loveBackfill, IGunService gunService, IGunListService gunList, IAchievementService achievements) : ICommand
 {
     private const int ItemsPerResponse = 7000;
 
@@ -274,35 +274,11 @@ public sealed class InventoryCommand(IInventoryService inventoryService, ITableS
         ctx.Reply("Índice actualizado.");
     }
 
-    private SC_CountSection CreateGunAchievementCountSection(uint accountUid)
-    {
-        SC_CountSection countSection = new SC_CountSection
-        {
-            Counters =
-            {
-                new CommonQuestCounters
-                {
-                    Type = CommonQuestCounters.Types.Type.Achievement,
-                    Rewards = { },
-                    PhaseRewards = { },
-                    JGOJBNHMJJH = { },
-                },
-            },
-        };
-
-        List<GunData> gunData = tableService.GetTable<GunData>();
-        foreach (GunEntity gun in inventoryService.GetPlayerInventory<GunEntity>(accountUid))
-        {
-            if (gunData.FirstOrDefault(g => g.Id == gun.GunId) is not { } row)
-                continue;
-            if (row.POBHEFFJGOP.Count > 0)
-                countSection.Counters[0].Rewards.TryAdd(row.POBHEFFJGOP[0], false);
-            if (TableFields.U(row, 60) is var obtainAch and not 0)
-                countSection.Counters[0].Rewards.TryAdd(obtainAch, false);
-        }
-
-        return countSection;
-    }
+    // every achievement the account has, with its progress, as at login (A-291): the old section listed only the "obtain the doll" ones, without
+    // progress and with nothing of "doll reaches level N", so the talent tree (Mind Spiral) and the dormitory poses of the new dolls stayed
+    // locked ("Muñeca nivel 1 alcanzado", "se desbloquea al nivel 20") although the dolls were level 60
+    private Google.Protobuf.IMessage CreateGunAchievementCountSection(uint accountUid) =>
+        new SC_CommonQuestCountUpdate { Counters = achievements.Counters(accountUid) };
 
     // the complete list, as at login: the client replaces its whole list with it (A-291)
     private SC_Guns CreateGunResponse(uint accountUid) => gunList.Build(accountUid);

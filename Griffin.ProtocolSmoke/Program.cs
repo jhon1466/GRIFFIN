@@ -828,7 +828,14 @@ if (scenario is "all" or "regress")
     // with it. It must send the same complete list as CS_Guns.
     {
         main.Send(new CS_Chat { Uid = 1, Message = "/inventory addall gun" });
-        var r50Pushed = main.ReadFor(TimeSpan.FromSeconds(6)).Select(p => p.Message).OfType<SC_Guns>().LastOrDefault();
+        var r50Messages = main.ReadFor(TimeSpan.FromSeconds(6)).Select(p => p.Message).ToList();
+        var r50Pushed = r50Messages.OfType<SC_Guns>().LastOrDefault();
+        // the "doll reaches level N" achievements (Lotta 1027: 402701 = level 1 ... 402710 = level 60) unlock the talent tree and the dormitory poses;
+        // the command's own achievement section listed only the "obtain" ones and replaced the client's list, so they stayed locked
+        var r50Achievements = r50Messages.OfType<SC_CommonQuestCountUpdate>().SelectMany(u => u.Counters.JGOJBNHMJJH.Keys).ToHashSet();
+        Check("regress R-50: /inventory addall pushes the doll level achievements (Lotta 402701 lv1, 402702 lv20, 402710 lv60) and no partial achievement section",
+            r50Achievements.Contains(402701u) && r50Achievements.Contains(402702u) && r50Achievements.Contains(402710u) && !r50Messages.OfType<SC_CountSection>().Any(),
+            $"level achievements={r50Achievements.Count(id => id / 100 == 4027)} sections={r50Messages.OfType<SC_CountSection>().Count()}");
         main.Send(new CS_Guns());
         var r50Login = main.ReadFor(TimeSpan.FromSeconds(4)).Select(p => p.Message).OfType<SC_Guns>().FirstOrDefault();
         Check("regress R-50: the character list pushed by /inventory addall is the same complete list as the login one",
