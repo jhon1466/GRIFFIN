@@ -727,7 +727,9 @@ namespace Griffin.GameServer.Services
 
             foreach (BackgroundEntity background in inventoryService.GetPlayerInventory<BackgroundEntity>(accountUid))
             {
-                scIndex.Indices[30].Details[background.BackgroundId] = true;
+                // false = already seen. Sent as true (new), every command background that "/inventory addall" grants made the client open the
+                // command room at login to show it, release it, and leave the lobby without its doll (A-294); the official index has none new.
+                scIndex.Indices[30].Details[background.BackgroundId] = false;
             }
 
             foreach (WeaponModEntity weaponMod in inventoryService.GetPlayerInventory<WeaponModEntity>(accountUid))

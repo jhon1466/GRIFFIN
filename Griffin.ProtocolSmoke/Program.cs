@@ -1993,6 +1993,17 @@ if (scenario is "all" or "regress")
             r51Login is not null && r53Types.All(t => r51Login.Indices.TryGetValue(t, out var i) && i.Details.Count > 1 && i.Details.Values.All(v => v)),
             $"unseen={R53Unseen(r51Login)}");
 
+        // R-56 (2026-12-05, players) after "/inventory addall" the lobby lost its doll at login: every command background went in index 30 as
+        // true (new) and the client opened the command room at login to show them. Owned backgrounds go as already seen (false).
+        main.Send(new CS_Chat { Uid = 1, Message = "/inventory addall background" });
+        main.ReadFor(TimeSpan.FromSeconds(4));
+        main.Send(new CS_Index());
+        var r56 = main.ReadFor(TimeSpan.FromSeconds(4)).Select(p => p.Message).OfType<SC_Index>().FirstOrDefault();
+        var r56Bg = r56?.Indices.GetValueOrDefault(30u);
+        Check("regress R-56: owned command backgrounds go in the index as already seen (false), not as new",
+            r56Bg is not null && r56Bg.Details.Count > 5 && r56Bg.Details.Values.All(v => !v),
+            $"count={r56Bg?.Details.Count} new={r56Bg?.Details.Values.Count(v => v)}");
+
         // R-54 (2026-12-05, players) the profile background card (CS_ModBackgroundCard) was stored but never sent back: after a new login it was
         // the default again. It travels in User field 38 of SC_Login.
         // R-55 (2026-12-05, players) the lobby showed no doll at login: the dozens of counter syncs that followed SC_QuestCount (~1 s on a full
