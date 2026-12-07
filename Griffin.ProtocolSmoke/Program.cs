@@ -2052,6 +2052,18 @@ if (scenario is "all" or "regress")
         Check("regress R-63: the returning-player event 69999 is not announced open",
             r63 is not null && !r63.ActiveIds.Contains(69999u) && r63.ActiveIds.Contains(69998u), $"active={r63?.ActiveIds.Count}");
 
+        // R-64 (2026-12-07) "Regular records" of the Beginner tab (commander-level rewards, EventRankData) showed every row "not reached" and paid
+        // nothing: the BeginnerLevel counters were empty and the claim was refused. A reached row is listed untaken, paid once and then listed taken.
+        main.Send(new CS_CommonQuestTakeReward { Type = CommonQuestCounters.Types.Type.BeginnerLevel, QuestId = { 1u, 5u } });
+        var r64 = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).ToList();
+        main.Send(new CS_CommonQuestTakeReward { Type = CommonQuestCounters.Types.Type.BeginnerLevel, QuestId = { 1u } });
+        bool r64Twice = main.ReadFor(TimeSpan.FromSeconds(2)).Any(p => p.Message is SC_CommonQuestTakeReward);
+        var r64Counters = r64.OfType<SC_CommonQuestCountUpdate>().Select(u => u.Counters).FirstOrDefault(c => c.Type == CommonQuestCounters.Types.Type.BeginnerLevel);
+        Check("regress R-64: a reached commander-level reward of the Beginner tab is paid once and listed as taken",
+            r64.OfType<SC_CommonQuestTakeReward>().Any(r => r.QuestId.Contains(1u) && r.QuestId.Contains(5u)) && !r64Twice
+                && r64Counters is not null && r64Counters.Rewards.GetValueOrDefault(1u) && !r64Counters.Rewards.GetValueOrDefault(2u, true),
+            $"taken={string.Join(",", r64.OfType<SC_CommonQuestTakeReward>().SelectMany(r => r.QuestId))} twice={r64Twice} counters={r64Counters}");
+
         // R-62 (2026-12-07) real-money goods (theme packs, credits...) had no payment endpoints: "Buy" did nothing. The QR order is created for the
         // uid of the signed SDK session, confirmed with data = 1, and delivers the goods like a shop purchase (history, limit) to that account only.
         async Task<JsonElement> R62Post(string path, object body, string auth)

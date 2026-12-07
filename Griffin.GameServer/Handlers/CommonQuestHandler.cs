@@ -1,4 +1,4 @@
-﻿using Google.Protobuf;
+using Google.Protobuf;
 using Griffin.Common.Networking;
 using Griffin.Common.Proto;
 using Griffin.Common.Protocol;
@@ -25,7 +25,9 @@ namespace Griffin.GameServer.Handlers
         IResourceService resourceService,
         IBattlepassService battlepass,
         IActivityLotteryService lottery,
-        IEventTaskService eventTasks) : CommonQuestHandlerBase
+        IEventTaskService eventTasks,
+        IBeginnerLevelService beginnerLevel,
+        ICommanderLevelService commanderLevel) : CommonQuestHandlerBase
     {
         /// <summary>The daily activity points (DailyQuestData rewards 8000:20/8000:10): the client fills the chest bar from this balance.</summary>
         internal const uint DailyPointsItem = 8000;
@@ -54,6 +56,25 @@ namespace Griffin.GameServer.Handlers
                 drops.Finish(achievementMessages);
                 achievementMessages.Add(new SC_CommonQuestTakeReward { Type = request.Type, QuestId = { taken } });
                 connection.SendAutoEncrypted(achievementMessages.ToArray());
+                return;
+            }
+
+            if (request.Type == CommonQuestCounters.Types.Type.BeginnerLevel)
+            {
+                // "Regular records" of the Beginner tab: commander-level rewards (EventRankData), each paid once
+                uint level = commanderLevel.Level(connection.Account.Uid);
+                List<IMessage> levelMessages = [];
+                List<uint> takenLevel = beginnerLevel.Claim(connection.Account.Uid, level, request.QuestId, levelMessages);
+                if (takenLevel.Count == 0)
+                {
+                    connection.Refuse(MsgId.MsgCsCommonQuestTakeReward, HNINDAOJCKP.QuestCondNotMatch);
+                    return;
+                }
+
+                drops.Finish(levelMessages);
+                levelMessages.Add(new SC_CommonQuestTakeReward { Type = request.Type, QuestId = { takenLevel } });
+                levelMessages.Add(new SC_CommonQuestCountUpdate { Counters = beginnerLevel.Counters(connection.Account.Uid, level) });
+                connection.SendAutoEncrypted(levelMessages.ToArray());
                 return;
             }
 
