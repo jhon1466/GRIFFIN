@@ -16,7 +16,7 @@ Two additions for GRIFFIN 1.0.30:
 | Client | CN PC **4.0.5136** | announces 4.0.5136 / 4.0.5137 / 4.0.5171 |
 | STC tables | **1152911** (bv 1151806) | **1214807** (auto-downloaded at first start) |
 | ab / resource version | 4.0.5136.**15157.29186** | announces 4.0.5136.**15428.29758** |
-| Client type | **UI-modded build** (metadata header differs from official) | official or modded |
+| Client type | **modified Unity build** (metadata header differs from official) | official or modded |
 | Metadata | encrypted on disk; dump only after forcing the **metadata version field to 24 (v24.4)** | not needed |
 | Proto | 0.82 MB | 0.79 MB (different revision) |
 
