@@ -1,4 +1,4 @@
-using Griffin.Common.Proto;
+﻿using Griffin.Common.Proto;
 using Griffin.Common.Table;
 using Griffin.GameServer.Handlers;
 
@@ -27,6 +27,8 @@ public sealed class SystemUnlockService(
 
     /// <summary>Fresh-start mode also keeps the rest of the PvP family closed (NrtPvp sub-modes and chess PvP).</summary>
     private static readonly HashSet<uint> NeverOpenFresh = [14001, 14002, 14003, 14004, 14005, 14006, 14007, 14500, 14501, 32001];
+
+    private static readonly HashSet<uint> AlwaysOpenConditions = [29301, 29401];
 
     private Dictionary<uint, uint>? levelConds;
     private Dictionary<uint, uint[]>? stageConds;
@@ -122,6 +124,10 @@ public sealed class SystemUnlockService(
     {
         foreach (uint cond in unlock.Condition)
         {
+            // Theme / limited events (29301 ThemeActivity, 29401): the server always announces its events, and with their function locked the
+            // client crashed building the event dialog entry (NullReferenceException, "Reactivación de Elmo", 2026-12-07) and froze there.
+            if (AlwaysOpenConditions.Contains(cond))
+                continue;
             if (lvlMap.TryGetValue(cond, out uint reqLevel))
             {
                 if (level < reqLevel)
