@@ -1,4 +1,4 @@
-﻿using Griffin.Common.Proto;
+using Griffin.Common.Proto;
 
 namespace Griffin.GameServer.Services;
 
@@ -7,10 +7,40 @@ namespace Griffin.GameServer.Services;
 /// Matches the official CN post-tutorial handoff point (1-5 / BH-1-1, Lv.6 Female Commander,
 /// Groza + Krolik + Nemesis, no hardcoded 123456789 resources) when enabled.
 /// </summary>
-internal static class FreshStartOptions
+public static class FreshStartOptions
 {
-    public static bool IsEnabled =>
-        string.Equals(Environment.GetEnvironmentVariable("GRIFFIN_FRESH_START"), "1", StringComparison.OrdinalIgnoreCase);
+    /// <summary>
+    /// True when the request being handled belongs to a fresh-start account. The mode is per account (<see cref="StateKey"/>): an account created
+    /// by this version starts from zero, an account that existed before keeps the complete endgame account ("veteran"). The account of a request
+    /// is set by the packet dispatcher (<see cref="Enter"/>); outside a request (HTTP tools, startup) the answer is false.
+    /// </summary>
+    public static bool IsEnabled => Current.Value is uint uid && FreshAccounts.TryGetValue(uid, out bool fresh) && fresh;
+
+    /// <summary>Account state key of the mode: true = fresh start, false = veteran.</summary>
+    public const string StateKey = "account.fresh-start";
+
+    /// <summary><c>GRIFFIN_FRESH_START=0</c> makes every new account a veteran (the old behaviour); by default new accounts start from zero.</summary>
+    public static bool NewAccountsFresh =>
+        !string.Equals(Environment.GetEnvironmentVariable("GRIFFIN_FRESH_START"), "0", StringComparison.OrdinalIgnoreCase);
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<uint, bool> FreshAccounts = new();
+    private static readonly AsyncLocal<uint?> Current = new();
+
+    /// <summary>Records the mode of an account (read from its state at login).</summary>
+    public static void Remember(uint uid, bool fresh) => FreshAccounts[uid] = fresh;
+
+    /// <summary>Runs the rest of the request as <paramref name="uid"/> (null = no account yet).</summary>
+    public static IDisposable Enter(uint? uid)
+    {
+        uint? before = Current.Value;
+        Current.Value = uid;
+        return new Restore(before);
+    }
+
+    private sealed class Restore(uint? before) : IDisposable
+    {
+        public void Dispose() => Current.Value = before;
+    }
 
     public static uint InitialLevel
     {

@@ -1,4 +1,4 @@
-﻿using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Griffin.Common.Hosting;
@@ -43,6 +43,7 @@ namespace Griffin.GameServer
 
             services.AddSingleton<PacketDispatcher>();
             Services.AutoRewardWindow.Install();
+            Griffin.Common.Packets.PacketDispatcher.AccountScope = connection => Services.FreshStartOptions.Enter(connection.Account?.Uid);
             services.AddSingleton<ConnectionManager>();
 
             services.AddHostedService<GameServerHostedService>();

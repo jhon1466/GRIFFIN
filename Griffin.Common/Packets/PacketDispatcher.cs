@@ -1,4 +1,4 @@
-﻿using System.Collections.Concurrent;
+using System.Collections.Concurrent;
 using System.Reflection;
 using System.Text.RegularExpressions;
 using Google.Protobuf;
@@ -38,6 +38,9 @@ namespace Griffin.Common.Packets
 
         /// <summary>Opened around each handled request (name without "MsgCs"); the game server uses it for the reward window.</summary>
         public static Func<Connection, string, IDisposable?>? RequestScope;
+
+        /// <summary>Set by the game server: the account a request runs for (per-account behaviour such as the progression mode).</summary>
+        public static Func<Connection, IDisposable?>? AccountScope;
 
         private static readonly ConcurrentDictionary<string, bool> LoggedFallbacks = new();
 
@@ -111,6 +114,7 @@ namespace Griffin.Common.Packets
             {
                 IMessage? request = packet.Message;
                 object? result;
+                using (AccountScope?.Invoke(connection))
                 using (RequestScope?.Invoke(connection, packet.Header.MsgId.ToString().Replace("MsgCs", "")))
                     result = entry.Method.Invoke(handler, new object?[] { request, connection });
 

@@ -1,12 +1,15 @@
 # GRIFFIN — `fresh-start` Mode
 
-This branch adds an opt-in **fresh-start progression mode** on top of upstream [`jhon1466/GRIFFIN`](https://github.com/jhon1466/GRIFFIN), while keeping `main` clean and unmodified for easy upstream syncing.
+The **fresh-start progression mode** (ported from the SonSp/GRIFFIN fork) is decided **per account**:
 
-When `GRIFFIN_FRESH_START=1` is not set, server behavior remains identical to upstream.
+- An account created on this version (no characters at its first login) starts from zero: Lv.6, 3 dolls, progression by level and stage.
+- An account that already existed keeps its complete account (Lv.60, everything unlocked): it is marked *veteran* at its first login and never changes.
+
+The mode is stored in the account state `account.fresh-start` (true / false). `GRIFFIN_FRESH_START=0` makes every new account a veteran too (the old behaviour).
 
 ---
 
-## Features (when `GRIFFIN_FRESH_START=1`)
+## Features (fresh-start accounts)
 
 1. **Post-Tutorial Fresh Account Start**
    - Keeps forced overlay tutorials marked finished (`TutorialHandler`) and skips legacy onboarding presentation popups (`PptHandler`) so the client never freezes.
@@ -39,7 +42,7 @@ When `GRIFFIN_FRESH_START=1` is not set, server behavior remains identical to up
 
 | Variable | Default | Description |
 |---|---|---|
-| `GRIFFIN_FRESH_START` | `0` | Set to `1` to enable fresh-start mode |
+| `GRIFFIN_FRESH_START` | (unset) | `0` = new accounts are veterans too; otherwise new accounts start from zero |
 | `GRIFFIN_AUTO_PROVISION` | `1` | Recommended `0` to disable automatic full-item seeding |
 | `GRIFFIN_INITIAL_LEVEL` | `6` | Starting commander level (`1..60`) |
 | `GRIFFIN_INITIAL_SEX` | `Female` | Starting commander gender (`Male` / `Female`) |

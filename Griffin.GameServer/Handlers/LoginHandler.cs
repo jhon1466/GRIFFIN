@@ -1,4 +1,4 @@
-﻿using Google.Protobuf;
+using Google.Protobuf;
 using Newtonsoft.Json;
 using Griffin.Common.Networking;
 using Griffin.Common.Proto;
@@ -48,6 +48,15 @@ namespace Griffin.GameServer.Handlers
             }
 
             connection.Account = account;
+
+            // The progression mode is per account: one with no characters yet is new and starts from zero; one that already played keeps
+            // the complete account it had (veteran). Decided once and stored.
+            bool? storedMode = accountState.Get<bool?>(account.Uid, FreshStartOptions.StateKey);
+            bool freshAccount = storedMode ?? (account.Guns.Count == 0 && FreshStartOptions.NewAccountsFresh);
+            if (storedMode is null)
+                accountState.Set<bool?>(account.Uid, FreshStartOptions.StateKey, freshAccount);
+            FreshStartOptions.Remember(account.Uid, freshAccount);
+            using IDisposable modeScope = FreshStartOptions.Enter(account.Uid);
 
             // if this is the first login, give player default guns
             // (this is not the correct place to do this, better to be done at tutorial login instead of normal, not implemented yet)
