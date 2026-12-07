@@ -1413,6 +1413,12 @@ namespace Griffin.GameServer.Handlers
                 data.Items.Add(room.HGILICCNAMJ);
             }
 
+            // Field 2 is the room's theme: sent as 0, the bedroom applied with CS_LobbyCustomizeRoomSetTheme (stored in the scheme room) came back
+            // empty when the player re-entered it after leaving the event area (2026-12-07, player report).
+            if (connection.Account is not null && accountState.Get<string>(connection.Account.Uid, SchemeKey) is { } scheme
+                && AFHDBEJPOHJ.Parser.ParseFrom(Convert.FromBase64String(scheme)).PKDLBOBNCBJ.TryGetValue(request.RoomId, out AGGNMOGPNDI? schemeRoom))
+                data.EEDPGOKMBEI = schemeRoom.ThemeId;
+
             connection.Send(new SC_LobbyCustomizeRoomInfo { RoomId = request.RoomId, EGOMNOLAAID = data });
         }
 

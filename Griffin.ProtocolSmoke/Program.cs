@@ -2036,6 +2036,15 @@ if (scenario is "all" or "regress")
                 && r57Info?.ALPKEDLGCBP.GetValueOrDefault(10880301u) == true,
             string.Join(",", r57.Select(m => m is SC_ReportError e ? $"error {e.ErrorNo}" : m.GetType().Name)));
 
+        // R-60 (2026-12-07, players) the theme decoration applied to the central bedroom (room 109) went back to an empty bedroom after leaving
+        // the event area: the room info the client asks for on re-entering sent theme 0. It carries the stored theme (LobbyCustomizeRoomData field 2).
+        main.Send(new CS_LobbyCustomizeRoomSetTheme { RoomId = 109, ThemeId = 1520009 });
+        main.ReadFor(TimeSpan.FromSeconds(2));
+        main.Send(new CS_LobbyCustomizeRoomInfo { RoomId = 109 });
+        var r60 = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_LobbyCustomizeRoomInfo>().FirstOrDefault();
+        Check("regress R-60: the room info of a bedroom carries the theme applied to it, not 0",
+            r60?.EGOMNOLAAID?.EEDPGOKMBEI == 1520009, $"theme={r60?.EGOMNOLAAID?.EEDPGOKMBEI}");
+
         // R-54 (2026-12-05, players) the profile background card (CS_ModBackgroundCard) was stored but never sent back: after a new login it was
         // the default again. It travels in User field 38 of SC_Login.
         // R-55 (2026-12-05, players) the lobby showed no doll at login: the dozens of counter syncs that followed SC_QuestCount (~1 s on a full
