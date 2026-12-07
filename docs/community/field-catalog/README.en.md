@@ -54,6 +54,10 @@ items, weapons and currency still need branches, plus idempotency by `order_id`/
 ## Files
 
 ```
+data/INDEX.md                              quick lookup: id → name → proto line → field count
+data/proto_fields_4.0.5136_t1152911.csv  all fields of 3,841 messages (no/name/type/cardinality)
+data/field_tables_4.0.5136_t1152911.md   per-message field tables by family
+data/proto_diff_1152911_vs_1214807.csv  60 field differences vs GRIFFIN's proto
 data/field_catalog_4.0.5136_t1152911.csv   288 missing messages (family, id, name, req, resp)
 data/field_catalog_4.0.5136_t1152911.md    same, grouped into 93 families
 docs/01_字段表来源与复现.md                 reproducible extraction pipeline (CN)
