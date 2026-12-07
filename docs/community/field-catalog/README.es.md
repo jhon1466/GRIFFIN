@@ -75,13 +75,15 @@ falta Items / Armas / Moneda / Packs, más idempotencia por `order_id`/`request_
 ## Archivos
 
 ```
-field_catalog_4.0.5136_t1152911.csv   mensajes faltantes (familia, id, nombre, req, resp)
-field_catalog_4.0.5136_t1152911.md    lo mismo agrupado en 93 familias
-01_extraction-method.md               método completo y reproducible
-02_gap-analysis.md                    comparación campo por campo con GRIFFIN
-03_real-payment.md                    pago real + plan de cobertura total
-04_integration-checklist.md           archivos/clases concretos a tocar
-tools/build_catalog.py                regenera el catálogo
+field_catalog_4.0.5136_t1152911.csv        mensajes faltantes (familia, id, nombre, req, resp)
+field_catalog_4.0.5136_t1152911.md         lo mismo agrupado en 93 familias
+01_extraction-method.md / .es.md           método completo y reproducible (EN/CN + ES)
+02_gap-analysis.md / .es.md                comparación campo por campo con GRIFFIN (EN/CN + ES)
+03_real-payment.md / .es.md                pago real + plan de cobertura total (EN/CN + ES)
+04_integration-checklist.md / .es.md       archivos/clases concretos a tocar (EN/CN + ES)
+tools/build_catalog.py                     regenera el catálogo
+
+Todas las guías están además en español con el sufijo `.es.md` (por si el chino o el inglés resultan incómodos).
 ```
 
 Si prefieres, lo divido en dos PRs (`docs: catálogo` y `docs: pago`) o traduzco
