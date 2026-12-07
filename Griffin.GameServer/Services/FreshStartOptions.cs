@@ -1,4 +1,4 @@
-using Griffin.Common.Proto;
+﻿using Griffin.Common.Proto;
 
 namespace Griffin.GameServer.Services;
 
@@ -37,7 +37,7 @@ internal static class FreshStartOptions
         get
         {
             string? raw = Environment.GetEnvironmentVariable("GRIFFIN_INITIAL_NAME");
-            return string.IsNullOrWhiteSpace(raw) ? "指挥官" : raw.Trim();
+            return string.IsNullOrWhiteSpace(raw) ? "griffin" : raw.Trim(); // same default as the normal mode; the player renames it with the pencil
         }
     }
 

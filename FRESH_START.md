@@ -43,7 +43,7 @@ When `GRIFFIN_FRESH_START=1` is not set, server behavior remains identical to up
 | `GRIFFIN_AUTO_PROVISION` | `1` | Recommended `0` to disable automatic full-item seeding |
 | `GRIFFIN_INITIAL_LEVEL` | `6` | Starting commander level (`1..60`) |
 | `GRIFFIN_INITIAL_SEX` | `Female` | Starting commander gender (`Male` / `Female`) |
-| `GRIFFIN_INITIAL_NAME` | `指挥官` | Default commander name |
+| `GRIFFIN_INITIAL_NAME` | `griffin` | Default commander name |
 | `GRIFFIN_INITIAL_GUNS` | `1017,1001,1008` | Comma-separated starter `GunData` IDs |
 
 ---
