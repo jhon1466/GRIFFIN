@@ -12,7 +12,7 @@ namespace Griffin.GameServer.Services
     /// (<c>EventSevendayStepData</c>, 120..600) and finishing every task pays the main reward (Cheeta, column 3). The client reads the tasks as
     /// <see cref="CommonQuestCounters"/> of type Newbee (completed task id -> taken), claims them with <c>CS_CommonQuestTakeReward</c>, the chests with
     /// <c>CS_NewbeeTakeStepRewardV2</c> and the main reward with <c>CS_NewbeeTakeFirstRewardV2</c>. Conditions (column 4) by the task texts: 402 commander
-    /// level, 207 a story stage (the stage is only in the text, see <see cref="StageOfTask"/>), 1009 Cheeta's level, 1006 the level of any SMG weapon,
+    /// level, 207 a story stage (the stage code is only in the text, see <see cref="BeginnerTaskText"/>), 1009 Cheeta's level, 1006 the level of any SMG weapon,
     /// 1010 Cheeta's class, 1007 nodes of Cheeta's neural helix, 1008 Cheeta's grade, 1001 battles won with Cheeta.
     /// </summary>
     public interface INewbeeQuestService : IGameService
@@ -53,9 +53,6 @@ namespace Griffin.GameServer.Services
         private const uint SmgWeaponType = 2;
         private const string StateKey = "newbee.v2";
 
-        /// <summary>Story stages of the condition-207 tasks (2-5, 2-10, 3-3, 3-10, 4-5, 5-3).</summary>
-        private static readonly Dictionary<uint, uint> StageOfTask = new() { [2] = 10205, [5] = 10210, [8] = 10303, [14] = 10310, [20] = 10405, [26] = 10503 };
-
         private NewbeeQuestState State(uint uid, long now)
         {
             NewbeeQuestState? state = accountState.Get<NewbeeQuestState>(uid, StateKey);
@@ -84,9 +81,7 @@ namespace Griffin.GameServer.Services
             switch (task.CKJBNFIDNAF)
             {
                 case 402: return commanderLevel.Level(uid) >= n;
-                case 207:
-                    HashSet<uint> cleared = AchievementService.ClearedStages(accountState.Get<Dictionary<string, StageRecord>>(uid, "stage.records") ?? []);
-                    return StageOfTask.TryGetValue(task.Id, out uint stage) && cleared.Contains(stage);
+                case 207: return BeginnerTaskText.StageCleared(accountState, uid, BeginnerTaskText.Stage(tableService, task.Name?.Id ?? 0));
                 case 1009: return cheeta is not null && cheeta.Level >= n;
                 case 1010: return cheeta is not null && cheeta.GunClass >= n;
                 case 1007: return cheeta is not null && cheeta.TalentTree.Count >= n;

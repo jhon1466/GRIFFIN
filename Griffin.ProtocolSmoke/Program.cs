@@ -2081,6 +2081,19 @@ if (scenario is "all" or "regress")
                 && r65Claim.OfType<SC_CommonQuestTakeReward>().Any(r => r.QuestId.Contains(1u)) && !r65Twice && !r65Chest,
             $"counters={r65Counters} claim={r65Claim.OfType<SC_CommonQuestTakeReward>().Count()} twice={r65Twice} chest={r65Chest}");
 
+        // R-66 (2026-12-07) "Evaluation objectives" (GuideQuestData, Beginner tab) sent the Guide counters of a captured account and paid nothing.
+        // An open task is paid once, and the phase reward waits for every task of its phase.
+        main.Send(new CS_CommonQuestTakeReward { Type = CommonQuestCounters.Types.Type.Guide, QuestId = { 6u } });
+        var r66 = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).ToList();
+        main.Send(new CS_CommonQuestTakeReward { Type = CommonQuestCounters.Types.Type.Guide, QuestId = { 6u } });
+        bool r66Twice = main.ReadFor(TimeSpan.FromSeconds(2)).Any(p => p.Message is SC_CommonQuestTakeReward);
+        main.Send(new CS_CommonQuestTakePhaseReward { Type = CommonQuestCounters.Types.Type.Guide, PhaseId = { 1u } });
+        bool r66Phase = main.ReadFor(TimeSpan.FromSeconds(2)).Any(p => p.Message is SC_CommonQuestTakePhaseReward);
+        var r66Counters = r66.OfType<SC_CommonQuestCountUpdate>().Select(u => u.Counters).FirstOrDefault(c => c.Type == CommonQuestCounters.Types.Type.Guide);
+        Check("regress R-66: an evaluation objective is paid once and its phase reward waits for the whole phase",
+            r66.OfType<SC_CommonQuestTakeReward>().Any(r => r.QuestId.Contains(6u)) && !r66Twice && !r66Phase && r66Counters?.Rewards.GetValueOrDefault(6u) == true,
+            $"taken={r66.OfType<SC_CommonQuestTakeReward>().Count()} twice={r66Twice} phase={r66Phase} counters={r66Counters}");
+
         // R-62 (2026-12-07) real-money goods (theme packs, credits...) had no payment endpoints: "Buy" did nothing. The QR order is created for the
         // uid of the signed SDK session, confirmed with data = 1, and delivers the goods like a shop purchase (history, limit) to that account only.
         async Task<JsonElement> R62Post(string path, object body, string auth)

@@ -28,7 +28,8 @@ namespace Griffin.GameServer.Handlers
         IEventTaskService eventTasks,
         IBeginnerLevelService beginnerLevel,
         ICommanderLevelService commanderLevel,
-        INewbeeQuestService newbee) : CommonQuestHandlerBase
+        INewbeeQuestService newbee,
+        IGuideQuestService guideQuests) : CommonQuestHandlerBase
     {
         /// <summary>The daily activity points (DailyQuestData rewards 8000:20/8000:10): the client fills the chest bar from this balance.</summary>
         internal const uint DailyPointsItem = 8000;
@@ -57,6 +58,24 @@ namespace Griffin.GameServer.Handlers
                 drops.Finish(achievementMessages);
                 achievementMessages.Add(new SC_CommonQuestTakeReward { Type = request.Type, QuestId = { taken } });
                 connection.SendAutoEncrypted(achievementMessages.ToArray());
+                return;
+            }
+
+            if (request.Type == CommonQuestCounters.Types.Type.Guide)
+            {
+                // "Evaluation objectives" (GuideQuestService)
+                List<IMessage> guideMessages = [];
+                List<uint> takenGuide = guideQuests.Claim(connection.Account.Uid, request.QuestId, guideMessages);
+                if (takenGuide.Count == 0)
+                {
+                    connection.Refuse(MsgId.MsgCsCommonQuestTakeReward, HNINDAOJCKP.QuestCondNotMatch);
+                    return;
+                }
+
+                drops.Finish(guideMessages);
+                guideMessages.Add(new SC_CommonQuestTakeReward { Type = request.Type, QuestId = { takenGuide } });
+                guideMessages.Add(new SC_CommonQuestCountUpdate { Counters = guideQuests.Counters(connection.Account.Uid) });
+                connection.SendAutoEncrypted(guideMessages.ToArray());
                 return;
             }
 
@@ -227,6 +246,24 @@ namespace Griffin.GameServer.Handlers
                 return;
 
             using RewardDrops drops = RewardDrops.Begin();
+            if (request.Type == CommonQuestCounters.Types.Type.Guide)
+            {
+                using RewardDrops guideDrops = RewardDrops.Begin();
+                List<IMessage> phaseMessages = [];
+                List<uint> phases = guideQuests.ClaimPhase(connection.Account.Uid, request.PhaseId, phaseMessages);
+                if (phases.Count == 0)
+                {
+                    connection.Refuse(MsgId.MsgCsCommonQuestTakePhaseReward, HNINDAOJCKP.QuestPhaseCondNotMatch);
+                    return;
+                }
+
+                guideDrops.Finish(phaseMessages);
+                phaseMessages.Add(new SC_CommonQuestTakePhaseReward { Type = request.Type, PhaseId = { phases } });
+                phaseMessages.Add(new SC_CommonQuestCountUpdate { Counters = guideQuests.Counters(connection.Account.Uid) });
+                connection.SendAutoEncrypted(phaseMessages.ToArray());
+                return;
+            }
+
             if (request.Type == CommonQuestCounters.Types.Type.Lottery)
             {
                 // the tickets of the lottery activity (ActivityLotteryService): no item reward, the reply marks them taken
