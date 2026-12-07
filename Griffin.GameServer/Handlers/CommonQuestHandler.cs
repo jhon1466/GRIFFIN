@@ -27,7 +27,8 @@ namespace Griffin.GameServer.Handlers
         IActivityLotteryService lottery,
         IEventTaskService eventTasks,
         IBeginnerLevelService beginnerLevel,
-        ICommanderLevelService commanderLevel) : CommonQuestHandlerBase
+        ICommanderLevelService commanderLevel,
+        INewbeeQuestService newbee) : CommonQuestHandlerBase
     {
         /// <summary>The daily activity points (DailyQuestData rewards 8000:20/8000:10): the client fills the chest bar from this balance.</summary>
         internal const uint DailyPointsItem = 8000;
@@ -56,6 +57,25 @@ namespace Griffin.GameServer.Handlers
                 drops.Finish(achievementMessages);
                 achievementMessages.Add(new SC_CommonQuestTakeReward { Type = request.Type, QuestId = { taken } });
                 connection.SendAutoEncrypted(achievementMessages.ToArray());
+                return;
+            }
+
+            if (request.Type == CommonQuestCounters.Types.Type.Newbee)
+            {
+                // "Legal coordination" tasks: 20 points each (NewbeeQuestService)
+                long now = connection.GameClockSeconds();
+                List<IMessage> newbeeMessages = [];
+                List<uint> takenNewbee = newbee.Claim(connection.Account.Uid, request.QuestId, now, newbeeMessages);
+                if (takenNewbee.Count == 0)
+                {
+                    connection.Refuse(MsgId.MsgCsCommonQuestTakeReward, HNINDAOJCKP.QuestCondNotMatch);
+                    return;
+                }
+
+                drops.Finish(newbeeMessages);
+                newbeeMessages.Add(new SC_CommonQuestTakeReward { Type = request.Type, QuestId = { takenNewbee } });
+                newbeeMessages.Add(new SC_CommonQuestCountUpdate { Counters = newbee.Counters(connection.Account.Uid, now) });
+                connection.SendAutoEncrypted(newbeeMessages.ToArray());
                 return;
             }
 

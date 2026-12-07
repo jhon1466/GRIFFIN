@@ -1,4 +1,4 @@
-﻿using Google.Protobuf;
+using Google.Protobuf;
 using Griffin.Common.Networking;
 using Griffin.Common.Proto;
 using Griffin.Common.Protocol;
@@ -148,14 +148,42 @@ namespace Griffin.GameServer.Handlers
         }
     }
 
-    /// <summary>Beginner event rewards: no reward table exists in the client data, so the request is confirmed and nothing is granted.</summary>
-    public sealed class NewbeeHandler : NewbeeHandlerBase
+    /// <summary>"Legal coordination" (69998, <see cref="NewbeeQuestService"/>): the chests of the points and the main reward once every task is taken.</summary>
+    public sealed class NewbeeHandler(INewbeeQuestService newbee) : NewbeeHandlerBase
     {
-        public override void HandleNewbeeTakeFirstRewardV2(CS_NewbeeTakeFirstRewardV2 request, Connection connection) =>
-            connection.Send(new SC_NewbeeTakeFirstRewardV2 { ONMNEMDCEIJ = request.ONMNEMDCEIJ });
+        public override void HandleNewbeeTakeFirstRewardV2(CS_NewbeeTakeFirstRewardV2 request, Connection connection)
+        {
+            if (connection.Account is null)
+                return;
+            using RewardDrops drops = RewardDrops.Begin();
+            List<IMessage> messages = [];
+            if (!newbee.TakeMain(connection.Account.Uid, connection.GameClockSeconds(), messages))
+            {
+                connection.Refuse(MsgId.MsgCsNewbeeTakeFirstRewardV2, HNINDAOJCKP.QuestCondNotMatch);
+                return;
+            }
 
-        public override void HandleNewbeeTakeStepRewardV2(CS_NewbeeTakeStepRewardV2 request, Connection connection) =>
-            connection.Send(new SC_NewbeeTakeStepRewardV2 { ONMNEMDCEIJ = request.ONMNEMDCEIJ, RewardId = request.RewardId });
+            drops.Finish(messages);
+            messages.Add(new SC_NewbeeTakeFirstRewardV2 { ONMNEMDCEIJ = request.ONMNEMDCEIJ });
+            connection.SendAutoEncrypted(messages.ToArray());
+        }
+
+        public override void HandleNewbeeTakeStepRewardV2(CS_NewbeeTakeStepRewardV2 request, Connection connection)
+        {
+            if (connection.Account is null)
+                return;
+            using RewardDrops drops = RewardDrops.Begin();
+            List<IMessage> messages = [];
+            if (!newbee.TakeStep(connection.Account.Uid, request.RewardId, messages))
+            {
+                connection.Refuse(MsgId.MsgCsNewbeeTakeStepRewardV2, HNINDAOJCKP.QuestPhaseCondNotMatch);
+                return;
+            }
+
+            drops.Finish(messages);
+            messages.Add(new SC_NewbeeTakeStepRewardV2 { ONMNEMDCEIJ = request.ONMNEMDCEIJ, RewardId = request.RewardId });
+            connection.SendAutoEncrypted(messages.ToArray());
+        }
     }
 
     /// <summary>

@@ -2064,6 +2064,23 @@ if (scenario is "all" or "regress")
                 && r64Counters is not null && r64Counters.Rewards.GetValueOrDefault(1u) && !r64Counters.Rewards.GetValueOrDefault(2u, true),
             $"taken={string.Join(",", r64.OfType<SC_CommonQuestTakeReward>().SelectMany(r => r.QuestId))} twice={r64Twice} counters={r64Counters}");
 
+        // R-65 (2026-12-07) "Legal coordination" of the Beginner tab (69998) listed its 30 tasks with no progress and paid nothing: the Newbee
+        // counters were empty and the chests were "taken" without a reward. A completed task (commander level 12) is paid once (20 points),
+        // a chest needs its points and the reply of the event carries the opened phase.
+        main.Send(new CS_GetNewbeeQuestV2 { ONMNEMDCEIJ = 69998 });
+        var r65Info = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).ToList();
+        var r65Counters = r65Info.OfType<SC_CommonQuestCountUpdate>().Select(u => u.Counters).FirstOrDefault(c => c.Type == CommonQuestCounters.Types.Type.Newbee);
+        main.Send(new CS_CommonQuestTakeReward { Type = CommonQuestCounters.Types.Type.Newbee, QuestId = { 1u } });
+        var r65Claim = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).ToList();
+        main.Send(new CS_CommonQuestTakeReward { Type = CommonQuestCounters.Types.Type.Newbee, QuestId = { 1u } });
+        bool r65Twice = main.ReadFor(TimeSpan.FromSeconds(2)).Any(p => p.Message is SC_CommonQuestTakeReward);
+        main.Send(new CS_NewbeeTakeStepRewardV2 { ONMNEMDCEIJ = 69998, RewardId = 1 });
+        bool r65Chest = main.ReadFor(TimeSpan.FromSeconds(2)).Any(p => p.Message is SC_NewbeeTakeStepRewardV2);
+        Check("regress R-65: a completed Legal-coordination task is paid once and a chest needs its points",
+            r65Info.OfType<SC_GetNewbeeQuestV2>().Any(i => i.LKAHOENFDFN?.JODLPGFGDDN >= 1) && r65Counters is not null && r65Counters.Rewards.ContainsKey(1u)
+                && r65Claim.OfType<SC_CommonQuestTakeReward>().Any(r => r.QuestId.Contains(1u)) && !r65Twice && !r65Chest,
+            $"counters={r65Counters} claim={r65Claim.OfType<SC_CommonQuestTakeReward>().Count()} twice={r65Twice} chest={r65Chest}");
+
         // R-62 (2026-12-07) real-money goods (theme packs, credits...) had no payment endpoints: "Buy" did nothing. The QR order is created for the
         // uid of the signed SDK session, confirmed with data = 1, and delivers the goods like a shop purchase (history, limit) to that account only.
         async Task<JsonElement> R62Post(string path, object body, string auth)
