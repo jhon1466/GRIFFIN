@@ -75,6 +75,10 @@ falta Items / Armas / Moneda / Packs, más idempotencia por `order_id`/`request_
 ## Archivos
 
 ```
+INDEX.md                                  índice rápido: id → nombre → línea del proto → nº de campos
+proto_fields_4.0.5136_t1152911.csv        todos los campos de 3.841 mensajes (nº/nombre/tipo/cardinalidad)
+field_tables_4.0.5136_t1152911.md         tablas por mensaje agrupadas por familia
+proto_diff_1152911_vs_1214807.csv        60 diferencias de campos vs el proto de GRIFFIN
 field_catalog_4.0.5136_t1152911.csv        mensajes faltantes (familia, id, nombre, req, resp)
 field_catalog_4.0.5136_t1152911.md         lo mismo agrupado en 93 familias
 01_extraction-method.md / .es.md           método completo y reproducible (EN/CN + ES)
