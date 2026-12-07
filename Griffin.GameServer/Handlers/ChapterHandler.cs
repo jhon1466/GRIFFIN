@@ -179,7 +179,7 @@ namespace Griffin.GameServer.Handlers
                 uint listedUnder = TableFields.U(chapter, 7);
                 storyIds = storyRelations.Where(relation => relation.Chapter == listedUnder).SelectMany(relation => relation.Id).ToHashSet();
             }
-            Dictionary<uint, uint> seededChallenges = StageHandler.ClearedStages
+            Dictionary<uint, uint> seededChallenges = StageHandler.ActiveClearedStages
                 .ToDictionary(entry => entry.StageId, entry => entry.Challenges);
 
             uint progress = 0;

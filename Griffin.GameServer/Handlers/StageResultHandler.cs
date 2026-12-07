@@ -338,7 +338,12 @@ namespace Griffin.GameServer.Handlers
                     uint firstExp = TableFields.U(stage, 68);
                     uint commanderExp = firstClear && firstExp > 0 ? firstExp : stage.Exp;
                     if (commanderExp > 0)
+                    {
                         rewardService.Grant(uid, 200u, checked((int)commanderExp), push);
+                        // shown on the result screen with the other first-clear rewards, as the stage preview lists it
+                        if (firstClear && firstExp > 0)
+                            response.FirstDrop.Add(new UserDropCache { ItemId = 200u, ItemNum = firstExp });
+                    }
 
                     IReadOnlyList<uint> newUnlocks = systemUnlocks.NewlyUnlocked(uid, unlocksBefore);
                     if (newUnlocks.Count > 0)
