@@ -2045,6 +2045,31 @@ if (scenario is "all" or "regress")
         Check("regress R-60: the room info of a bedroom carries the theme applied to it, not 0",
             r60?.EGOMNOLAAID?.EEDPGOKMBEI == 1520009, $"theme={r60?.EGOMNOLAAID?.EEDPGOKMBEI}");
 
+        // R-62 (2026-12-07) real-money goods (theme packs, credits...) had no payment endpoints: "Buy" did nothing. The QR order is created for the
+        // uid of the signed SDK session, confirmed with data = 1, and delivers the goods like a shop purchase (history, limit) to that account only.
+        async Task<JsonElement> R62Post(string path, object body, string auth)
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, $"{http}{path}") { Content = JsonContent.Create(body) };
+            req.Headers.TryAddWithoutValidation("Authorization", auth);
+            using var resp = await httpClient.SendAsync(req);
+            return JsonDocument.Parse(await resp.Content.ReadAsStringAsync()).RootElement.Clone();
+        }
+        main.ReadFor(TimeSpan.FromSeconds(1));
+        var r62Forged = await R62Post("/alipay/create_order_qr", new { product_id = "com.sunborn.SnqxExilium.cn.diamond323" }, "e30=.forged");
+        var r62Order = await R62Post("/alipay/create_order_qr", new { product_id = "com.sunborn.SnqxExilium.cn.diamond323", amount = 16800 }, token);
+        string r62Id = r62Order.TryGetProperty("data", out var r62Data) && r62Data.ValueKind == JsonValueKind.Object ? r62Data.GetProperty("order_id").GetString() ?? "" : "";
+        var r62Confirm = await R62Post("/order/qr_confirm", new { order_id = r62Id }, token);
+        var r62Push = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).ToList();
+        var r62Again = await R62Post("/order/qr_confirm", new { order_id = r62Id }, token);
+        var r62Push2 = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).ToList();
+        Check("regress R-62: a real-money order is created for the session's account, paid on confirm and delivered once (theme pack 105002)",
+            r62Forged.GetProperty("code").GetInt32() != 0
+                && r62Order.GetProperty("code").GetInt32() == 0 && r62Id.Length > 0 && r62Data.GetProperty("limit").ValueKind == JsonValueKind.Number
+                && r62Confirm.GetProperty("data").GetInt32() == 1
+                && r62Push.OfType<SC_StoreHistoryUp>().Any(h => h.Id == 105002 && h.History.Count == 1) && r62Push.OfType<SC_DropCollect>().Any()
+                && r62Again.GetProperty("data").GetInt32() == 1 && !r62Push2.OfType<SC_StoreHistoryUp>().Any(),
+            $"forged={r62Forged.GetProperty("code")} order={r62Order} confirm={r62Confirm} pushed={string.Join(",", r62Push.Select(m => m.GetType().Name).Distinct())} again={r62Again}");
+
         // R-54 (2026-12-05, players) the profile background card (CS_ModBackgroundCard) was stored but never sent back: after a new login it was
         // the default again. It travels in User field 38 of SC_Login.
         // R-55 (2026-12-05, players) the lobby showed no doll at login: the dozens of counter syncs that followed SC_QuestCount (~1 s on a full

@@ -1,4 +1,4 @@
-using Google.Protobuf;
+﻿using Google.Protobuf;
 using System.Collections.Concurrent;
 using Griffin.Common.Networking;
 using Griffin.Common.Proto;
@@ -22,7 +22,7 @@ namespace Griffin.GameServer.Handlers
         private const string ManualRefreshKey = "store.manual-refresh.v1";
         private static readonly ConcurrentDictionary<uint, object> AccountLocks = new();
 
-        private static object AccountLock(uint uid) => AccountLocks.GetOrAdd(uid, static _ => new object());
+        public static object AccountLock(uint uid) => AccountLocks.GetOrAdd(uid, static _ => new object());
 
         public override void HandleStore(CS_Store request, Connection connection)
         {
@@ -392,7 +392,7 @@ namespace Griffin.GameServer.Handlers
         /// How many times a goods can be bought. Client 4.0.5142 reads it from column 16 of StoreGoodData (LGPMJLOHBIM.HJIMJPHENDN, tag 128);
         /// column 11 (the generated "limit") no longer holds it, so every limited goods looked unlimited and never sold out (A-202).
         /// </summary>
-        private static uint LimitOf(StoreGoodData good) => TableFields.U(good, 16);
+        public static uint LimitOf(StoreGoodData good) => TableFields.U(good, 16);
 
         private const string PurchasePeriodsKey = "store.purchases.period";
 
@@ -400,7 +400,12 @@ namespace Griffin.GameServer.Handlers
         /// The bought counters that still count: a goods with a refresh period (StoreGoodData column 44, LGPMJLOHBIM.FEGEDGCLDNI: 1 daily, 2 weekly,
         /// 3 monthly, the client shows "x/limit" with the matching label) starts again at 0 once its period is over (A-203).
         /// </summary>
-        private Dictionary<uint, uint> Purchases(uint uid)
+        private Dictionary<uint, uint> Purchases(uint uid) => LoadPurchases(accountState, tableService, uid);
+
+        private void SavePurchases(uint uid, Dictionary<uint, uint> purchases, StoreGoodData bought) => StorePurchases(accountState, uid, purchases, bought);
+
+        /// <summary>The bought counters of an account (see <see cref="Purchases"/>); shared with the real-money orders of the SDK server.</summary>
+        public static Dictionary<uint, uint> LoadPurchases(IAccountStateService accountState, ITableService tableService, uint uid)
         {
             Dictionary<uint, uint> purchases = accountState.Get<Dictionary<uint, uint>>(uid, PurchasesKey) ?? [];
             Dictionary<uint, string> periods = accountState.Get<Dictionary<uint, string>>(uid, PurchasePeriodsKey) ?? [];
@@ -425,7 +430,7 @@ namespace Griffin.GameServer.Handlers
             return purchases;
         }
 
-        private void SavePurchases(uint uid, Dictionary<uint, uint> purchases, StoreGoodData bought)
+        public static void StorePurchases(IAccountStateService accountState, uint uid, Dictionary<uint, uint> purchases, StoreGoodData bought)
         {
             accountState.Set(uid, PurchasesKey, purchases);
             if (PeriodKey(bought) is { } period)

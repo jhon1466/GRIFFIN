@@ -83,6 +83,7 @@ ____ ____  ___ _____ _____ ___ _   _
                 app.UseAuthorization();
                 app.MapControllers();
                 app.MapGmAdmin();
+                app.MapStorePay();
 
                 app.Run();
             }
