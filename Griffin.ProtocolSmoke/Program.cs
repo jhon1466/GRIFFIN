@@ -2524,6 +2524,14 @@ if (scenario == "stage")
         && chapterClaim.Any(m => m is SC_Items or SC_ResourceUpdate or SC_Resource)
         && chapterClaim.FindIndex(m => m is SC_DropCollect) is >= 0 and var drop && drop < chapterClaim.FindIndex(m => m is SC_ChapterTakeReward),
         string.Join(",", chapterClaim.Select(m => m.GetType().Name)));
+    // R-61 (2026-12-07) the chapter list sent the star thresholds (14/28/42) in Chapter field 3, which holds the CLAIMED tiers (official capture:
+    // [1, 2, 3]): a claimed tier showed "Receipt" again on every visit and claiming it gave nothing. After the claim tier 1 is listed.
+    main.Send(new CS_Chapters());
+    var r61 = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_Chapters>().FirstOrDefault();
+    var r61Chapter = r61?.Chapters.GetValueOrDefault(1u);
+    Check("regress R-61: the chapter list gives the claimed reward tiers (1), not the star thresholds",
+        r61Chapter is not null && r61Chapter.Rewards.SequenceEqual(new uint[] { 1 }),
+        $"rewards=[{string.Join(",", r61Chapter?.Rewards ?? [])}]");
 }
 
 if (scenario is "all" or "heat")

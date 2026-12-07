@@ -22,6 +22,11 @@ namespace Griffin.GameServer.Handlers
             HashSet<uint> heroic = connection.Account is { } owner
                 ? accountState.Get<HashSet<uint>>(owner.Uid, HeroModeHandler.StateKey) ?? []
                 : [];
+            // Chapter field 3 holds the reward tiers already claimed (1..3; official capture: [1, 2, 3], [1]...), not the star thresholds: sent
+            // as 14/28/42, a claimed tier showed "Receipt" again every time the window was opened and the claim gave nothing (2026-12-07).
+            Dictionary<string, HashSet<uint>> claimed = connection.Account is { } claimer
+                ? accountState.Get<Dictionary<string, HashSet<uint>>>(claimer.Uid, ClaimedStateKey) ?? []
+                : [];
             var chapterIds = tableService.GetTable<ChapterData>().Select(row => row.Id).ToHashSet();
             var storiesByChapter = tableService.GetTable<StoryByChapterData>()
                 .Where(row => chapterIds.Contains(row.Chapter))
@@ -35,7 +40,7 @@ namespace Griffin.GameServer.Handlers
                 {
                     Id = data.Id,
                     Stories = { storiesByChapter.GetValueOrDefault(data.Id, Array.Empty<uint>()) },
-                    Rewards = { data.ChapterRewardValue },
+                    Rewards = { (claimed.GetValueOrDefault(data.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)) ?? []).Order() },
                     Main = chapterType == 0 ? 1u : 0u,
                     DFJBDNGOLPG = heroic.Contains(data.Id),
                 };
