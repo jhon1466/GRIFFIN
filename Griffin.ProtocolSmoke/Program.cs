@@ -1,4 +1,4 @@
-﻿// Protocol smoke test for the private server. Plays the client side of the documented flow:
+// Protocol smoke test for the private server. Plays the client side of the documented flow:
 //   HTTP /email/login -> TCP CS_Login -> startup requests -> inventory/gacha/dorm requests -> reconnect.
 // It never touches the user's game client. Test account credentials come from args/env, never hardcoded secrets.
 //
@@ -2044,6 +2044,13 @@ if (scenario is "all" or "regress")
         var r60 = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_LobbyCustomizeRoomInfo>().FirstOrDefault();
         Check("regress R-60: the room info of a bedroom carries the theme applied to it, not 0",
             r60?.EGOMNOLAAID?.EEDPGOKMBEI == 1520009, $"theme={r60?.EGOMNOLAAID?.EEDPGOKMBEI}");
+
+        // R-63 (2026-12-07) every login showed the "long time no see" popup of the returning-player event (69999) and the event dialog listed
+        // its tab: the plan announced it open for every account. No account is a returning player, so it is never in the active plan.
+        main.Send(new CS_PlanActivity { Type = 6 });
+        var r63 = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_PlanActivity>().FirstOrDefault();
+        Check("regress R-63: the returning-player event 69999 is not announced open",
+            r63 is not null && !r63.ActiveIds.Contains(69999u) && r63.ActiveIds.Contains(69998u), $"active={r63?.ActiveIds.Count}");
 
         // R-62 (2026-12-07) real-money goods (theme packs, credits...) had no payment endpoints: "Buy" did nothing. The QR order is created for the
         // uid of the signed SDK session, confirmed with data = 1, and delivers the goods like a shop purchase (history, limit) to that account only.

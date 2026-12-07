@@ -1,4 +1,4 @@
-﻿using Griffin.Common.Networking;
+using Griffin.Common.Networking;
 using Griffin.Common.Proto;
 using Griffin.GameServer.Extensions;
 using Griffin.Common.Protocol;
@@ -10,6 +10,8 @@ namespace Griffin.GameServer.Handlers
 {
     public sealed class ActivityHandler(IEventSigninService eventSignin, IActivityBackService activityBack, ITableService tableService, IEventOverrideService eventOverrides, IRewardService rewardService, IAccountStateService accountState, IItemUseService itemUse, StoreHandler store, IActivityLotteryService? lottery = null) : ActivityHandlerBase
     {
+        private const uint ReturningPlayerType = 5;
+
         public override void HandlePlanActivity(CS_PlanActivity request, Connection connection)
         {
             ulong now = checked((ulong)connection.GameClockSeconds());
@@ -38,7 +40,10 @@ namespace Griffin.GameServer.Handlers
             else if (request.Type == 6)
             {
                 // the official dates, or the window of an event opened by hand from the GM tools (EventOverrideService)
+                // ActivityList type 5 is the returning-player event (69999, "Elmo Reignition"): open, the client shows its "long time no see"
+                // popup at every login and lists the tab, whose panel needs a returning-player state no account has (R-63)
                 List<(ActivityListData Row, ulong Open, ulong Close)> rows = tableService.GetTable<ActivityListData>()
+                    .Where(row => TableFields.U(row, 2) != ReturningPlayerType)
                     .Select(row => { (ulong open, ulong close) = eventOverrides.Effective(row); return (row, open, close); })
                     .ToList();
                 List<(ActivityListData Row, ulong Open, ulong Close)> active = rows
