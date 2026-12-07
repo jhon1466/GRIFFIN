@@ -333,8 +333,12 @@ namespace Griffin.GameServer.Handlers
 
                 if (FreshStartOptions.IsEnabled)
                 {
-                    if (stage.Exp > 0)
-                        rewardService.Grant(uid, 200u, checked((int)stage.Exp), push);
+                    // Commander experience: the first clear gives StageData field 68 (named skip_result in our proto: the names from field 65 on are
+                    // shifted by 3; 1-5 has 30 there, the 30 experience its first-clear rewards show), later clears field 11 (exp, the stamina stages).
+                    uint firstExp = TableFields.U(stage, 68);
+                    uint commanderExp = firstClear && firstExp > 0 ? firstExp : stage.Exp;
+                    if (commanderExp > 0)
+                        rewardService.Grant(uid, 200u, checked((int)commanderExp), push);
 
                     IReadOnlyList<uint> newUnlocks = systemUnlocks.NewlyUnlocked(uid, unlocksBefore);
                     if (newUnlocks.Count > 0)
