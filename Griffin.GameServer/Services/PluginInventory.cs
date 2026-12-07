@@ -112,10 +112,13 @@ namespace Griffin.GameServer.Services
         public static SC_GunRemouldingPlugins Catalog(ITableService tables, IAccountStateService accountState, uint uid)
         {
             State state = Load(accountState, uid);
-            SC_GunRemouldingPlugins all = Handlers.GunHandler.PluginCatalog(tables);
             SC_GunRemouldingPlugins mine = new();
-            foreach (GunRemouldingPlugin plugin in all.RemouldingPlugins.Where(p => !state.Removed.Contains(p.Id)))
-                mine.RemouldingPlugins.Add(plugin);
+            if (!FreshStartOptions.IsEnabled)
+            {
+                SC_GunRemouldingPlugins all = Handlers.GunHandler.PluginCatalog(tables);
+                foreach (GunRemouldingPlugin plugin in all.RemouldingPlugins.Where(p => !state.Removed.Contains(p.Id)))
+                    mine.RemouldingPlugins.Add(plugin);
+            }
             foreach (Owned owned in state.Gained)
                 mine.RemouldingPlugins.Add(ToProto(owned));
             foreach (GunRemouldingPlugin plugin in mine.RemouldingPlugins)

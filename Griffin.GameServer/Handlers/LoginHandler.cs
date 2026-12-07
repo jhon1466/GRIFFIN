@@ -20,7 +20,11 @@ namespace Griffin.GameServer.Handlers
         IProfileService profileService,
         IAccountStateService accountState,
         IProvisioningService provisioning,
-        IStaminaService staminaService
+        IStaminaService staminaService,
+        IPlayerLevelService playerLevel,
+        IMonthCardService monthCards,
+        IRewardService rewardService,
+        IGunService gunService
         ) : LoginHandlerBase
     {
         public override void HandleLogin(CS_Login req, Connection connection)
@@ -49,17 +53,51 @@ namespace Griffin.GameServer.Handlers
             // (this is not the correct place to do this, better to be done at tutorial login instead of normal, not implemented yet)
             if (account.Guns.Count == 0)
             {
-                //inventoryService.AddAll<GunEntity>(account.Uid);
                 List<GunData> gunData = tableService.GetTable<GunData>();
-                List<InitItemCsData> initItemData = tableService.GetTable<InitItemCsData>();
-
-                GunData[] defaultGuns = gunData.Where(gun => initItemData.Select(item => item.Id).Contains(gun.Id)).ToArray();
-
-                foreach (var defaultGunData in defaultGuns)
+                if (FreshStartOptions.IsEnabled)
                 {
-                    inventoryService.Add<GunEntity>(account.Uid, GunService.CreateDefault(defaultGunData, level: 1));
+                    HashSet<uint> starterIds = FreshStartOptions.InitialGunIds.ToHashSet();
+                    int initLv = (int)FreshStartOptions.InitialLevel;
+                    foreach (GunData g in gunData.Where(gun => starterIds.Contains(gun.Id)))
+                    {
+                        inventoryService.Add<GunEntity>(account.Uid, GunService.CreateDefault(g, level: initLv, grade: 0));
+                    }
+                }
+                else
+                {
+                    List<InitItemCsData> initItemData = tableService.GetTable<InitItemCsData>();
+                    GunData[] defaultGuns = gunData.Where(gun => initItemData.Select(item => item.Id).Contains(gun.Id)).ToArray();
+
+                    foreach (var defaultGunData in defaultGuns)
+                    {
+                        inventoryService.Add<GunEntity>(account.Uid, GunService.CreateDefault(defaultGunData, level: 1));
+                    }
                 }
             }
+
+            bool fresh = FreshStartOptions.IsEnabled;
+            if (fresh)
+            {
+                playerLevel.EnsureInitialized(account.Uid);
+                if (accountState.Get<bool?>(account.Uid, "fresh.starter-grade-reset.v1") != true)
+                {
+                    HashSet<uint> starterIds = FreshStartOptions.InitialGunIds.ToHashSet();
+                    bool changed = false;
+                    foreach (GunEntity g in gunService.GetPlayerGuns(account.Uid))
+                    {
+                        if (starterIds.Contains(g.GunId) && g.Grade == 6)
+                        {
+                            g.Grade = 0;
+                            changed = true;
+                        }
+                    }
+                    if (changed)
+                        gunService.Save();
+                    accountState.Set<bool?>(account.Uid, "fresh.starter-grade-reset.v1", true);
+                }
+            }
+            uint commanderLevel = fresh ? playerLevel.GetLevel(account.Uid) : 60u;
+            uint commanderExp = fresh ? playerLevel.GetExp(account.Uid) : 0u;
 
 
             Log.Information("CS_Login: " + JsonConvert.SerializeObject(req, Formatting.Indented));
@@ -76,21 +114,21 @@ namespace Griffin.GameServer.Handlers
                 User = new User
                 {
                     Uid = account.Uid,
-                    Name = "griffin",
-                    Level = 60,
+                    Name = fresh ? FreshStartOptions.InitialName : "griffin",
+                    Level = commanderLevel,
                     // Level 60 is the cap (PlayerLevelData has 60 rows): the experience INSIDE the level is 0. The client reads level and
                     // exp of this message only (RolePublicCmdData); a missing exp left the experience bar and level checks undefined.
-                    Exp = 0,
-                    Sex = Sex.Female,
+                    Exp = commanderExp,
+                    Sex = fresh ? FreshStartOptions.InitialSex : Sex.Female,
                     Birthday = 101,
-                    Portrait = 21089, // avatar PlayerAvatarData
-                    PortraitFrame = 24164, // frame HeadFrameData
+                    Portrait = fresh ? 21999u : 21089u, // avatar PlayerAvatarData
+                    PortraitFrame = fresh ? 0u : 24164u, // frame HeadFrameData
                     Motto = "",
                     JKOCEOKNAOL = 0,
-                    Title = 25000,
-                    Medal = 22010,
-                    MaxStage = 31065,
-                    AchievementLevel = 16843009,
+                    Title = fresh ? 25001u : 25000u,
+                    Medal = fresh ? 22001u : 22010u,
+                    MaxStage = fresh ? 10106u : 31065u,
+                    AchievementLevel = fresh ? 1u : 16843009u,
                     CreatTime = 123213123,
                     GunNum = 55,
                     MonthCard = { },
@@ -418,7 +456,7 @@ namespace Griffin.GameServer.Handlers
                         GPJEDMDBIIJ = 0,
                     },
                     LPLPBLGJMEG = 0,
-                    BPCOAAEMFIB = 60,
+                    BPCOAAEMFIB = commanderLevel,
                     HOLPILIHFIK = 0,
                     PMJNEPPFAKF = null,
                 },
@@ -592,16 +630,42 @@ namespace Griffin.GameServer.Handlers
                 }
             };
 
-            scResource.Res.ResourceEx[1] = 123456789;
-            scResource.Res.ResourceEx[10] = 123456789;
-            scResource.Res.ResourceEx[12] = 123456789;
-            scResource.Res.ResourceEx[45] = 123456789;
+            if (fresh)
+            {
+                while (scResource.Res.ResourceEx.Count <= 99)
+                    scResource.Res.ResourceEx.Add(0);
+                for (int idx = 0; idx < scResource.Res.ResourceEx.Count; idx++)
+                    scResource.Res.ResourceEx[idx] = 0;
+
+                foreach ((uint itemId, int amount) in FreshStartOptions.InitialResources)
+                {
+                    while (scResource.Res.ResourceEx.Count <= (int)itemId)
+                        scResource.Res.ResourceEx.Add(0);
+                    scResource.Res.ResourceEx[(int)itemId] = amount;
+                }
+            }
+            else
+            {
+                scResource.Res.ResourceEx[1] = 123456789;
+                scResource.Res.ResourceEx[10] = 123456789;
+                scResource.Res.ResourceEx[12] = 123456789;
+                scResource.Res.ResourceEx[45] = 123456789;
+            }
 
             // Balances are persisted per account: a new account starts with the values above, afterwards the stored
             // balances (changed by shop, gacha...) are what the client sees.
             resourceService.SeedMissing(
                 account.Uid,
                 scResource.Res.ResourceEx.Select((amount, itemId) => new KeyValuePair<uint, int>((uint)itemId, amount)));
+
+            List<(uint ItemId, uint Count)> monthCardDaily = monthCards.ApplyOnLogin(
+                account.Uid,
+                endgame_acc_scLogin.User,
+                scResource.Res,
+                connection.GameClockSeconds());
+            foreach ((uint itemId, uint count) in monthCardDaily)
+                rewardService.Grant(account.Uid, itemId, checked((int)count), []);
+
             resourceService.ApplyTo(account.Uid, scResource.Res);
 
             SC_Sync scSync = new SC_Sync()

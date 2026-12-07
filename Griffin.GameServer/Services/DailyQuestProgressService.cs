@@ -85,7 +85,11 @@ public sealed class DailyQuestProgressService(
             return 0;
 
         if (!IsCounted(row))
+        {
+            if (FreshStartOptions.IsEnabled && TableFields.U(row, 12) is 14000u or 99103u)
+                return 0;
             return row.MFGPFKBGFKF;
+        }
 
         DailyQuestProgressState state = GetState(accountUid);
         return Math.Min(state.Progress.GetValueOrDefault(questId), row.MFGPFKBGFKF);

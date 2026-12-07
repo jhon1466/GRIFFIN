@@ -87,7 +87,7 @@ namespace Griffin.GameServer.Handlers
             // 4.0.5136 client keeps its records per stage type and, with 1-1..1-3 not passed, starts the 1-1 tutorial battle by
             // itself right after the lobby loads, then 1-4 and so on (12:32 and 12:53 sessions). The forced tutorial battles need
             // the full unit data of the official server, which is not complete yet.
-            foreach ((uint stageId, long passedAt, uint challenges) in ClearedStages)
+            foreach ((uint stageId, long passedAt, uint challenges) in ActiveClearedStages)
             {
                 if (!records.ContainsKey(stageId) && tableService.GetTable<StageData>().Any(stage => stage.Id == stageId))
                 {
@@ -104,6 +104,9 @@ namespace Griffin.GameServer.Handlers
 
             connection.Send(new SC_StageRecord { Records = { records } });
         }
+
+        internal static (uint StageId, long PassedAt, uint Challenges)[] ActiveClearedStages =>
+            FreshStartOptions.IsEnabled ? FreshStartOptions.ClearedStages : ClearedStages;
 
         /// <summary>Stage, first pass time and cleared challenges of the original server's records (the prologue and the early campaign).</summary>
         internal static readonly (uint StageId, long PassedAt, uint Challenges)[] ClearedStages =

@@ -45,7 +45,8 @@ namespace Griffin.GameServer.Services
         IGunService gunService,
         IResourceService resourceService,
         IItemUseService itemUse,
-        ITableService tableService) : ICharacterProgressService
+        ITableService tableService,
+        IPlayerLevelService playerLevel) : ICharacterProgressService
     {
         private const uint MaxGrade = 6;
 
@@ -66,7 +67,9 @@ namespace Griffin.GameServer.Services
             if (gun is null)
                 return Fail<LevelUpResult>(HNINDAOJCKP.GunNotFound);
 
-            uint cap = LevelCap(gun.GunClass == 0 ? 1 : gun.GunClass);
+            uint cap = Math.Min(
+                LevelCap(gun.GunClass == 0 ? 1 : gun.GunClass),
+                playerLevel.GetGunLevelCap(accountUid));
             uint target = Math.Min(targetLevel, cap);
             if (target <= (uint)gun.Level)
             {

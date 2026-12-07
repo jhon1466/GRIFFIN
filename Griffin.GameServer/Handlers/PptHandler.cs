@@ -1,6 +1,7 @@
 using Griffin.Common.Networking;
 using Griffin.Common.Proto;
 using Griffin.Common.Protocol;
+using Griffin.Common.Table;
 using Griffin.GameServer.Extensions;
 using Griffin.GameServer.Services;
 
@@ -12,12 +13,30 @@ namespace Griffin.GameServer.Handlers
     /// right after the first battle; an error there leaves the tutorial flow hanging); the rewards that come with some groups are
     /// not granted.
     /// </summary>
-    public sealed class PptHandler(IAccountStateService accountState) : PptHandlerBase
+    public sealed class PptHandler(IAccountStateService accountState, ITableService tableService) : PptHandlerBase
     {
         private const string StateKey = "ppt.finished";
 
+        private KIANAFJAHJC BuildAllDone()
+        {
+            var map = new KIANAFJAHJC();
+            foreach (PptGroupData row in tableService.GetTable<PptGroupData>())
+            {
+                uint id = TableFields.U(row, 1);
+                if (id != 0)
+                    map.IGIIGDJOPFH[id] = true;
+            }
+            return map;
+        }
+
         public override void HandlePptInfo(CS_PptInfo request, Connection connection)
         {
+            if (FreshStartOptions.IsEnabled)
+            {
+                connection.Send(new SC_PptInfo { BPKHDANAJGF = BuildAllDone() });
+                return;
+            }
+
             SC_PptInfo info = new() { BPKHDANAJGF = new KIANAFJAHJC() };
             // The opening presentation group otherwise leaves new accounts inside the same
             // onboarding path that the server cannot complete reliably.
@@ -52,7 +71,15 @@ namespace Griffin.GameServer.Handlers
             connection.Send(response);
         }
 
-        public override void HandlePptGetReward(CS_PptGetReward request, Connection connection) =>
+        public override void HandlePptGetReward(CS_PptGetReward request, Connection connection)
+        {
+            if (FreshStartOptions.IsEnabled)
+            {
+                connection.Send(new SC_PptGetReward { BPKHDANAJGF = BuildAllDone() });
+                return;
+            }
+
             connection.Refuse(MsgId.MsgCsPptGetReward, HNINDAOJCKP.ClientInputInvalid);
+        }
     }
 }

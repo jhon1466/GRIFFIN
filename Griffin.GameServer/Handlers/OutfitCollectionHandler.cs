@@ -1,5 +1,6 @@
 using Griffin.Common.Networking;
 using Griffin.Common.Proto;
+using Griffin.GameServer.Services;
 
 namespace Griffin.GameServer.Handlers
 {
@@ -7,22 +8,23 @@ namespace Griffin.GameServer.Handlers
     {
         public override void HandleOutfitCollectionInfo(CS_OutfitCollectionInfo request, Connection connection)
         {
-                    connection.Send(new SC_OutfitCollectionInfo
-                    {
-                        MPBPMJOCFFM = new IDDNGKGGPCB
-                        {
-                            DEGNALHNOMI = 2294,
-                            JBDNIBGJKNO = 2294,
-                            BDJAJPIEIHJ = 21,
-                        },
-                    });
+            bool fresh = FreshStartOptions.IsEnabled;
+            connection.Send(new SC_OutfitCollectionInfo
+            {
+                MPBPMJOCFFM = new IDDNGKGGPCB
+                {
+                    DEGNALHNOMI = fresh ? 0u : 2294u,
+                    JBDNIBGJKNO = fresh ? 0u : 2294u,
+                    BDJAJPIEIHJ = fresh ? 0u : 21u,
+                },
+            });
         }
 
         public override void HandleOutfitCollectionConfirmScore(CS_OutfitCollectionConfirmScore request, Connection connection)
         {
             connection.Send(new SC_OutfitCollectionConfirmScore()
             {
-                HGJIGJJOMNG = 999999
+                HGJIGJJOMNG = FreshStartOptions.IsEnabled ? 0u : 999999u
             });
         }
 
@@ -30,7 +32,7 @@ namespace Griffin.GameServer.Handlers
         {
             connection.Send(new SC_OutfitCollectionLevelReward()
             {
-                Level = 999999
+                Level = FreshStartOptions.IsEnabled ? 0u : 999999u
             });
         }
     }

@@ -25,7 +25,8 @@ namespace Griffin.GameServer.Handlers
         IEndlessTowerService endlessTower,
         IRouge2Service rouge2,
         IEventTaskService eventTasks,
-        INewbeeQuestService newbee) : StageResultHandlerBase
+        INewbeeQuestService newbee,
+        ISystemUnlockService systemUnlocks) : StageResultHandlerBase
     {
         /// <summary>
         /// Winning the together-battle of an affection event (<c>LoveEventData</c> type 2, levels 5 to 7) completes it: the level rises and the
@@ -209,6 +210,7 @@ namespace Griffin.GameServer.Handlers
             records.TryGetValue(stage.Id.ToString(), out StageRecord? prior);
             IReadOnlyDictionary<uint, bool> achievementsBefore = won ? achievements.Completed(uid) : new Dictionary<uint, bool>();
             IReadOnlySet<uint> picturesBefore = won ? loadingPictures.Unlocked(uid) : new HashSet<uint>();
+            IReadOnlySet<uint> unlocksBefore = won && FreshStartOptions.IsEnabled ? systemUnlocks.UnlockedSet(uid) : new HashSet<uint>();
             if (won)
             {
                 // StageData field 20 = 41 is Directed Research in the installed tables
@@ -328,6 +330,20 @@ namespace Griffin.GameServer.Handlers
                 // event main tasks that ask for this stage (ActivityMainTaskData, counter system 43) are finished now (A-223)
                 if (firstClear)
                     push.AddRange(eventTasks.OnStageCleared(uid, stage.Id));
+
+                if (FreshStartOptions.IsEnabled)
+                {
+                    if (stage.Exp > 0)
+                        rewardService.Grant(uid, 200u, checked((int)stage.Exp), push);
+
+                    IReadOnlyList<uint> newUnlocks = systemUnlocks.NewlyUnlocked(uid, unlocksBefore);
+                    if (newUnlocks.Count > 0)
+                    {
+                        foreach (uint unlockId in newUnlocks)
+                            push.Add(new SC_SystemUnlock { UnlockId = unlockId });
+                        push.Add(systemUnlocks.BuildUnlocksMessage(uid));
+                    }
+                }
             }
 
             // the mods that dropped must be known to the client before the result screen asks for them

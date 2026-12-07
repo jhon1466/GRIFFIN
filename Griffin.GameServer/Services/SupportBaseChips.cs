@@ -20,6 +20,9 @@ namespace Griffin.GameServer.Services
 
         public static List<Chip> All(ITableService tables)
         {
+            if (FreshStartOptions.IsEnabled)
+                return [];
+
             List<Chip> chips = [];
             uint index = 0;
             foreach (SupportChipBaseChipData row in tables.GetTable<SupportChipBaseChipData>())

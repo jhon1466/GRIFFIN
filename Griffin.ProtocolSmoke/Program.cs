@@ -2119,6 +2119,17 @@ if (scenario is "all" or "regress")
                 && r62Again.GetProperty("data").GetInt32() == 1 && !r62Push2.OfType<SC_StoreHistoryUp>().Any(),
             $"forged={r62Forged.GetProperty("code")} order={r62Order} confirm={r62Confirm} pushed={string.Join(",", r62Push.Select(m => m.GetType().Name).Distinct())} again={r62Again}");
 
+        // R-59 (2026-12-06) CS_SystemUnlockRead (the client marks a newly opened function as seen) had no handler: the fallback answered it
+        // with the "system locked" error. It is acknowledged with SC_SystemUnlockRead; the normal mode still opens everything but PvP 14000.
+        main.Send(new CS_SystemUnlockRead { UnlockId = 11001 });
+        var r59 = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).ToList();
+        main.Send(new CS_SystemUnlocks());
+        var r59Locks = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_SystemUnlocks>().FirstOrDefault();
+        Check("regress R-59: CS_SystemUnlockRead is acknowledged, not refused; the guild stays open and only PvP 14000 is closed",
+            r59.OfType<SC_SystemUnlockRead>().Any(r => r.UnlockId == 11001) && !r59.OfType<SC_ReportError>().Any()
+                && r59Locks?.SystemLock.Unlocks.GetValueOrDefault(19000u) == true && r59Locks.SystemLock.Unlocks.GetValueOrDefault(14000u) != true,
+            string.Join(",", r59.Select(m => m is SC_ReportError e ? $"error {e.ErrorNo}" : m.GetType().Name)) + $" unlocks={r59Locks?.SystemLock.Unlocks.Count}");
+
         // R-54 (2026-12-05, players) the profile background card (CS_ModBackgroundCard) was stored but never sent back: after a new login it was
         // the default again. It travels in User field 38 of SC_Login.
         // R-55 (2026-12-05, players) the lobby showed no doll at login: the dozens of counter syncs that followed SC_QuestCount (~1 s on a full

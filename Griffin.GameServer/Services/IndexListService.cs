@@ -759,6 +759,20 @@ namespace Griffin.GameServer.Services
             // Accessory / weapon skins that an older server put in the bag as plain items (type 61 / 60) are registered the same way.
             HashSet<uint> modSkinIds = tableService.GetTable<WeaponModSkinData>().Select(row => row.Id).ToHashSet();
             HashSet<uint> weaponSkinIds = tableService.GetTable<WeaponSkinData>().Select(row => row.Id).ToHashSet();
+            // Fresh-start mode: the hardcoded starting collections are the endgame account's; a new account only owns the default avatar,
+            // badge, frame and title (what it earns is added from the bag below) and no Nemesis transform chip (index 181) or 201 entries.
+            if (FreshStartOptions.IsEnabled)
+            {
+                foreach ((uint type, uint defaultId) in new (uint, uint)[] { (12, 21999), (36, 22001), (39, 24001), (40, 25001), (37, 23001) })
+                    if (scIndex.Indices.TryGetValue(type, out Griffin.Common.Proto.Index? index))
+                    {
+                        index.Details.Clear();
+                        index.Details[defaultId] = true;
+                    }
+                foreach (uint type in new uint[] { 181, 201 })
+                    if (scIndex.Indices.TryGetValue(type, out Griffin.Common.Proto.Index? index))
+                        index.Details.Clear();
+            }
             foreach (ItemEntity item in inventoryService.GetPlayerInventory<ItemEntity>(accountUid))
             {
                 if (item.Count <= 0)

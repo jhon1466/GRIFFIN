@@ -45,7 +45,8 @@ namespace Griffin.GameServer.Services
         IResourceService resourceService,
         IItemService itemService,
         IRewardService rewardService,
-        ITableService tableService) : IWeaponProgressService
+        ITableService tableService,
+        IPlayerLevelService playerLevel) : IWeaponProgressService
     {
         public Common.Proto.HNINDAOJCKP LastError { get; private set; }
 
@@ -64,7 +65,8 @@ namespace Griffin.GameServer.Services
 
             uint cap = TableFields.U(data, 17);
             uint rank = TableFields.U(data, 11);
-            uint target = Math.Min(targetLevel, cap == 0 ? 60 : cap);
+            uint tableCap = cap == 0 ? 60 : cap;
+            uint target = Math.Min(targetLevel, Math.Min(tableCap, playerLevel.GetWeaponLevelCap(accountUid)));
             if (target <= (uint)weapon.Level)
                 return Fail(Common.Proto.HNINDAOJCKP.GunWeaponMaxLevel);
 

@@ -41,6 +41,23 @@ namespace Griffin.SDKServer.Controllers
 
         private static GameNoticeListDto CreateGameNoticeList()
         {
+            if (string.Equals(Environment.GetEnvironmentVariable("GRIFFIN_FRESH_START"), "1", StringComparison.OrdinalIgnoreCase))
+            {
+                return new GameNoticeListDto
+                {
+                    Code = 0,
+                    Msg = "OK",
+                    Data = new GameNoticeListDto.DataDto
+                    {
+                        First = 0,
+                        FirstType = 0,
+                        List = [],
+                        Total = 0,
+                        Version = StaticConfig.GameNoticeListVersion,
+                    },
+                };
+            }
+
             List<GameNoticeListDto.NoticeItemDto> list =
             [
                 Notice(1114, 3),

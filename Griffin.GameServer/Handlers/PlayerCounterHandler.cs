@@ -8,7 +8,7 @@ using Griffin.Common.Table;
 
 namespace Griffin.GameServer.Handlers
 {
-    public sealed class PlayerCounterHandler(IGunService gunService, ITableService tableService, IAchievementService achievements, ILobbyMiniGameService miniGames, ILoadingPictureService loadingPictures, IEventTaskService eventTasks, IBeginnerLevelService beginnerLevel, ICommanderLevelService commanderLevel, INewbeeQuestService newbee, IGuideQuestService guideQuests) : PlayerCounterHandlerBase
+    public sealed class PlayerCounterHandler(IGunService gunService, ITableService tableService, IAchievementService achievements, ILobbyMiniGameService miniGames, ILoadingPictureService loadingPictures, IEventTaskService eventTasks, IBeginnerLevelService beginnerLevel, ICommanderLevelService commanderLevel, INewbeeQuestService newbee, IGuideQuestService guideQuests, IAccountStateService accountState) : PlayerCounterHandlerBase
     {
         public override void HandlePlayerCounterSync(CS_PlayerCounterSync request, Connection connection)
         {
@@ -2061,6 +2061,13 @@ namespace Griffin.GameServer.Handlers
                      guideQuests.Counters(connection.Account.Uid)
                  }
             };
+            if (FreshStartOptions.IsEnabled && connection.Account is { } acc)
+            {
+                var cleared = AchievementService.ClearedStages(accountState.Get<Dictionary<string, StageRecord>>(acc.Uid, "stage.records") ?? []);
+                if (!cleared.Contains(10202u) && countSection.Counters.Count > 0)
+                    countSection.Counters[0].Rewards.Remove(29101u);
+            }
+
             connection.SendUnsequenced(8, countSection);
 
              SC_CountSection countSection2 = new SC_CountSection

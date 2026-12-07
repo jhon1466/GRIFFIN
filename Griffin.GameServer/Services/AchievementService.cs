@@ -29,12 +29,15 @@ namespace Griffin.GameServer.Services
         List<uint> Claim(uint uid, IEnumerable<uint> ids, List<IMessage> messages);
     }
 
-    public sealed class AchievementService(ITableService tableService, IAccountStateService accountState, IRewardService rewardService, IGunService gunService, IInventoryService inventoryService) : IAchievementService
+    public sealed class AchievementService(
+        ITableService tableService,
+        IAccountStateService accountState,
+        IRewardService rewardService,
+        IGunService gunService,
+        IInventoryService inventoryService,
+        IPlayerLevelService playerLevel) : IAchievementService
     {
         private const string ClaimedKey = "achievement.claimed";
-
-        /// <summary>The level of the (only) account this server offers: <c>SC_Login</c> sends 60.</summary>
-        private const uint AccountLevel = 60;
 
         private Dictionary<uint, IReadOnlyList<(uint Item, uint Count)>>? rewards;
 
@@ -60,7 +63,7 @@ namespace Griffin.GameServer.Services
             foreach ((string key, StageRecord record) in records)
                 if (record.FirstPassTime != 0 && uint.TryParse(key, out uint id))
                     cleared.Add(id);
-            foreach ((uint stageId, _, _) in Handlers.StageHandler.ClearedStages)
+            foreach ((uint stageId, _, _) in Handlers.StageHandler.ActiveClearedStages)
                 cleared.Add(stageId);
             return cleared;
         }
@@ -68,10 +71,11 @@ namespace Griffin.GameServer.Services
         private Dictionary<uint, uint> CompleteProgress(uint uid)
         {
             // id -> progress shown by the client (the commander level, or 1 stage)
+            uint accountLevel = playerLevel.GetLevel(uid);
             Dictionary<uint, uint> done = [];
             foreach ((uint id, uint level) in AchievementConditions.Levels)
-                if (AccountLevel >= level)
-                    done[id] = AccountLevel;
+                if (accountLevel >= level)
+                    done[id] = accountLevel;
 
             // "人形升至N级": the talent tree (Mind Spiral) of a character asks its level ladder; an owned character completes every step up to its level
             Dictionary<uint, int> owned = gunService.GetPlayerGuns(uid).GroupBy(g => g.GunId).ToDictionary(g => g.Key, g => g.Max(x => x.Level));
@@ -83,9 +87,12 @@ namespace Griffin.GameServer.Services
             // 3056 (43001, default command room) has no character/costume requirement; rows with GunId (col 12) unlock when that character is owned,
             // and rows with ClothesId (col 15) unlock when that skin is owned.
             HashSet<uint> ownedCostumes = inventoryService.GetPlayerInventory<CostumeEntity>(uid).Select(c => c.CostumeId).ToHashSet();
+            bool fresh = FreshStartOptions.IsEnabled;
             foreach (CommandBackgroundData background in tableService.GetTable<CommandBackgroundData>())
             {
                 if (background.Args == 0)
+                    continue;
+                if (fresh && background.GunId == 0 && background.ClothesId == 0 && background.Id != 1001)
                     continue;
                 if (background.GunId != 0 && !owned.ContainsKey(background.GunId))
                     continue;

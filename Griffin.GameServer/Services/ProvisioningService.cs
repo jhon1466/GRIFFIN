@@ -176,7 +176,7 @@ namespace Griffin.GameServer.Services
         public ProvisionReport? ProvisionOnce(uint uid)
         {
             RemoveShooterCurrencyProvision(uid);
-            if (Environment.GetEnvironmentVariable("GRIFFIN_AUTO_PROVISION") == "0" || accountState.Get<bool>(uid, FlagKey))
+            if (Environment.GetEnvironmentVariable("GRIFFIN_AUTO_PROVISION") == "0" || FreshStartOptions.IsEnabled || accountState.Get<bool>(uid, FlagKey))
                 return null;
 
             ProvisionReport report = Provision(uid);
