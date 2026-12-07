@@ -123,6 +123,9 @@ public sealed class PlayerLevelService(
             accountState.Set(uid, LevelKey, level);
             accountState.Set(uid, ExpKey, exp);
             messages.Add(new SC_LevelUp { Level = level, Exp = exp });
+            if (level > oldLevel)
+                // the level rewards of the Beginner tab (Regular records) reached by this level-up
+                messages.Add(new SC_CommonQuestCountUpdate { Counters = BeginnerLevelService.Build(tableService, accountState, uid, level) });
 
             if (level > oldLevel)
                 Log.Information("Account {Uid} leveled up: {OldLevel} -> {NewLevel} (exp={Exp}).", uid, oldLevel, level, exp);

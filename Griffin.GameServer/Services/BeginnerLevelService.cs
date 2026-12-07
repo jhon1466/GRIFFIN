@@ -27,11 +27,14 @@ namespace Griffin.GameServer.Services
         private IEnumerable<EventRankData> Reached(uint commanderLevel) =>
             tableService.GetTable<EventRankData>().Where(r => r.ConditionNum > 0 && r.ConditionNum <= commanderLevel);
 
-        public CommonQuestCounters Counters(uint uid, uint commanderLevel)
+        public CommonQuestCounters Counters(uint uid, uint commanderLevel) => Build(tableService, accountState, uid, commanderLevel);
+
+        /// <summary>The counters without the service (the commander level service pushes them on level-up and cannot depend on rewards).</summary>
+        public static CommonQuestCounters Build(ITableService tables, IAccountStateService state, uint uid, uint commanderLevel)
         {
-            HashSet<uint> claimed = Claimed(uid);
+            HashSet<uint> claimed = (state.Get<List<uint>>(uid, StateKey) ?? []).ToHashSet();
             CommonQuestCounters counters = new() { Type = CommonQuestCounters.Types.Type.BeginnerLevel };
-            foreach (EventRankData row in Reached(commanderLevel))
+            foreach (EventRankData row in tables.GetTable<EventRankData>().Where(r => r.ConditionNum > 0 && r.ConditionNum <= commanderLevel))
                 counters.Rewards[row.Id] = claimed.Contains(row.Id);
             return counters;
         }

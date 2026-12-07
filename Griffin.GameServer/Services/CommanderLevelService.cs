@@ -6,10 +6,11 @@ namespace Griffin.GameServer.Services
         uint Level(uint uid);
     }
 
-    public sealed class CommanderLevelService : ICommanderLevelService
+    public sealed class CommanderLevelService(IPlayerLevelService playerLevel) : ICommanderLevelService
     {
         public const uint MaxLevel = 60;
 
-        public uint Level(uint uid) => MaxLevel;
+        // fresh-start mode: the account's level (60 outside the mode)
+        public uint Level(uint uid) => playerLevel.GetLevel(uid);
     }
 }
