@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using Google.Protobuf;
 using Griffin.Common.Proto;
 using Griffin.Common.Table;
@@ -94,6 +94,8 @@ namespace Griffin.GameServer.Services
                 messages.AddRange(granted);
                 messages.Add(new SC_StoreHistoryUp { Id = good.Id, History = new StoreHistory { Count = bought + 1, Total = limit } });
                 PurchaseFeedback.Add(messages, obtained);
+                // the client opens the "obtained" window only on a successful SC_StoreBuy (code 0), as after a shop purchase (A-200)
+                messages.Add(new SC_StoreBuy { Code = MANKAOBLPBJ.Types.Code.Normal, GoodsId = good.Id, PriceType = 0 });
                 Log.Information("StorePay: account {Uid} paid order {OrderId}: goods {GoodsId} delivered [{Items}] ({Bought}/{Limit}).",
                     uid, order.OrderId, good.Id, string.Join(", ", obtained.Select(o => $"{o.ItemId}x{o.Count}")), bought + 1, limit == 0 ? "unlimited" : limit);
             }

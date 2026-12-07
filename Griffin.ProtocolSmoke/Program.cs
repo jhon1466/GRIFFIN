@@ -2066,7 +2066,7 @@ if (scenario is "all" or "regress")
             r62Forged.GetProperty("code").GetInt32() != 0
                 && r62Order.GetProperty("code").GetInt32() == 0 && r62Id.Length > 0 && r62Data.GetProperty("limit").ValueKind == JsonValueKind.Number
                 && r62Confirm.GetProperty("data").GetInt32() == 1
-                && r62Push.OfType<SC_StoreHistoryUp>().Any(h => h.Id == 105002 && h.History.Count == 1) && r62Push.OfType<SC_DropCollect>().Any()
+                && r62Push.OfType<SC_StoreHistoryUp>().Any(h => h.Id == 105002 && h.History.Count == 1) && r62Push.OfType<SC_DropCollect>().Any() && r62Push.OfType<SC_StoreBuy>().Any(b => b.GoodsId == 105002 && b.Code == MANKAOBLPBJ.Types.Code.Normal)
                 && r62Again.GetProperty("data").GetInt32() == 1 && !r62Push2.OfType<SC_StoreHistoryUp>().Any(),
             $"forged={r62Forged.GetProperty("code")} order={r62Order} confirm={r62Confirm} pushed={string.Join(",", r62Push.Select(m => m.GetType().Name).Distinct())} again={r62Again}");
 
