@@ -29,6 +29,10 @@
 
 ```
 data/
+  INDEX.md                              快速索引：消息号 → 名称 → proto 行号 → 字段数
+  proto_fields_4.0.5136_t1152911.csv   全量字段（3841 个消息，字段号/名/类型/基数）
+  field_tables_4.0.5136_t1152911.md    按消息的字段表（按功能族分组）
+  proto_diff_1152911_vs_1214807.csv    与 GRIFFIN 版的 60 处字段差异
   field_catalog_4.0.5136_t1152911.csv   288 条缺失消息（功能族/消息号/名称/请求/响应）
   field_catalog_4.0.5136_t1152911.md    同上，Markdown 表格版（93 个功能族）
 docs/
