@@ -14,12 +14,18 @@ namespace Griffin.GameServer.Services
     /// </summary>
     public static class ModPower
     {
-        public static uint PowerOf(ITableService tables, WeaponModEntity mod)
+        public static uint PowerOf(ITableService tables, WeaponModEntity mod, IAccountStateService? state = null, uint uid = 0, uint customPowerId = 0)
         {
             WeaponModData? data = tables.GetTable<WeaponModData>().FirstOrDefault(row => row.Id == mod.WeaponModId);
             uint plan = data is null ? 0 : TableFields.U(data, 12);
             if (plan == 0)
                 return 0;
+
+            uint overridePower = customPowerId != 0
+                ? customPowerId
+                : (state is not null && uid != 0 ? ModPolarity.Get(state, uid, mod.Id).CustomPowerId : 0);
+            if (overridePower != 0)
+                return overridePower;
 
             ModPowerBySuitPlanIdData? row = tables.GetTable<ModPowerBySuitPlanIdData>().FirstOrDefault(r => TableFields.U(r, 1) == plan);
             IReadOnlyList<uint> powers = row is null ? [] : TableFields.List(row, 2);
@@ -30,17 +36,17 @@ namespace Griffin.GameServer.Services
         /// What goes in field 4 of <c>GunWeaponMod</c>: the client (<c>OEJHGIFDIJH</c> constructor) reads that number from BOTH <c>ModPowerData</c> and <c>ModPowerEffectData</c> (the log showed
         /// "ModPowerEffectData ID:27" for powers 17..32), so it is the effect id (1..16, <c>ModPowerData</c> column 3), which exists in both tables.
         /// </summary>
-        public static uint EffectIdOf(ITableService tables, WeaponModEntity mod)
+        public static uint EffectIdOf(ITableService tables, WeaponModEntity mod, IAccountStateService? state = null, uint uid = 0, uint customPowerId = 0)
         {
-            uint power = PowerOf(tables, mod);
+            uint power = PowerOf(tables, mod, state, uid, customPowerId);
             ModPowerData? row = power == 0 ? null : tables.GetTable<ModPowerData>().FirstOrDefault(r => TableFields.U(r, 1) == power);
             return row is null ? 0 : TableFields.U(row, 3);
         }
 
         /// <summary>The skill of a mod's power and the numbers it reads (<c>PowerSkillCsData</c> column 5 of its rank); null when the mod has no power.</summary>
-        public static (uint Skill, int[] Values)? SkillOf(ITableService tables, WeaponModEntity mod)
+        public static (uint Skill, int[] Values)? SkillOf(ITableService tables, WeaponModEntity mod, IAccountStateService? state = null, uint uid = 0, uint customPowerId = 0)
         {
-            uint power = PowerOf(tables, mod);
+            uint power = PowerOf(tables, mod, state, uid, customPowerId);
             ModPowerData? powerRow = power == 0 ? null : tables.GetTable<ModPowerData>().FirstOrDefault(r => TableFields.U(r, 1) == power);
             ModPowerEffectData? effect = powerRow is null ? null : tables.GetTable<ModPowerEffectData>().FirstOrDefault(r => TableFields.U(r, 1) == TableFields.U(powerRow, 3));
             uint skill = effect is null ? 0 : TableFields.Map(effect, 3).Select(pair => pair.Value).FirstOrDefault();
