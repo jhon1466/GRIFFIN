@@ -9,6 +9,7 @@ using Griffin.Common.Proto;
 using Griffin.Common.Table;
 using Griffin.Database.Core;
 using Griffin.Database.Entities;
+using Griffin.Database.Repositories;
 using Griffin.GameServer.Extensions;
 using Griffin.GameServer.Services;
 using Microsoft.AspNetCore.Builder;
@@ -621,6 +622,286 @@ public static class GmAdminExtensions
             return Results.Ok(new { uid, pluginId = request.PluginId, traits = request.Traits });
         });
 
+        api.MapGet("/accounts/{uid}/weapon-mods", async (uint uid, GriffinDbContext db, ITableService tables,
+            IWeaponService weaponService, IWeaponModService weaponModService, IAccountStateService accountState) =>
+        {
+            if (!await db.Accounts.AnyAsync(a => a.Uid == uid))
+                return Results.NotFound(new { error = "No existe esa cuenta." });
+
+            WeaponEntity[] weapons = weaponService.GetPlayerWeapons(uid);
+            WeaponModEntity[] mods = weaponModService.GetPlayerWeaponMods(uid);
+            Dictionary<string, ModRefineState> allRefine = ModPolarity.All(accountState, uid);
+            Dictionary<uint, WeaponModEntity> modById = mods.ToDictionary(m => m.Id);
+
+            Dictionary<uint, WeaponModData> modDataById = [];
+            foreach (WeaponModData row in tables.GetTable<WeaponModData>())
+                modDataById[row.Id] = row;
+
+            Dictionary<uint, uint[]> affixPlans = [];
+            foreach (AffixPlanIdData row in tables.GetTable<AffixPlanIdData>())
+                affixPlans[TableFields.U(row, 1)] = [TableFields.U(row, 2), TableFields.U(row, 3), TableFields.U(row, 4), TableFields.U(row, 5)];
+
+            Dictionary<uint, uint[]> affixGroupMembers = [];
+            foreach (AffixGroupByAffixGroupData row in tables.GetTable<AffixGroupByAffixGroupData>())
+                affixGroupMembers[TableFields.U(row, 1)] = TableFields.List(row, 2).ToArray();
+
+            Dictionary<uint, (uint Property, uint Kind, uint Min, uint Max, uint Step)> affixRows = [];
+            foreach (AffixGroupData row in tables.GetTable<AffixGroupData>())
+                affixRows[TableFields.U(row, 1)] = (TableFields.U(row, 3), TableFields.U(row, 4), TableFields.U(row, 5), TableFields.U(row, 6), TableFields.U(row, 7));
+
+            Dictionary<uint, uint[]> powerPlans = [];
+            foreach (ModPowerBySuitPlanIdData row in tables.GetTable<ModPowerBySuitPlanIdData>())
+                powerPlans[TableFields.U(row, 1)] = TableFields.List(row, 2).ToArray();
+
+            var weaponList = weapons
+                .OrderBy(w => w.GunId == 0 ? 1 : 0)
+                .ThenBy(w => w.WeaponId)
+                .ThenBy(w => w.Id)
+                .Select(weapon =>
+                {
+                    var slots = Enumerable.Range(0, 4).Select(slotIndex =>
+                    {
+                        uint equippedModId = weapon.EquippedModIds is not null && slotIndex < weapon.EquippedModIds.Length
+                            ? weapon.EquippedModIds[slotIndex]
+                            : 0;
+                        WeaponModEntity? mod = equippedModId != 0 && modById.TryGetValue(equippedModId, out WeaponModEntity? found) ? found : null;
+                        if (mod is null)
+                        {
+                            return (object)new
+                            {
+                                slot = slotIndex + 1,
+                                mod = (object?)null,
+                            };
+                        }
+
+                        ModRefineState refine = ModPolarity.From(allRefine, mod.Id);
+                        modDataById.TryGetValue(mod.WeaponModId, out WeaponModData? modData);
+                        uint rank = modData is null ? 0 : TableFields.U(modData, 3);
+                        uint affixPlanId = modData is null ? 0 : TableFields.U(modData, 11);
+                        uint powerPlanId = modData is null ? 0 : TableFields.U(modData, 12);
+                        affixPlans.TryGetValue(affixPlanId, out uint[]? plan);
+
+                        var affixes = Enumerable.Range(0, 4).Select(s =>
+                        {
+                            uint pair = (uint)((mod.Field7 >> (s * 16)) & 0xFFFF);
+                            uint property = pair >> 8;
+                            uint value = pair & 0xFF;
+                            uint calibrationPermille = ModPolarity.PermilleOf(refine.Polarity, s);
+
+                            List<object> options = [];
+                            uint matchedKind = 1;
+                            if (plan is not null && plan[s] != 0 && affixGroupMembers.TryGetValue(plan[s], out uint[]? candidateIds))
+                            {
+                                HashSet<uint> seenProps = [];
+                                foreach (uint cid in candidateIds)
+                                {
+                                    if (!affixRows.TryGetValue(cid, out var row) || row.Property == 0 || !seenProps.Add(row.Property))
+                                        continue;
+                                    if (row.Property == property)
+                                        matchedKind = row.Kind;
+                                    options.Add(new
+                                    {
+                                        property = row.Property,
+                                        kind = row.Kind,
+                                        min = row.Min,
+                                        max = row.Max,
+                                        step = row.Step,
+                                        tiers = ModAffixes.Tiers(row.Min, row.Max, row.Step),
+                                    });
+                                }
+                            }
+
+                            return new
+                            {
+                                slot = s + 1,
+                                enabled = options.Count > 0,
+                                property,
+                                value,
+                                kind = matchedKind,
+                                calibrationPermille,
+                                options,
+                            };
+                        }).ToArray();
+
+                        uint[] availablePowers = powerPlanId != 0 && powerPlans.TryGetValue(powerPlanId, out uint[]? powers)
+                            ? powers
+                            : [];
+                        uint powerId = ModPower.PowerOf(tables, mod, customPowerId: refine.CustomPowerId);
+                        uint effectId = ModPower.EffectIdOf(tables, mod, customPowerId: refine.CustomPowerId);
+
+                        return (object)new
+                        {
+                            slot = slotIndex + 1,
+                            mod = new
+                            {
+                                modId = mod.Id,
+                                modUid = mod.Uid.ToString(),
+                                weaponModId = mod.WeaponModId,
+                                rank,
+                                level = mod.Level,
+                                locked = mod.Field5 != 0,
+                                powerId,
+                                effectId,
+                                availablePowers,
+                                affixes,
+                            },
+                        };
+                    }).ToArray();
+
+                    bool hasAttachments = weapon.EquippedModIds is not null
+                        && weapon.EquippedModIds.Take(4).Any(id => id != 0 && modById.ContainsKey(id));
+
+                    return new
+                    {
+                        weaponInstanceId = weapon.Id,
+                        weaponId = weapon.WeaponId,
+                        level = weapon.Level,
+                        breakTimes = weapon.BreakTimes,
+                        gunId = weapon.GunId,
+                        hasAttachments,
+                        slots,
+                    };
+                }).ToArray();
+
+            return Results.Ok(new { uid, weapons = weaponList });
+        });
+
+        api.MapPost("/accounts/{uid}/weapons/{weaponId}/stats", async (uint uid, uint weaponId, WeaponStatsRequest request,
+            GriffinDbContext db, IWeaponRepository weaponRepository, ConnectionManager connections, ILoggerFactory loggerFactory) =>
+        {
+            if (request.Level is < 1 or > 60)
+                return Results.BadRequest(new { error = "Level must be between 1 and 60." });
+            if (request.BreakTimes is < 1 or > 6)
+                return Results.BadRequest(new { error = "BreakTimes must be between 1 and 6 (V1–V6)." });
+            if (!await db.Accounts.AnyAsync(a => a.Uid == uid))
+                return Results.NotFound(new { error = "No existe esa cuenta." });
+
+            WeaponEntity? weapon;
+            lock (AccountLock.For(uid))
+            {
+                weapon = weaponRepository.GetWeaponsByUid(uid).FirstOrDefault(w => w.Id == weaponId);
+                if (weapon is null)
+                    return Results.NotFound(new { error = "Weapon not found on this account." });
+
+                weapon.Level = request.Level;
+                weapon.CurExp = 0;
+                weapon.BreakTimes = request.BreakTimes;
+                weaponRepository.SaveChanges();
+            }
+
+            Connection? live = connections.Connections.FirstOrDefault(c => c.Account?.Uid == uid);
+            if (live is not null)
+            {
+                try
+                {
+                    live.SendAutoEncrypted<Google.Protobuf.IMessage>(
+                        new SC_GunWeaponUp { Id = weapon.Id, Level = (uint)weapon.Level, Exp = weapon.CurExp },
+                        new SC_GunWeaponBreak { Id = weapon.Id, BreakTimes = (uint)weapon.BreakTimes });
+                }
+                catch (Exception ex)
+                {
+                    loggerFactory.CreateLogger("GmAdmin").LogWarning(ex, "Could not push weapon stats update to account {Uid}.", uid);
+                }
+            }
+
+            await AuditAsync(app, uid, "weapon.stats", new { weaponInstanceId = weapon.Id, weapon.WeaponId, weapon.Level, weapon.BreakTimes });
+            return Results.Ok(new
+            {
+                uid,
+                weaponInstanceId = weapon.Id,
+                weaponId = weapon.WeaponId,
+                level = weapon.Level,
+                breakTimes = weapon.BreakTimes,
+                online = live is not null,
+            });
+        });
+
+        api.MapPost("/accounts/{uid}/weapon-mods/{modId}", async (uint uid, uint modId, UpdateWeaponModRequest request,
+            GriffinDbContext db, ITableService tables, IWeaponModRepository weaponModRepository,
+            IAccountStateService accountState, ConnectionManager connections, ILoggerFactory loggerFactory) =>
+        {
+            if (!await db.Accounts.AnyAsync(a => a.Uid == uid))
+                return Results.NotFound(new { error = "No existe esa cuenta." });
+            if (request.Affixes is null || request.Affixes.Count > 4)
+                return Results.BadRequest(new { error = "Affixes must contain between 0 and 4 slots." });
+
+            WeaponModEntity? mod;
+            ulong newField7 = 0;
+            ulong newPolarity = 0;
+            uint savedPowerId = 0;
+
+            lock (AccountLock.For(uid))
+            {
+                mod = weaponModRepository.GetWeaponModsByUid(uid).FirstOrDefault(m => m.Id == modId);
+                if (mod is null)
+                    return Results.NotFound(new { error = "Attachment not found on this account." });
+
+                for (int s = 0; s < request.Affixes.Count; s++)
+                {
+                    WeaponModAffixSlotRequest slotReq = request.Affixes[s];
+                    if (slotReq.CalibrationPermille > 2000)
+                        return Results.BadRequest(new { error = $"Calibration permille for slot {s + 1} must be between 0 and 2000." });
+
+                    if (slotReq.Property == 0 && slotReq.Value == 0)
+                        continue;
+
+                    if (slotReq.Property == 0 || slotReq.Property > 0xFF || slotReq.Value == 0 || slotReq.Value > 0xFF)
+                        return Results.BadRequest(new { error = $"Invalid affix property/value in slot {s + 1}." });
+
+                    var range = ModAffixes.RangeOf(tables, mod.WeaponModId, s, slotReq.Property);
+                    if (range is null)
+                        return Results.BadRequest(new { error = $"Property {slotReq.Property} is not valid for slot {s + 1} of this attachment." });
+
+                    List<uint> tiers = ModAffixes.Tiers(range.Value.Min, range.Value.Max, range.Value.Step);
+                    if (!tiers.Contains(slotReq.Value))
+                        return Results.BadRequest(new { error = $"Value {slotReq.Value} is not a valid tier for property {slotReq.Property} in slot {s + 1}." });
+
+                    newField7 |= ((ulong)(slotReq.Property << 8) | slotReq.Value) << (s * 16);
+                    if (slotReq.CalibrationPermille > 0)
+                        newPolarity |= (ulong)(0x1000 | (slotReq.CalibrationPermille & 0xFFF)) << (s * 16);
+                }
+
+                WeaponModData? modData = tables.GetTable<WeaponModData>().FirstOrDefault(r => r.Id == mod.WeaponModId);
+                uint powerPlanId = modData is null ? 0 : TableFields.U(modData, 12);
+                IReadOnlyList<uint> availablePowers = powerPlanId == 0
+                    ? []
+                    : (tables.GetTable<ModPowerBySuitPlanIdData>().FirstOrDefault(r => TableFields.U(r, 1) == powerPlanId) is { } pRow
+                        ? TableFields.List(pRow, 2)
+                        : []);
+
+                if (request.PowerId.HasValue && request.PowerId.Value != 0 && !availablePowers.Contains(request.PowerId.Value))
+                    return Results.BadRequest(new { error = $"PowerId {request.PowerId.Value} is not valid for this attachment." });
+
+                mod.Field7 = newField7;
+                weaponModRepository.SaveChanges();
+
+                ModRefineState refine = ModPolarity.Get(accountState, uid, mod.Id);
+                refine.Polarity = newPolarity;
+                if (request.PowerId.HasValue)
+                    refine.CustomPowerId = request.PowerId.Value;
+                ModPolarity.Set(accountState, uid, mod.Id, refine);
+                savedPowerId = ModPower.PowerOf(tables, mod, customPowerId: refine.CustomPowerId);
+            }
+
+            SendLive(connections, uid, new SC_WeaponModAdvanceEnhance
+            {
+                Mod = ModPolarity.ToProto(tables, accountState, uid, mod),
+            }, loggerFactory);
+
+            await AuditAsync(app, uid, "weapon_mod.update", new { modId = mod.Id, mod.WeaponModId, field7 = newField7, polarity = newPolarity, powerId = savedPowerId });
+            return Results.Ok(new
+            {
+                uid,
+                modId = mod.Id,
+                weaponModId = mod.WeaponModId,
+                field7 = newField7,
+                polarity = newPolarity,
+                powerId = savedPowerId,
+                effectId = ModPower.EffectIdOf(tables, mod, accountState, uid),
+                online = connections.Connections.Any(c => c.Account?.Uid == uid),
+            });
+        });
+
         return app;
     }
 
@@ -683,6 +964,9 @@ public static class GmAdminExtensions
     public sealed record AddAllRequest(string? Category = "all");
     public sealed record CleanRequest(uint ConfirmUid, string? Type);
     public sealed record CommandRequest(string Command);
+    public sealed record WeaponStatsRequest(int Level, int BreakTimes);
+    public sealed record WeaponModAffixSlotRequest(uint Property, uint Value, uint CalibrationPermille = 0);
+    public sealed record UpdateWeaponModRequest(List<WeaponModAffixSlotRequest>? Affixes, uint? PowerId = null);
 }
 
 public sealed record EventOpenRequest(int Days);

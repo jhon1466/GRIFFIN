@@ -367,7 +367,7 @@ namespace Griffin.GameServer.Handlers
                 gun.PublicTalentSkillItemsUid.Where(id => id != 0).Select(id => publicKeys.FirstOrDefault(k => k.Id == id)).Where(k => k.Id != 0)
                     .Select(k => (k.StcId, PublicTalentHandler.AffixesOf(accountState, account.Uid, k.Id))).ToList(),
                 PluginAffixesOf(account.Uid, gun.GunId), cooking.FoodRows(account.Uid, gun.GunId), supportRows,
-                ModSkillsOf(WeaponOf(gun)?.EquippedModIds ?? [], mods),
+                ModSkillsOf(WeaponOf(gun)?.EquippedModIds ?? [], mods, allRefine),
                 WeaponOf(gun) is { } own ? WeaponModSkins.Of(accountState, account.Uid, own.Id) : null,
                 WeaponMods: (WeaponOf(gun)?.EquippedModIds ?? []).Where(id => id != 0).Select(id => mods.FirstOrDefault(m => m.Id == id)).Where(m => m is not null)
                     .Select(m => ModPolarity.ToProto(tableService, allRefine, m!)).ToList(),
@@ -596,11 +596,11 @@ namespace Griffin.GameServer.Handlers
         };
 
         /// <summary>The powers of the mods a weapon carries (A-78): one skill each with the numbers of its rank; two mods with the same power give the larger numbers once.</summary>
-        private IReadOnlyList<(uint Skill, int[] Values)> ModSkillsOf(IEnumerable<uint> equippedIds, WeaponModEntity[] mods)
+        private IReadOnlyList<(uint Skill, int[] Values)> ModSkillsOf(IEnumerable<uint> equippedIds, WeaponModEntity[] mods, Dictionary<string, ModRefineState> allRefine)
         {
             var skills = new Dictionary<uint, int[]>();
             foreach (uint id in equippedIds.Where(id => id != 0))
-                if (mods.FirstOrDefault(m => m.Id == id) is { } mod && ModPower.SkillOf(tableService, mod) is { } power)
+                if (mods.FirstOrDefault(m => m.Id == id) is { } mod && ModPower.SkillOf(tableService, mod, customPowerId: ModPolarity.From(allRefine, mod.Id).CustomPowerId) is { } power)
                     if (!skills.TryGetValue(power.Skill, out int[]? known) || known.Sum() < power.Values.Sum())
                         skills[power.Skill] = power.Values;
 

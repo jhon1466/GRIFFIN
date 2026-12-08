@@ -22,6 +22,9 @@ namespace Griffin.GameServer.Services
         public List<ulong> Candidates { get; set; } = [];
 
         public ulong CandidateBase { get; set; }
+
+        /// <summary>Optional GM override for the mod's set effect (<c>ModPowerData</c> id, e.g. 17..32); 0 = use default deterministic roll.</summary>
+        public uint CustomPowerId { get; set; }
     }
 
     /// <summary>
@@ -45,8 +48,11 @@ namespace Griffin.GameServer.Services
             state.Get<Dictionary<string, ModRefineState>>(uid, StateKey) ?? [];
 
         /// <summary>The message of a mod as the client reads it: affixes, power, refinement count and polarity.</summary>
-        public static Griffin.Common.Proto.GunWeaponMod ToProto(ITableService tables, IAccountStateService state, uint uid, WeaponModEntity mod) =>
-            Griffin.GameServer.Extensions.ProtoExtensions.ToProtoWeaponMod(mod, Get(state, uid, mod.Id), ModPower.EffectIdOf(tables, mod));
+        public static Griffin.Common.Proto.GunWeaponMod ToProto(ITableService tables, IAccountStateService state, uint uid, WeaponModEntity mod)
+        {
+            ModRefineState refine = Get(state, uid, mod.Id);
+            return Griffin.GameServer.Extensions.ProtoExtensions.ToProtoWeaponMod(mod, refine, ModPower.EffectIdOf(tables, mod, state, uid, refine.CustomPowerId));
+        }
 
         /// <summary>The state of every mod of the account read ONCE: a list of hundreds of mods must not read the database once per mod (0.4-0.7 s per request, A-91).</summary>
         public static Dictionary<string, ModRefineState> All(IAccountStateService state, uint uid) => Load(state, uid);
@@ -54,8 +60,11 @@ namespace Griffin.GameServer.Services
         public static ModRefineState From(Dictionary<string, ModRefineState> all, uint modId) =>
             all.GetValueOrDefault(modId.ToString()) ?? new ModRefineState();
 
-        public static Griffin.Common.Proto.GunWeaponMod ToProto(ITableService tables, Dictionary<string, ModRefineState> all, WeaponModEntity mod) =>
-            Griffin.GameServer.Extensions.ProtoExtensions.ToProtoWeaponMod(mod, From(all, mod.Id), ModPower.EffectIdOf(tables, mod));
+        public static Griffin.Common.Proto.GunWeaponMod ToProto(ITableService tables, Dictionary<string, ModRefineState> all, WeaponModEntity mod)
+        {
+            ModRefineState refine = From(all, mod.Id);
+            return Griffin.GameServer.Extensions.ProtoExtensions.ToProtoWeaponMod(mod, refine, ModPower.EffectIdOf(tables, mod, customPowerId: refine.CustomPowerId));
+        }
 
         public static ModRefineState Get(IAccountStateService state, uint uid, uint modId) =>
             Load(state, uid).GetValueOrDefault(modId.ToString()) ?? new ModRefineState();
@@ -63,7 +72,7 @@ namespace Griffin.GameServer.Services
         public static void Set(IAccountStateService state, uint uid, uint modId, ModRefineState value)
         {
             Dictionary<string, ModRefineState> all = Load(state, uid);
-            if (value.Count == 0 && value.Polarity == 0 && !value.HasBackup && value.Candidates.Count == 0)
+            if (value.Count == 0 && value.Polarity == 0 && !value.HasBackup && value.Candidates.Count == 0 && value.CustomPowerId == 0)
                 all.Remove(modId.ToString());
             else
                 all[modId.ToString()] = value;
