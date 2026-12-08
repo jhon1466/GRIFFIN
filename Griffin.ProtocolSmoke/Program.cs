@@ -2101,6 +2101,14 @@ if (scenario is "all" or "regress")
         Check("regress R-67: the mailbox carries the free-server notice",
             r67?.TotalMails.Any(m => m.Id == 900 && m.Content.Contains("github.com/jhon1466/GRIFFIN")) == true, $"mails={r67?.TotalMails.Count}");
 
+        // R-69 (2026-12-08) the free-server notice mail could be deleted: deleting it is now ignored and it stays in the mailbox.
+        main.Send(new CS_MailDel { IdList = { 900 } });
+        var r69Del = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_MailDel>().FirstOrDefault();
+        main.Send(new CS_Mails());
+        var r69 = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_Mails>().FirstOrDefault();
+        Check("regress R-69: the free-server notice mail cannot be deleted",
+            r69Del?.IdList.Contains(900u) != true && r69?.TotalMails.Any(m => m.Id == 900) == true, $"deleted={r69Del?.IdList.Count} mails={r69?.TotalMails.Count}");
+
         // R-68 (2026-12-08) nobody reads the in-game mail: the notice also arrives in the lobby as a new chat message from the built-in contact
         // (uid 1) when the client loads the conversations, once per connection.
         main.Send(new CS_ChatFriendList());

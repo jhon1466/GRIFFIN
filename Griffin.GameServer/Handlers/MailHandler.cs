@@ -129,6 +129,10 @@ namespace Griffin.GameServer.Handlers
                 if (mail is null)
                     continue;
 
+                // the free-server notice stays: a buyer must always be able to see that the server is free
+                if (mail.Id == FreeNoticeMailId)
+                    continue;
+
                 // a mail with an unclaimed attachment is kept: deleting it would silently destroy the reward
                 if (mail.Items.Count > 0 && !mail.Attached)
                 {
