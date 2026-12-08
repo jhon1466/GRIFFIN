@@ -2094,6 +2094,13 @@ if (scenario is "all" or "regress")
             r66.OfType<SC_CommonQuestTakeReward>().Any(r => r.QuestId.Contains(6u)) && !r66Twice && !r66Phase && r66Counters?.Rewards.GetValueOrDefault(6u) == true,
             $"taken={r66.OfType<SC_CommonQuestTakeReward>().Count()} twice={r66Twice} phase={r66Phase} counters={r66Counters}");
 
+        // R-67 (2026-12-08) the server was resold on second-hand markets: every account gets a mail (never expiring) saying it is free, with the
+        // official download, so a buyer learns he was scammed.
+        main.Send(new CS_Mails());
+        var r67 = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_Mails>().FirstOrDefault();
+        Check("regress R-67: the mailbox carries the free-server notice",
+            r67?.TotalMails.Any(m => m.Id == 900 && m.Content.Contains("github.com/jhon1466/GRIFFIN")) == true, $"mails={r67?.TotalMails.Count}");
+
         // R-62 (2026-12-07) real-money goods (theme packs, credits...) had no payment endpoints: "Buy" did nothing. The QR order is created for the
         // uid of the signed SDK session, confirmed with data = 1, and delivers the goods like a shop purchase (history, limit) to that account only.
         async Task<JsonElement> R62Post(string path, object body, string auth)

@@ -1,4 +1,4 @@
-﻿using Google.Protobuf;
+using Google.Protobuf;
 using Griffin.Common.Networking;
 using Griffin.Common.Proto;
 using Griffin.Common.Protocol;
@@ -158,11 +158,32 @@ namespace Griffin.GameServer.Handlers
                 string.Join(",", mail.Items.Select(pair => $"{pair.Key}x{pair.Value}")));
         }
 
+        /// <summary>Id of the mail that tells the player the server is free (sellers on second-hand markets charge for it).</summary>
+        public const uint FreeNoticeMailId = 900;
+        private const string FreeNoticeKey = "mail.free-notice";
+
+        public const string FreeNoticeTitle = "本服务器免费 / Este servidor es gratis / This server is free";
+
+        public const string FreeNoticeContent =
+            "【免费声明】Griffin 是免费的非商业私服项目。如果你是花钱买到的，你被骗了，请向平台申请退款并举报卖家。官方免费下载：github.com/jhon1466/GRIFFIN\n\n"
+            + "【Aviso】Griffin es un servidor privado gratuito y sin fines comerciales. Si pagaste por él, te estafaron: pide el reembolso y denuncia al vendedor. Descarga oficial gratuita: github.com/jhon1466/GRIFFIN\n\n"
+            + "【Notice】Griffin is a free, non-commercial private server. If you paid for it, you were scammed: ask for a refund and report the seller. Free official download: github.com/jhon1466/GRIFFIN";
+
         private List<MailRecord> Inbox(uint uid)
         {
             List<MailRecord>? inbox = accountState.Get<List<MailRecord>>(uid, InboxKey);
             if (inbox is not null)
+            {
+                // every account, new or not, receives the free-server notice once (it never expires)
+                if (accountState.Get<bool?>(uid, FreeNoticeKey) != true)
+                {
+                    inbox.Add(FreeNotice(DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+                    accountState.Set(uid, InboxKey, inbox);
+                    accountState.Set<bool?>(uid, FreeNoticeKey, true);
+                }
+
                 return inbox;
+            }
 
             long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             inbox =
@@ -176,10 +197,21 @@ namespace Griffin.GameServer.Handlers
                     ReceiveTime = now,
                     ExpireTime = now + MailLifetimeSeconds,
                 },
+                FreeNotice(now),
             ];
             accountState.Set(uid, InboxKey, inbox);
+            accountState.Set<bool?>(uid, FreeNoticeKey, true);
             return inbox;
         }
+
+        private static MailRecord FreeNotice(long now) => new()
+        {
+            Id = FreeNoticeMailId,
+            Title = FreeNoticeTitle,
+            Content = FreeNoticeContent,
+            ReceiveTime = now,
+            ExpireTime = now + 100L * 365 * 24 * 3600,
+        };
 
         private static Mail ToProto(MailRecord mail)
         {

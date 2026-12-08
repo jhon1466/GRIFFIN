@@ -24,6 +24,9 @@
 
 </div>
 
+> **Griffin es gratuito y no comercial.** Si alguien te lo vendió (Xianyu, Taobao u otra tienda), te estafaron: pide el reembolso y denuncia al vendedor. La única descarga oficial es este repositorio.
+
+
 ---
 
 ## 💬 Comunidad
@@ -215,4 +218,4 @@ Los dos últimos leen las tablas de `Griffin/bin/Release/net8.0/Resources/Tables
 
 ## Licencia
 
-[MIT](LICENSE).
+[PolyForm Noncommercial 1.0.0](LICENSE): uso, copia y modificación libres para fines no comerciales; **no se permite venderlo** ni vender el acceso. Las versiones publicadas antes del 2026-12-08 se distribuyeron con licencia MIT.
