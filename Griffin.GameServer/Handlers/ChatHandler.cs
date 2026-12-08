@@ -89,6 +89,35 @@ namespace Griffin.GameServer.Handlers
             };
         }
 
+        /// <summary>
+        /// The free-server notice (the server was resold on second-hand markets): the built-in contact sends it as a new incoming message once per
+        /// game session, so the lobby shows it as an unread message; the conversation keeps a single copy, moved to the end.
+        /// </summary>
+        internal static ChatMessage? PushFreeNotice(Connection connection, IAccountStateService accountState)
+        {
+            if (connection.Account is null)
+                return null;
+
+            Dictionary<string, List<StoredChatMessage>> conversations =
+                accountState.Get<Dictionary<string, List<StoredChatMessage>>>(connection.Account.Uid, HistoryKey) ?? [];
+            string peer = BuiltInContactUid.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if (!conversations.TryGetValue(peer, out List<StoredChatMessage>? history))
+                conversations[peer] = history = [];
+
+            history.RemoveAll(m => m.Text == FreeNoticeText);
+            ChatMessage notice = CreateMessage(FreeNoticeText, emoji: 0, active: false);
+            history.Add(new StoredChatMessage(notice.Id, false, FreeNoticeText, 0, notice.Ts));
+            accountState.Set(connection.Account.Uid, HistoryKey, conversations);
+            return notice;
+        }
+
+        internal const ulong FreeNoticeSender = BuiltInContactUid;
+
+        private const string FreeNoticeText =
+            "【免费声明】本服务器免费，禁止倒卖。如果你是花钱买的，你被骗了，请退款并举报卖家。官方免费下载：github.com/jhon1466/GRIFFIN\n"
+            + "【Aviso】Este servidor es GRATIS. Si pagaste por él, te estafaron: pide el reembolso y denuncia al vendedor. Descarga oficial: github.com/jhon1466/GRIFFIN\n"
+            + "【Notice】This server is FREE. If you paid for it, you were scammed: ask for a refund and report the seller. Official download: github.com/jhon1466/GRIFFIN";
+
         /// <summary>Puts the greeting at the top of the conversation with the built-in contact when it is not there yet (also for accounts that already chatted).</summary>
         private void EnsureWelcome(Connection connection)
         {

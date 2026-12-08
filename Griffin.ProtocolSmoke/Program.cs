@@ -2101,6 +2101,16 @@ if (scenario is "all" or "regress")
         Check("regress R-67: the mailbox carries the free-server notice",
             r67?.TotalMails.Any(m => m.Id == 900 && m.Content.Contains("github.com/jhon1466/GRIFFIN")) == true, $"mails={r67?.TotalMails.Count}");
 
+        // R-68 (2026-12-08) nobody reads the in-game mail: the notice also arrives in the lobby as a new chat message from the built-in contact
+        // (uid 1) when the client loads the conversations, once per connection.
+        main.Send(new CS_ChatFriendList());
+        var r68 = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).ToList();
+        main.Send(new CS_ChatFriendList());
+        var r68Again = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_Chat>().Count();
+        Check("regress R-68: the lobby gets the free-server notice as a chat message once",
+            r68.OfType<SC_Chat>().Any(c => c.Uid == 1 && c.Message.Message.Contains("github.com/jhon1466/GRIFFIN")) && r68Again == 0,
+            $"chats={r68.OfType<SC_Chat>().Count()} again={r68Again}");
+
         // R-62 (2026-12-07) real-money goods (theme packs, credits...) had no payment endpoints: "Buy" did nothing. The QR order is created for the
         // uid of the signed SDK session, confirmed with data = 1, and delivers the goods like a shop purchase (history, limit) to that account only.
         async Task<JsonElement> R62Post(string path, object body, string auth)
