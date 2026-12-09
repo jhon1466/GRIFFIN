@@ -123,7 +123,7 @@
 
 1. 手机与服务器电脑必须在**同一网络**（Wi-Fi 或电脑热点）。
 2. 在 `Griffin/appsettings.json` 中，把 `GameServer:Host` 设为电脑的**局域网 IP**（手机能访问的地址），而不是 `127.0.0.1`。
-3. APK 的 SDK 必须指向 `http://<电脑 IP>`（80 端口）。本仓库**不包含**任何 APK 或修改工具。
+3. APK 的 SDK 必须指向 `http://<电脑 IP>`（80 端口）。本仓库不包含任何 APK；可使用 [Griffin GM Tools](https://github.com/jhon1466/GRIFFIN-TOOLS) 的「修补 APK」页（LSPatch + AnimeGamesProxy）修补你的 APK，并在游戏的 «Settings» 中填写服务器地址。
 4. 在 Windows 防火墙中为局域网开放 80 和 7001 端口。
 5. 首次进入游戏会从官方 CDN 下载全部资源（约 **44 GB**），需要联网和足够空间。
 

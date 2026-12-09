@@ -123,7 +123,7 @@ To play from a phone:
 
 1. The phone and the server PC must be on the **same network** (Wi-Fi or the PC's hotspot).
 2. In `Griffin/appsettings.json`, set `GameServer:Host` to the PC's **local IP** (the one the phone sees), not `127.0.0.1`.
-3. The APK must point its SDK to `http://<PC IP>` (port 80). This repository **does not include** any APK or tool to modify it.
+3. The APK must point its SDK to `http://<PC IP>` (port 80). This repository does not include any APK; to patch yours use the «Patch APK» tab of [Griffin GM Tools](https://github.com/jhon1466/GRIFFIN-TOOLS) (LSPatch + AnimeGamesProxy) and set the server address in the game's «Settings».
 4. Open ports 80 and 7001 in the Windows firewall for the local network.
 5. The first time, the game downloads all its resources (about **44 GB**) from the official CDN, so it needs internet and free space.
 

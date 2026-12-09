@@ -123,7 +123,7 @@
 
 1. スマホとサーバーの PC が**同じネットワーク**（Wi-Fi または PC のホットスポット）にある必要があります。
 2. `Griffin/appsettings.json` の `GameServer:Host` に、`127.0.0.1` ではなく PC の**ローカル IP**（スマホから見えるアドレス）を設定します。
-3. APK の SDK が `http://<PC の IP>`（ポート 80）を向いている必要があります。このリポジトリには APK やその改造ツールは**含まれていません**。
+3. APK の SDK が `http://<PC の IP>`（ポート 80）を向いている必要があります。このリポジトリには APK は含まれていません。お持ちの APK は [Griffin GM Tools](https://github.com/jhon1466/GRIFFIN-TOOLS) の「APK パッチ」タブ（LSPatch + AnimeGamesProxy）でパッチし、ゲーム内の «Settings» でサーバーアドレスを設定してください。
 4. Windows ファイアウォールでローカルネットワーク向けにポート 80 と 7001 を開放します。
 5. 初回はゲームが公式 CDN から全リソース（約 **44 GB**）をダウンロードするため、インターネット接続と空き容量が必要です。
 
