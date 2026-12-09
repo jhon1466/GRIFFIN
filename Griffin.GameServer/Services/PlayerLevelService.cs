@@ -14,6 +14,12 @@ public interface IPlayerLevelService : IGameService
     uint GetWeaponLevelCap(uint uid);
     void EnsureInitialized(uint uid);
     bool AddExp(uint uid, uint amount, List<IMessage> messages, out List<(uint ItemId, uint Count)> upgradeRewards);
+
+    /// <summary>The commander EXP still needed to reach <paramref name="level"/> (0 when it is reached or above).</summary>
+    uint ExpToReach(uint uid, uint level);
+
+    /// <summary>Sets the level directly (no rewards, EXP back to 0); used to lower it.</summary>
+    void SetLevel(uint uid, uint level, List<IMessage> messages);
 }
 
 public sealed class PlayerLevelService(
@@ -73,6 +79,34 @@ public sealed class PlayerLevelService(
 
         uint lv = GetLevel(uid);
         return Levels().TryGetValue(lv, out PlayerLevelData? row) && row.WeaponLevel > 0 ? row.WeaponLevel : lv;
+    }
+
+    public uint ExpToReach(uint uid, uint level)
+    {
+        if (!FreshStartOptions.IsEnabled)
+            return 0;
+        uint current = GetLevel(uid);
+        if (level <= current)
+            return 0;
+        Dictionary<uint, PlayerLevelData> table = Levels();
+        ulong needed = 0;
+        for (uint l = current + 1; l <= Math.Min(level, MaxLevel); l++)
+            needed += table.TryGetValue(l, out PlayerLevelData? row) ? row.Exp : 0;
+        needed -= Math.Min(needed, GetExp(uid));
+        return (uint)Math.Min(needed, int.MaxValue);
+    }
+
+    public void SetLevel(uint uid, uint level, List<IMessage> messages)
+    {
+        if (!FreshStartOptions.IsEnabled)
+            return;
+        level = Math.Clamp(level, 1, MaxLevel);
+        lock (AccountLock.For(uid))
+        {
+            accountState.Set(uid, LevelKey, level);
+            accountState.Set(uid, ExpKey, 0u);
+            messages.Add(new SC_LevelUp { Level = level, Exp = 0 });
+        }
     }
 
     public bool AddExp(uint uid, uint amount, List<IMessage> messages, out List<(uint ItemId, uint Count)> upgradeRewards)

@@ -999,6 +999,39 @@ if (scenario is "all" or "regress")
             Check("regress R-49: the smoke account is found by the GM API", false, r49Acc);
     }
 
+    // R-70 (2026-12-09, players) commander EXP given from the GM Tools did nothing on a fresh-start account: the GM API ran outside the account's
+    // mode and the EXP was dropped. GM actions now run in the account's mode; a fresh account can be set to a level (a veteran is always 60).
+    if (Environment.GetEnvironmentVariable("GRIFFIN_GM_TOKEN") is { Length: > 0 } r70Token)
+    {
+        httpClient.DefaultRequestHeaders.Remove("X-GM-Token");
+        httpClient.DefaultRequestHeaders.Add("X-GM-Token", r70Token);
+        string r70Acc = await httpClient.GetStringAsync($"{http}/api/gm/accounts?q={Uri.EscapeDataString(email)}");
+        string r70Uid = System.Text.RegularExpressions.Regex.Match(r70Acc, @"""uid""\s*:\s*(\d+)").Groups[1].Value;
+        JsonElement Commander(string json) => JsonDocument.Parse(json).RootElement.GetProperty("commander");
+        JsonElement r70Before = Commander(await httpClient.GetStringAsync($"{http}/api/gm/accounts/{r70Uid}"));
+        bool r70Fresh = r70Before.GetProperty("fresh").GetBoolean();
+        var r70Set = await httpClient.PostAsJsonAsync($"{http}/api/gm/accounts/{r70Uid}/commander-level", new { level = 20 });
+        main.ReadFor(TimeSpan.FromSeconds(2));
+        uint r70After = Commander(await httpClient.GetStringAsync($"{http}/api/gm/accounts/{r70Uid}")).GetProperty("level").GetUInt32();
+        bool r70Ok;
+        string r70Detail;
+        if (r70Fresh)
+        {
+            await httpClient.PostAsync($"{http}/api/gm/accounts/{r70Uid}/items", new StringContent("{\"itemId\":200,\"count\":5000}", System.Text.Encoding.UTF8, "application/json"));
+            main.ReadFor(TimeSpan.FromSeconds(2));
+            JsonElement r70Exp = Commander(await httpClient.GetStringAsync($"{http}/api/gm/accounts/{r70Uid}"));
+            r70Ok = r70Set.IsSuccessStatusCode && r70After == 20
+                && (r70Exp.GetProperty("level").GetUInt32() > 20 || r70Exp.GetProperty("exp").GetUInt32() > 0);
+            r70Detail = $"fresh set={(int)r70Set.StatusCode} level={r70After} afterExp={r70Exp}";
+        }
+        else
+        {
+            r70Ok = (int)r70Set.StatusCode == 400 && r70After == 60;
+            r70Detail = $"veteran set={(int)r70Set.StatusCode} level={r70After}";
+        }
+        Check("regress R-70: GM commander level and EXP apply in the account's mode", r70Ok, r70Detail);
+    }
+
     // R-43 (2026-12-04, players) opening the selection box 996001 (至臻成长箱) choosing growth data 995106 x10 left the reward screen stuck on a
     // "Text" placeholder and the game could not go on.
     if (Environment.GetEnvironmentVariable("GRIFFIN_GM_TOKEN") is { Length: > 0 } r43Token)

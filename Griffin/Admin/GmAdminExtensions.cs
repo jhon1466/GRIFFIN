@@ -54,6 +54,17 @@ public static class GmAdminExtensions
             http.Response.Headers["Cache-Control"] = "no-store";
             http.Response.Headers["X-Content-Type-Options"] = "nosniff";
             http.Response.Headers["X-Frame-Options"] = "DENY";
+
+            // A GM action on an account runs in that account's mode, as its game requests do: without it a fresh-start account was handled as
+            // a veteran and, for example, the commander EXP it was given was dropped (R-70).
+            if (http.Request.RouteValues.TryGetValue("uid", out object? rawUid) && uint.TryParse(rawUid?.ToString(), out uint modeUid)
+                && http.RequestServices.GetService(typeof(IAccountStateService)) is IAccountStateService modeState)
+            {
+                FreshStartOptions.Remember(modeUid, modeState.Get<bool?>(modeUid, FreshStartOptions.StateKey) == true);
+                using IDisposable modeScope = FreshStartOptions.Enter(modeUid);
+                return await next(context);
+            }
+
             return await next(context);
         });
 
@@ -114,7 +125,7 @@ public static class GmAdminExtensions
             return Results.Ok(rows);
         });
 
-        api.MapGet("/accounts/{uid}", async (uint uid, GriffinDbContext db, ConnectionManager connections) =>
+        api.MapGet("/accounts/{uid}", async (uint uid, GriffinDbContext db, ConnectionManager connections, IPlayerLevelService playerLevel) =>
         {
             AccountEntity? account = await db.Accounts.AsNoTracking().SingleOrDefaultAsync(a => a.Uid == uid);
             if (account is null) return Results.NotFound(new { error = "No existe esa cuenta." });
@@ -136,6 +147,7 @@ public static class GmAdminExtensions
             return Results.Ok(new
             {
                 account = new { account.Uid, account.Email, account.IsGuest, account.TimeCreated, account.TimeLastLogin, account.BackgroundId },
+                commander = new { fresh = FreshStartOptions.IsEnabled, level = playerLevel.GetLevel(uid), exp = playerLevel.GetExp(uid) },
                 online,
                 inventory = new { items, guns, weapons,
                     costumes = await db.Costumes.AsNoTracking().Where(x => x.Account.Uid == uid).Select(x => x.CostumeId).ToListAsync(),
@@ -219,6 +231,36 @@ public static class GmAdminExtensions
 
             await AuditAsync(app, uid, "item.grant", new { request.ItemId, request.Count, itemType = definition.Type });
             return Results.Ok(new { uid, itemId = request.ItemId, countAdded = request.Count, itemType = definition.Type, online = connections.Connections.Any(c => c.Account?.Uid == uid) });
+        });
+
+        // Commander level of a fresh-start account (veterans are always 60): raising it grants the commander EXP it takes, so the level-up
+        // rewards and the Beginner level rewards come as in the game; lowering it only sets the level.
+        api.MapPost("/accounts/{uid}/commander-level", async (uint uid, CommanderLevelRequest request, GriffinDbContext db,
+            IPlayerLevelService playerLevel, IRewardService rewards, ConnectionManager connections, ILoggerFactory loggerFactory) =>
+        {
+            if (request.Level is < 1 or > 60)
+                return Results.BadRequest(new { error = "El nivel debe estar entre 1 y 60." });
+            if (!await db.Accounts.AnyAsync(a => a.Uid == uid)) return Results.NotFound(new { error = "No existe esa cuenta." });
+            if (!FreshStartOptions.IsEnabled)
+                return Results.BadRequest(new { error = "Es una cuenta veterana: ya tiene el nivel 60." });
+
+            List<Google.Protobuf.IMessage> messages = [];
+            uint before = playerLevel.GetLevel(uid);
+            uint exp = playerLevel.ExpToReach(uid, request.Level);
+            if (exp > 0)
+                rewards.Grant(uid, 200, checked((int)exp), messages);
+            else
+                playerLevel.SetLevel(uid, request.Level, messages);
+
+            Connection? live = connections.Connections.FirstOrDefault(c => c.Account?.Uid == uid);
+            if (live is not null && messages.Count > 0)
+            {
+                try { live.SendAutoEncrypted(messages.ToArray()); }
+                catch (Exception ex) { loggerFactory.CreateLogger("GmAdmin").LogWarning(ex, "Could not push the commander level to account {Uid}.", uid); }
+            }
+
+            await AuditAsync(app, uid, "commander.level", new { before, after = playerLevel.GetLevel(uid) });
+            return Results.Ok(new { uid, before, level = playerLevel.GetLevel(uid), online = live is not null });
         });
 
         api.MapPost("/accounts/{uid}/characters", async (uint uid, CharacterRequest request,
@@ -954,6 +996,7 @@ public static class GmAdminExtensions
             AddInventoryCategory(inventory, uid, category);
     }
 
+    public sealed record CommanderLevelRequest(uint Level);
     public sealed record GrantItemRequest(uint ItemId, int Count);
     public sealed record ResetPasswordRequest(string? Password);
     public sealed record CharacterRequest(uint GunId, int Level = 1, int? Segment = null);
