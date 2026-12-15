@@ -87,7 +87,10 @@ namespace Griffin.Common.Packets
 
                 // Unknown id with an empty body looks like a parameterless query from a newer client. Responses follow
                 // their request id + 1 in 985 of the 1020 known pairs, so answer with an empty packet to unblock the screen.
-                if (payload.Length == 0 && packet.MsgId == MsgId.MsgNone && packet.RawMsgId < ushort.MaxValue)
+                // A request WITH a body (e.g. 12664 cake info, carrying the activity id) is answered too when the client's
+                // inventory knows its reply shape: without a reply the screen waits forever.
+                if (packet.MsgId == MsgId.MsgNone && packet.RawMsgId < ushort.MaxValue
+                    && (payload.Length == 0 || RawReplyTemplates.Has((ushort)(packet.RawMsgId + 1))))
                 {
                     ushort replyId = (ushort)(packet.RawMsgId + 1);
                     LogFallbackOnce($"raw:{packet.RawMsgId}",

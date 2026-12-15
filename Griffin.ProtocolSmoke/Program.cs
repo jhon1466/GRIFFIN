@@ -203,6 +203,17 @@ if (scenario is "all" or "login")
     Check("fallback: the raw reply 10379 carries its empty message field (an empty packet made the client throw NullReference)",
         rawReply.FirstOrDefault(p => p.RawMsgId == 10379) is { } raw10379 && raw10379.RawIMessageData.SequenceEqual(new byte[] { 0x0A, 0x00 }));
 
+    // R-71 (2026-12-14): client 4.0.5171 asks MsgCsPopupInfo (29930) at login; its reply 29931 was an empty packet, the
+    // store manager threw NullReference filling its popup map and later shop checks failed. Field 1 must be present.
+    main.SendRaw(29930, []);
+    var popup = main.ReadFor(TimeSpan.FromSeconds(2));
+    Check("regress R-71: MsgScPopupInfo 29931 carries its message field 1",
+        popup.FirstOrDefault(p => p.RawMsgId == 29931) is { } raw29931 && raw29931.RawIMessageData.SequenceEqual(new byte[] { 0x0A, 0x00 }));
+    // A new request WITH a body (12664 anniversary cake info, activity id) got no reply at all: the screen waited forever.
+    main.SendRaw(12664, [0x08, 0xC2, 0x8B, 0x04]);
+    var cake = main.ReadFor(TimeSpan.FromSeconds(2));
+    Check("regress R-71: unknown request with a body 12664 is answered with 12665", cake.Any(p => p.RawMsgId == 12665));
+
     main.Send(new CS_MomentFetch());
     var moment = main.ReadFor(TimeSpan.FromSeconds(2));
     Check("fallback: MomentFetch gets SC_MomentFetch", moment.Any(p => p.Message is SC_MomentFetch));
