@@ -38,7 +38,7 @@ public sealed class SystemUnlockService(
         if (levelConds is not null)
             return levelConds;
 
-        var map = AchievementConditions.Levels.ToDictionary(x => x.Id, x => x.Level);
+        var map = LiveAchievementConditions.Get(tableService).Levels.ToDictionary(x => x.Id, x => x.Level);
         // Latest client 1214807 UnlockDetailData level requirements:
         map[11015] = 45;
         map[11020] = 30;
@@ -63,7 +63,7 @@ public sealed class SystemUnlockService(
         if (stageConds is not null)
             return stageConds;
 
-        var map = AchievementConditions.Stages.ToDictionary(x => x.Id, x => x.Stages);
+        var map = LiveAchievementConditions.Get(tableService).Stages.ToDictionary(x => x.Id, x => x.Stages);
         // Latest client 1214807 UnlockDetailData stage requirements:
         map[11014] = [10610u];              // 6-10
         map[11019] = [10305u];              // 3-5

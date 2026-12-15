@@ -57,79 +57,7 @@ namespace Griffin.GameServer.Services
             return rewards = map;
         }
 
-        private static IReadOnlyList<(uint Id, uint Gun, uint Level)>? gunLevelConditions;
-
-        /// <summary>
-        /// Doll level achievements ("人形升至N级" of the talent tree, "<doll>升级至N解锁" of the dormitory poses), read from the tables loaded NOW,
-        /// the same rule as <c>scripts/gen-achievements.py</c>. The generated list only knew the dolls of its tables: a doll added by an update
-        /// (1090 Lisbet, client 4.0.5171) had no conditions, and its talent tree, poses and second weapon slot stayed locked at any level (R-72).
-        /// </summary>
-        private static readonly object GunLevelLock = new();
-
-        private IReadOnlyList<(uint Id, uint Gun, uint Level)> GunLevelConditions() => GunLevelConditions(tableService);
-
-        /// <summary>Reading the text tables takes seconds: <see cref="AchievementWarmup"/> calls this when the server starts.</summary>
-        internal static IReadOnlyList<(uint Id, uint Gun, uint Level)> GunLevelConditions(ITableService tableService)
-        {
-            if (gunLevelConditions is not null)
-                return gunLevelConditions;
-            lock (GunLevelLock)
-                return gunLevelConditions ??= ReadGunLevelConditions(tableService);
-        }
-
-        private static IReadOnlyList<(uint Id, uint Gun, uint Level)> ReadGunLevelConditions(ITableService tableService)
-        {
-
-            HashSet<(uint, uint, uint)> set = [.. AchievementConditions.GunLevels];
-            try
-            {
-                // the ladders are numbered by SERIES (4 SSS NN); SquadTalentGroupData column 5 names the series of a tree, SquadTalentGunData column 8 the tree of a doll
-                Dictionary<uint, HashSet<uint>> treeSeries = [];
-                foreach (IMessage point in tableService.GetTable<SquadTalentGroupData>())
-                    if (TableFields.U(point, 5) is var cond and not 0)
-                    {
-                        uint tree = TableFields.U(point, 1) / 1000000;
-                        if (!treeSeries.TryGetValue(tree, out HashSet<uint>? series))
-                            treeSeries[tree] = series = [];
-                        series.Add(cond / 100 % 1000);
-                    }
-                Dictionary<uint, List<uint>> seriesOwner = [];
-                foreach (IMessage gun in tableService.GetTable<SquadTalentGunData>())
-                    foreach (uint series in treeSeries.GetValueOrDefault(TableFields.U(gun, 8)) ?? [])
-                    {
-                        if (!seriesOwner.TryGetValue(series, out List<uint>? owners))
-                            seriesOwner[series] = owners = [];
-                        owners.Add(TableFields.U(gun, 1));
-                    }
-
-                List<(uint Id, long Text)> rows = [];
-                foreach (AchievementDetailData row in tableService.GetTable<AchievementDetailData>())
-                    if (row.Id is >= 400000 and <= 499999 && AchievementDetailData.Descriptor.FindFieldByNumber(6)?.Accessor.GetValue(row) is IMessage text)
-                        rows.Add((row.Id, (long)TableFields.U64(text, 1)));
-                HashSet<long> wanted = rows.Select(r => r.Text).ToHashSet();
-                Dictionary<long, string> texts = tableService.GetTable<LangPackageTableCnData>().Where(r => wanted.Contains(r.Id))
-                    .GroupBy(r => r.Id).ToDictionary(g => g.Key, g => g.First().Content);
-
-                foreach ((uint id, long textId) in rows)
-                {
-                    string t = System.Text.RegularExpressions.Regex.Replace(texts.GetValueOrDefault(textId) ?? "", "<[^>]+>", "").Trim();
-                    if (System.Text.RegularExpressions.Regex.Match(t, @"^人形升至(\d+)级$") is { Success: true } ladder)
-                    {
-                        uint level = uint.Parse(ladder.Groups[1].Value);
-                        foreach (uint gun in seriesOwner.GetValueOrDefault(id / 100 % 1000) ?? [1000 + id / 100 % 1000])
-                            set.Add((id, gun, level));
-                    }
-                    else if (System.Text.RegularExpressions.Regex.Match(t, @"^.+升级至(\d+)解锁$") is { Success: true } pose)
-                        set.Add((id, id / 10 % 10000, uint.Parse(pose.Groups[1].Value)));
-                }
-            }
-            catch (Exception)
-            {
-                // a table whose columns moved keeps the generated list
-            }
-
-            return set.ToList();
-        }
+        private LiveAchievementConditions.Conditions Live => LiveAchievementConditions.Get(tableService);
 
         internal static HashSet<uint> ClearedStages(Dictionary<string, StageRecord> records)
         {
@@ -147,13 +75,13 @@ namespace Griffin.GameServer.Services
             // id -> progress shown by the client (the commander level, or 1 stage)
             uint accountLevel = playerLevel.GetLevel(uid);
             Dictionary<uint, uint> done = [];
-            foreach ((uint id, uint level) in AchievementConditions.Levels)
+            foreach ((uint id, uint level) in Live.Levels)
                 if (accountLevel >= level)
                     done[id] = accountLevel;
 
             // "人形升至N级": the talent tree (Mind Spiral) of a character asks its level ladder; an owned character completes every step up to its level
             Dictionary<uint, int> owned = gunService.GetPlayerGuns(uid).GroupBy(g => g.GunId).ToDictionary(g => g.Key, g => g.Max(x => x.Level));
-            foreach ((uint id, uint gun, uint level) in GunLevelConditions())
+            foreach ((uint id, uint gun, uint level) in Live.GunLevels)
                 if (owned.TryGetValue(gun, out int have) && have >= level)
                     done[id] = (uint)have;
 
@@ -181,7 +109,7 @@ namespace Griffin.GameServer.Services
                     done[obtainAch] = 1;
 
             HashSet<uint> cleared = ClearedStages(accountState.Get<Dictionary<string, StageRecord>>(uid, "stage.records") ?? []);
-            foreach ((uint id, uint[] stages) in AchievementConditions.Stages)
+            foreach ((uint id, uint[] stages) in Live.Stages)
                 if (stages.Any(cleared.Contains))
                     done[id] = 1;
 
@@ -245,6 +173,6 @@ namespace Griffin.GameServer.Services
     /// <summary>Builds the doll level conditions when the server starts, before any player logs in (R-72).</summary>
     public sealed class AchievementWarmup(ITableService tables) : Microsoft.Extensions.Hosting.BackgroundService
     {
-        protected override Task ExecuteAsync(CancellationToken stoppingToken) => Task.Run(() => AchievementService.GunLevelConditions(tables), stoppingToken);
+        protected override Task ExecuteAsync(CancellationToken stoppingToken) => Task.Run(() => LiveAchievementConditions.Get(tables), stoppingToken);
     }
 }

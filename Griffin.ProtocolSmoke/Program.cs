@@ -2900,6 +2900,17 @@ if (scenario is "achievements")
     var r72 = main.ReadFor(TimeSpan.FromSeconds(6)).Select(p => p.Message).OfType<SC_CommonQuestCountUpdate>().SelectMany(u => u.Counters.JGOJBNHMJJH.Keys).ToHashSet();
     Check("regress R-72: a doll added by an update (Lisbet 1090) has its level achievements (408801 lv1, 408810 lv60, pose 410901 lv20)",
         r72.Contains(408801u) && r72.Contains(408810u) && r72.Contains(410901u), $"lisbet achievements={r72.Count(id => id / 100 == 4088 || id / 10 == 41090)}");
+    // R-76 (2026-12-12, players) after /inventory addall a fresh-start account still had no base chips for the 框架拓展 screen of the heavy ordnance corps
+    main.Send(new CS_Chat { Uid = 1, Message = "/inventory addall item" });
+    // the refill pauses for seconds in the middle of its replies: read until the command's last line
+    for (DateTime r76End = DateTime.UtcNow.AddSeconds(30); DateTime.UtcNow < r76End;)
+        if (main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_Chat>().Any(c => c.Message?.Message?.Contains("Chips de apoyo") == true))
+            break;
+    main.ReadFor(TimeSpan.FromSeconds(2));
+    main.Send(new CS_SupportChip());
+    var r76 = main.ReadFor(TimeSpan.FromSeconds(5)).FirstOrDefault(p => p.RawMsgId == 22062);
+    Check("regress R-76: after /inventory addall the heavy ordnance corps has its base chips (框架拓展)", r76 is not null && r76.RawIMessageData.Length > 100,
+        $"reply bytes={r76?.RawIMessageData.Length}");
     // R-74 (2026-12-14, players) applying a barrack background (29920) got no reply and was not kept
     main.SendRaw(29920, [0x08, 0x02]);
     Check("regress R-74: applying a barrack background is answered with 29921", main.ReadFor(TimeSpan.FromSeconds(2)).Any(p => p.RawMsgId == 29921));
@@ -2972,6 +2983,15 @@ if (scenario is "all" or "achievements")
     var achUpdate = achClear.OfType<SC_CommonQuestCountUpdate>().FirstOrDefault(u => u.Counters.Type == CommonQuestCounters.Types.Type.Achievement);
     Check("achievements: clearing SL-2-5 completes 99002 and the client is told at once (SC_CommonQuestCountUpdate)",
         achUpdate is not null && achUpdate.Counters.Rewards.ContainsKey(99002), $"update={achUpdate?.Counters.Rewards.Count}");
+    // R-75 (2026-12-12, players) chapter 2 hard stayed locked with chapter 1 hard at 100%: since the 4.0.5171 tables the hard stage 1-5 is
+    // DF-1-5 (10165), and 91001 «完成剧情战役困难1-5» only knew HD-1-5 (24105)
+    main.Send(new CS_StageStart { StcStageId = 10165 });
+    var r75 = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).ToList();
+    main.Send(new CS_StageResult { BattleResult = BattleResult.Win, Count = 1 });
+    r75.AddRange(main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message));
+    Check("regress R-75: clearing hard 1-5 (DF-1-5, 10165) completes 91001, the unlock of chapter 2 hard",
+        r75.OfType<SC_CommonQuestCountUpdate>().Any(u => u.Counters.Type == CommonQuestCounters.Types.Type.Achievement && u.Counters.Rewards.ContainsKey(91001)),
+        string.Join(',', r75.Select(m => m.GetType().Name)));
     var claimable = achCounters?.Rewards.Where(r => !r.Value).Select(r => r.Key).FirstOrDefault() ?? 0u;
     if (claimable != 0)
     {
