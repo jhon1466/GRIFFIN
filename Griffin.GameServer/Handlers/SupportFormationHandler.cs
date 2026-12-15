@@ -82,7 +82,7 @@ namespace Griffin.GameServer.Handlers
                 return;
 
             uint uid = connection.Account.Uid;
-            HashSet<uint> owned = SupportBaseChips.All(tableService).Select(chip => chip.Id).ToHashSet();
+            HashSet<uint> owned = SupportBaseChips.All(tableService, accountState, uid).Select(chip => chip.Id).ToHashSet();
             Dictionary<uint, List<uint>> placed = [];
             HashSet<uint> seen = [];
             foreach ((uint frame, DKIBNBANDLM slots) in request.JELCIHPBECA)

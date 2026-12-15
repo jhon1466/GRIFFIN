@@ -18,9 +18,9 @@ namespace Griffin.GameServer.Services
 
         public sealed record Chip(uint Id, uint Stc, int Stat, uint Value);
 
-        public static List<Chip> All(ITableService tables)
+        public static List<Chip> All(ITableService tables, IAccountStateService state, uint uid)
         {
-            if (FreshStartOptions.IsEnabled)
+            if (FreshStartOptions.IsEnabled && !SupportChips.Granted(state, uid))
                 return [];
 
             List<Chip> chips = [];
@@ -58,7 +58,7 @@ namespace Griffin.GameServer.Services
         public static int[] Totals(ITableService tables, IAccountStateService state, uint uid, uint formation)
         {
             int[] totals = new int[7];
-            Dictionary<uint, Chip> owned = All(tables).ToDictionary(chip => chip.Id);
+            Dictionary<uint, Chip> owned = All(tables, state, uid).ToDictionary(chip => chip.Id);
             foreach (List<uint> ids in Placed(state, uid, formation).Values)
                 foreach (uint id in ids.Where(id => id != 0).Distinct())
                     if (owned.TryGetValue(id, out Chip? chip) && chip.Stat is >= 1 and <= 6)

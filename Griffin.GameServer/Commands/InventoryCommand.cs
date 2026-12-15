@@ -102,6 +102,13 @@ public sealed class InventoryCommand(IInventoryService inventoryService, ITableS
             SendInventoryResponses(ctx, [InventoryType.Item]);
         }
 
+        if (requestedType is null || inventoryType == InventoryType.Item)
+        {
+            // the support chips of the heavy ordnance corps (base chips of 框架拓展, core chips): fresh-start accounts own none until now (R-76)
+            accountState.Set<bool?>(accountUid, SupportChips.GrantedKey, true);
+            ctx.Reply("Chips de apoyo del cuerpo de artillería pesada añadidos (vuelve a abrir la pantalla).");
+        }
+
         if (requestedType is null)
         {
             AddAllTypes(accountUid, ctx);

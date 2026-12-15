@@ -37,9 +37,17 @@ namespace Griffin.GameServer.Services
 
         private const string CopiesFlagKey = "support.corechips.copies";
 
+        /// <summary>
+        /// Set by "/inventory addall" (and the GM Tools that runs it): a fresh-start account gets the support chips like a veteran one. Without it
+        /// the command gave nothing for the 框架拓展 screen of the heavy ordnance corps in fresh-start mode (R-76).
+        /// </summary>
+        public const string GrantedKey = "support.chips.granted";
+
+        public static bool Granted(IAccountStateService state, uint uid) => state.Get<bool?>(uid, GrantedKey) == true;
+
         public static List<ChipState> Chips(ITableService tables, IAccountStateService state, uint uid)
         {
-            if (FreshStartOptions.IsEnabled)
+            if (FreshStartOptions.IsEnabled && !Granted(state, uid))
             {
                 if (state.Get<bool?>(uid, CopiesFlagKey) == true)
                 {

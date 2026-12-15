@@ -222,7 +222,7 @@ namespace Griffin.GameServer.Handlers
         public override void HandleSupportChip(CS_SupportChip request, Connection connection)
         {
             SC_SupportChip reply = new();
-            foreach (SupportBaseChips.Chip baseChip in SupportBaseChips.All(tableService))
+            foreach (SupportBaseChips.Chip baseChip in connection.Account is null ? [] : SupportBaseChips.All(tableService, accountState, connection.Account.Uid))
                 reply.CCGPCPEPBEA.Add(SupportBaseChips.ToProto(baseChip));
             if (connection.Account is not null)
                 foreach (SupportChips.ChipState chip in SupportChips.Chips(tableService, accountState, connection.Account.Uid))
