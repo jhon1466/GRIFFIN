@@ -2900,6 +2900,24 @@ if (scenario is "achievements")
     var r72 = main.ReadFor(TimeSpan.FromSeconds(6)).Select(p => p.Message).OfType<SC_CommonQuestCountUpdate>().SelectMany(u => u.Counters.JGOJBNHMJJH.Keys).ToHashSet();
     Check("regress R-72: a doll added by an update (Lisbet 1090) has its level achievements (408801 lv1, 408810 lv60, pose 410901 lv20)",
         r72.Contains(408801u) && r72.Contains(408810u) && r72.Contains(410901u), $"lisbet achievements={r72.Count(id => id / 100 == 4088 || id / 10 == 41090)}");
+    // R-73 (2026-12-14, players) the barrack background 27001 (ItemData type 187, client 4.0.5171) is owned when index 187 lists it
+    if (Environment.GetEnvironmentVariable("GRIFFIN_GM_TOKEN") is { Length: > 0 } r73Token)
+    {
+        httpClient.DefaultRequestHeaders.Remove("X-GM-Token");
+        httpClient.DefaultRequestHeaders.Add("X-GM-Token", r73Token);
+        string r73Acc = await httpClient.GetStringAsync($"{http}/api/gm/accounts?q={Uri.EscapeDataString(email)}");
+        var r73Uid = System.Text.RegularExpressions.Regex.Match(r73Acc, @"""uid""\s*:\s*(\d+)");
+        main.ReadFor(TimeSpan.FromSeconds(1));
+        await httpClient.PostAsync($"{http}/api/gm/accounts/{r73Uid.Groups[1].Value}/items",
+            new StringContent("{\"itemId\":27001,\"count\":1}", System.Text.Encoding.UTF8, "application/json"));
+        var r73Grant = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).ToList();
+        Check("regress R-73: a barrack background item (27001, type 187) is announced in index 187", r73Grant.OfType<SC_AddIndex>().Any(a => a.Type == 187 && a.Id == 27001),
+            string.Join(',', r73Grant.OfType<SC_AddIndex>().Select(a => $"{a.Type}:{a.Id}")));
+        main.Send(new CS_Index());
+        var r73Index = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_Index>().FirstOrDefault();
+        Check("regress R-73: the login index lists the owned barrack background in type 187",
+            r73Index is not null && r73Index.Indices.TryGetValue(187, out var i187) && i187.Details.ContainsKey(27001));
+    }
 }
 
 if (scenario is "all" or "achievements")

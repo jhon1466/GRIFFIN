@@ -308,11 +308,12 @@ namespace Griffin.GameServer.Services
 
         /// <summary>
         /// ItemData types whose items the client reads from the collection index of the same number (SC_Index / SC_AddIndex), not from the bag:
-        /// 12 avatar, 36 badge, 37 title, 39 portrait frame, 40 name card, 41 theme, 133 wallpaper, 162 couple story, 171, 181, 201
+        /// 12 avatar, 36 badge, 37 title, 39 portrait frame, 40 name card, 41 theme, 133 wallpaper, 162 couple story, 171, 181, 201, 187 barrack
+        /// background (client 4.0.5171: 整备室背景 «新古典印象» 27001 stayed locked and its store goods 13672 showed sold out after the purchase, R-73)
         /// (the types the official login index carries). Types with their own entity (13 outfit, 14 outfit part, 60 weapon skin, 61 accessory skin)
         /// are handled before.
         /// </summary>
-        public static readonly IReadOnlySet<int> CollectionItemTypes = new HashSet<int> { 12, 36, 37, 39, 40, 41, 133, 162, 171, 181, 201 };
+        public static readonly IReadOnlySet<int> CollectionItemTypes = new HashSet<int> { 12, 36, 37, 39, 40, 41, 133, 162, 171, 181, 187, 201 };
 
         public static bool IsCollectionItemType(int type) => CollectionItemTypes.Contains(type);
 
