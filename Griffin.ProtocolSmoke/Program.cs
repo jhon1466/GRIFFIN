@@ -2900,6 +2900,12 @@ if (scenario is "achievements")
     var r72 = main.ReadFor(TimeSpan.FromSeconds(6)).Select(p => p.Message).OfType<SC_CommonQuestCountUpdate>().SelectMany(u => u.Counters.JGOJBNHMJJH.Keys).ToHashSet();
     Check("regress R-72: a doll added by an update (Lisbet 1090) has its level achievements (408801 lv1, 408810 lv60, pose 410901 lv20)",
         r72.Contains(408801u) && r72.Contains(408810u) && r72.Contains(410901u), $"lisbet achievements={r72.Count(id => id / 100 == 4088 || id / 10 == 41090)}");
+    // R-74 (2026-12-14, players) applying a barrack background (29920) got no reply and was not kept
+    main.SendRaw(29920, [0x08, 0x02]);
+    Check("regress R-74: applying a barrack background is answered with 29921", main.ReadFor(TimeSpan.FromSeconds(2)).Any(p => p.RawMsgId == 29921));
+    main.SendRaw(29922, []);
+    Check("regress R-74: the applied barrack background (2) is returned by 29923",
+        main.ReadFor(TimeSpan.FromSeconds(2)).FirstOrDefault(p => p.RawMsgId == 29923) is { } r74 && r74.RawIMessageData.SequenceEqual(new byte[] { 0x08, 0x02 }));
     // R-73 (2026-12-14, players) the barrack background 27001 (ItemData type 187, client 4.0.5171) is owned when index 187 lists it
     if (Environment.GetEnvironmentVariable("GRIFFIN_GM_TOKEN") is { Length: > 0 } r73Token)
     {
