@@ -102,7 +102,7 @@ namespace Griffin.GameServer.Handlers
                 }
             }
 
-            connection.Send(new SC_StageRecord { Records = { records } });
+            connection.Send(new SC_StageRecord { Records = { records }, IsEnd = true });
         }
 
         internal static (uint StageId, long PassedAt, uint Challenges)[] ActiveClearedStages =>

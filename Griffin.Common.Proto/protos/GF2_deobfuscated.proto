@@ -5653,6 +5653,7 @@ message FinishQuest {
 message SC_StageRecord {
   StageRecord record = 1;
   map<uint32, StageRecord> records = 2;
+  bool is_end = 3;
 }
 
 message CPMNFEJAAMN {

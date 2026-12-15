@@ -2338,6 +2338,8 @@ if (scenario == "stage")
     var stgRecords = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_StageRecord>().FirstOrDefault();
     Check("stage: every StageRecord answer reports the opening stages (10101-10110, 10001...) as passed (so the client does not start the forced tutorial battles by itself)",
         stgRecords is not null && new uint[] { 10101, 10102, 10103, 10104, 10110, 10001 }.All(id => stgRecords.Records.TryGetValue(id, out var rec) && rec.FirstPassTime > 0));
+    Check("stage: StageRecord sets is_end = true (field 3) so 4.0.5136.15767+ clients finish login and load the lobby",
+        stgRecords?.IsEnd == true);
     main.Send(new CS_TutorialInfo());
     var stgTutorial = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_TutorialInfo>().FirstOrDefault();
     Check("stage: TutorialInfo lists the first-battle guide groups (1010101, 1010121) as finished",

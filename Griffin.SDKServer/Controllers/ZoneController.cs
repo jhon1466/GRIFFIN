@@ -87,7 +87,8 @@ namespace Griffin.SDKServer.Controllers
                     + $"&game_channel_id={Uri.EscapeDataString(gameChannelId ?? "5")}";
                 string body = await OfficialHttp.GetStringAsync(url, HttpContext.RequestAborted);
                 using (System.Text.Json.JsonDocument check = System.Text.Json.JsonDocument.Parse(body))
-                    if (check.RootElement.TryGetProperty("data", out var d) && d.TryGetProperty("ResVersion", out _))
+                    if (check.RootElement.TryGetProperty("code", out var c) && c.ValueKind == System.Text.Json.JsonValueKind.Number && c.GetInt32() == 0
+                        && check.RootElement.TryGetProperty("data", out var d) && d.TryGetProperty("ResVersion", out _))
                     {
                         official = body;
                         LastOfficial[key] = body;
