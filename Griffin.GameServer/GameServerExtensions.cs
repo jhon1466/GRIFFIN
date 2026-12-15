@@ -48,6 +48,7 @@ namespace Griffin.GameServer
 
             services.AddHostedService<GameServerHostedService>();
             services.AddHostedService<Services.OfficialVersionWatcher>();
+            services.AddHostedService<Services.AchievementWarmup>();
 
              //var _ = PcapUtils.GetPacketFromPcap<SC_Guns>(MsgId.MsgScGuns, PacketType.RESPONSE);
 

@@ -847,6 +847,11 @@ if (scenario is "all" or "regress")
         Check("regress R-50: /inventory addall pushes the doll level achievements (Lotta 402701 lv1, 402702 lv20, 402710 lv60) and no partial achievement section",
             r50Achievements.Contains(402701u) && r50Achievements.Contains(402702u) && r50Achievements.Contains(402710u) && !r50Messages.OfType<SC_CountSection>().Any(),
             $"level achievements={r50Achievements.Count(id => id / 100 == 4027)} sections={r50Messages.OfType<SC_CountSection>().Count()}");
+        // R-72 (2026-12-14, players) Lisbet (1090, added by an update) showed Lv.50 but asked "reach level 55/20/1" for the second weapon slot,
+        // the dormitory poses and the Mind Spiral: the generated condition list did not know her. The server reads them from the tables it loads.
+        Check("regress R-72: a doll added by an update (Lisbet 1090) has its level achievements (408801 lv1, 408810 lv60, pose 410901 lv20)",
+            r50Achievements.Contains(408801u) && r50Achievements.Contains(408810u) && r50Achievements.Contains(410901u),
+            $"lisbet achievements={r50Achievements.Count(id => id / 100 == 4088 || id / 10 == 41090)}");
         main.Send(new CS_Guns());
         var r50Login = main.ReadFor(TimeSpan.FromSeconds(4)).Select(p => p.Message).OfType<SC_Guns>().FirstOrDefault();
         Check("regress R-50: the character list pushed by /inventory addall is the same complete list as the login one",
@@ -2886,6 +2891,15 @@ if (scenario is "all" or "modes")
     main.Send(new CS_DarkZoneStart());
     var closedMode = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_ReportError>().FirstOrDefault();
     Check("modes: a closed mode answers with its own \"not open\" error instead of \"function locked\"", closedMode is not null && closedMode.ErrorNo != -10018 && closedMode.ErrorNo != 0, $"error={closedMode?.ErrorNo}");
+}
+
+if (scenario is "achievements")
+{
+    // R-72 quick form (the full one is with R-50 in "regress"): the level achievements of a doll added by an update (Lisbet 1090)
+    main.Send(new CS_Chat { Uid = 1, Message = "/inventory addall gun" });
+    var r72 = main.ReadFor(TimeSpan.FromSeconds(6)).Select(p => p.Message).OfType<SC_CommonQuestCountUpdate>().SelectMany(u => u.Counters.JGOJBNHMJJH.Keys).ToHashSet();
+    Check("regress R-72: a doll added by an update (Lisbet 1090) has its level achievements (408801 lv1, 408810 lv60, pose 410901 lv20)",
+        r72.Contains(408801u) && r72.Contains(408810u) && r72.Contains(410901u), $"lisbet achievements={r72.Count(id => id / 100 == 4088 || id / 10 == 41090)}");
 }
 
 if (scenario is "all" or "achievements")
