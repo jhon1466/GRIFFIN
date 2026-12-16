@@ -94,7 +94,8 @@ namespace Griffin.GameServer.Services
             {
                 if (background.Args == 0)
                     continue;
-                if (fresh && background.GunId == 0 && background.ClothesId == 0 && background.Id != 1001)
+                // a fresh account still has the default command room (3056, achievement 43001): without it the default 3D scene was locked
+                if (fresh && background.GunId == 0 && background.ClothesId == 0 && background.Id != 1001 && background.Args != 43001)
                     continue;
                 if (background.GunId != 0 && !owned.ContainsKey(background.GunId))
                     continue;

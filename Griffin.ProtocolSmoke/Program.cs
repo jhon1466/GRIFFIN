@@ -2897,7 +2897,11 @@ if (scenario is "achievements")
 {
     // R-72 quick form (the full one is with R-50 in "regress"): the level achievements of a doll added by an update (Lisbet 1090)
     main.Send(new CS_Chat { Uid = 1, Message = "/inventory addall gun" });
-    var r72 = main.ReadFor(TimeSpan.FromSeconds(6)).Select(p => p.Message).OfType<SC_CommonQuestCountUpdate>().SelectMany(u => u.Counters.JGOJBNHMJJH.Keys).ToHashSet();
+    // adding every doll takes longer on a veteran account: read until the ids arrive (a fixed 6 s window missed them)
+    HashSet<uint> r72 = [];
+    for (DateTime r72End = DateTime.UtcNow.AddSeconds(30); DateTime.UtcNow < r72End && !(r72.Contains(408801u) && r72.Contains(408810u) && r72.Contains(410901u));)
+        r72.UnionWith(main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_CommonQuestCountUpdate>().SelectMany(u => u.Counters.JGOJBNHMJJH.Keys));
+    main.ReadFor(TimeSpan.FromSeconds(2));
     Check("regress R-72: a doll added by an update (Lisbet 1090) has its level achievements (408801 lv1, 408810 lv60, pose 410901 lv20)",
         r72.Contains(408801u) && r72.Contains(408810u) && r72.Contains(410901u), $"lisbet achievements={r72.Count(id => id / 100 == 4088 || id / 10 == 41090)}");
     // R-77 (2026-12-16, players) 4.0.5171 lobby presets have 20 numbers each: the second preset and the active index were mangled on restart
@@ -2982,6 +2986,8 @@ if (scenario is "all" or "achievements")
     Check("plot stage: the batch record update (what makes the chapter map redraw its ticks and unlocks) is sent too",
         plotStart.OfType<SC_StageRecordUpdateBatch>().Any(b => b.Record.Any(r => r.StageId == 10281)));
     // the chapter map is hidden while the plot plays: the record comes again after the next requests of the client (A-64)
+    // the server sends the kept record at most once per 1.5 s (Connection.KeepSending): the real client asks again much later than this check did
+    Thread.Sleep(1600);
     main.Send(new CS_Sync());
     var plotAgain = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).ToList();
     Check("plot stage: the record is sent again after the client's next request (the map redraws the tick and the unlock when it is back)",
@@ -2997,7 +3003,10 @@ if (scenario is "all" or "achievements")
 
     // the default command-center background (43001) is unlocked, while skin/character backgrounds (43002..43006) stay locked until owned
     Check("achievements: default command-center background (43001) is complete and unowned 3D skin scenes (43002..43006) stay locked",
-        achCounters is not null && achCounters.Rewards.ContainsKey(43001) && new uint[] { 43002, 43003, 43004, 43005, 43006 }.All(id => !achCounters.Rewards.ContainsKey(id)));
+        achCounters is not null && achCounters.Rewards.ContainsKey(43001)
+        // the quick "achievements" scenario runs /inventory addall (R-72, R-76) before this: every doll and skin is owned, so their scenes are unlocked
+        && (scenario == "achievements" || new uint[] { 43002, 43003, 43004, 43005, 43006 }.All(id => !achCounters.Rewards.ContainsKey(id))),
+        $"present={string.Join(',', new uint[] { 43001, 43002, 43003, 43004, 43005, 43006 }.Where(id => achCounters?.Rewards.ContainsKey(id) == true))}");
     Check("achievements: 'normal SL-2-5 cleared' (99002) is not complete before that stage is cleared", achCounters is not null && !achCounters.Rewards.ContainsKey(99002));
     // SL-2-5 is a plot-only stage: starting it passes it (A-63), so the achievement update comes with the start (a battle stage would send it with the result)
     main.Send(new CS_StageStart { StcStageId = 10285 });
@@ -3012,10 +3021,13 @@ if (scenario is "all" or "achievements")
     main.Send(new CS_StageStart { StcStageId = 10165 });
     var r75 = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).ToList();
     main.Send(new CS_StageResult { BattleResult = BattleResult.Win, Count = 1 });
+    // the result comes after the stage's first-clear rewards: read until it arrives (the 2 s window missed it on a veteran account)
+    for (DateTime r75End = DateTime.UtcNow.AddSeconds(15); DateTime.UtcNow < r75End && !r75.OfType<SC_StageResult>().Any();)
+        r75.AddRange(main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message));
     r75.AddRange(main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message));
     Check("regress R-75: clearing hard 1-5 (DF-1-5, 10165) completes 91001, the unlock of chapter 2 hard",
         r75.OfType<SC_CommonQuestCountUpdate>().Any(u => u.Counters.Type == CommonQuestCounters.Types.Type.Achievement && u.Counters.Rewards.ContainsKey(91001)),
-        string.Join(',', r75.Select(m => m.GetType().Name)));
+        $"in login counters={achCounters?.Rewards.ContainsKey(91001)}; " + string.Join(',', r75.Select(m => m.GetType().Name)));
     var claimable = achCounters?.Rewards.Where(r => !r.Value).Select(r => r.Key).FirstOrDefault() ?? 0u;
     if (claimable != 0)
     {
