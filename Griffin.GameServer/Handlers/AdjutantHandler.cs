@@ -36,6 +36,11 @@ namespace Griffin.GameServer.Handlers
                     adjutant.Costume = set.CostumeId;
                 }
 
+                // in lobby preset mode the client never sends CS_AdjutantSet: without the doll of the active preset the daily
+                // check-in popup and other screens showed the default doll (Groza) instead of the one in the lobby (R-77)
+                if (adjutant.Current == 0)
+                    adjutant.Current = ClientDataHandler.ActiveLobbyDoll(accountState, uid);
+
                 if (PreferenceResponder.Recall<CS_BackAdjutantSet>(accountState, uid, "BackAdjutantSet") is { } back)
                 {
                     SetUniqueAssistants(adjutant, back.Adjutants);

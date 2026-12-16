@@ -2900,6 +2900,30 @@ if (scenario is "achievements")
     var r72 = main.ReadFor(TimeSpan.FromSeconds(6)).Select(p => p.Message).OfType<SC_CommonQuestCountUpdate>().SelectMany(u => u.Counters.JGOJBNHMJJH.Keys).ToHashSet();
     Check("regress R-72: a doll added by an update (Lisbet 1090) has its level achievements (408801 lv1, 408810 lv60, pose 410901 lv20)",
         r72.Contains(408801u) && r72.Contains(408810u) && r72.Contains(410901u), $"lisbet achievements={r72.Count(id => id / 100 == 4088 || id / 10 == 41090)}");
+    // R-77 (2026-12-16, players) 4.0.5171 lobby presets have 20 numbers each: the second preset and the active index were mangled on restart
+    {
+        int[] presets = new int[61];
+        presets[0] = 1015; presets[20] = 1090; presets[38] = 5555; presets[60] = 1;
+        var packedOut = new MemoryStream(); var po = new Google.Protobuf.CodedOutputStream(packedOut);
+        foreach (int v in presets) po.WriteInt32(v);
+        po.Flush();
+        var blobOut = new MemoryStream(); var bo = new Google.Protobuf.CodedOutputStream(blobOut);
+        bo.WriteTag(14, Google.Protobuf.WireFormat.WireType.LengthDelimited); bo.WriteBytes(Google.Protobuf.ByteString.CopyFrom(packedOut.ToArray()));
+        bo.Flush();
+        main.Send(new CS_ClientDataUpload { Data = Google.Protobuf.ByteString.CopyFrom(blobOut.ToArray()) });
+        main.ReadFor(TimeSpan.FromSeconds(2));
+        main.Send(new CS_ClientDataGet());
+        var r77Get = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_ClientDataGet>().FirstOrDefault();
+        byte[] want = packedOut.ToArray();
+        byte[] got = r77Get?.Data.ToByteArray() ?? [];
+        // the server may add its own fields (barrack setting); the presets themselves must be byte for byte the same
+        bool same = Enumerable.Range(0, Math.Max(0, got.Length - want.Length + 1)).Any(i => got.AsSpan(i, want.Length).SequenceEqual(want));
+        Check("regress R-77: a 4.0.5171 lobby preset blob (3 x 20 + active) comes back unchanged", same, $"len={r77Get?.Data.Length}");
+        main.Send(new CS_AdjutantInfo());
+        var r77Adj = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_AdjutantInfo>().FirstOrDefault();
+        Check("regress R-77: the adjutant is the doll of the active lobby preset (1090), not the default", r77Adj?.Adjutant?.Current == 1090,
+            $"current={r77Adj?.Adjutant?.Current}");
+    }
     // R-76 (2026-12-12, players) after /inventory addall a fresh-start account still had no base chips for the 框架拓展 screen of the heavy ordnance corps
     main.Send(new CS_Chat { Uid = 1, Message = "/inventory addall item" });
     // the refill pauses for seconds in the middle of its replies: read until the command's last line

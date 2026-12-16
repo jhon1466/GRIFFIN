@@ -19,7 +19,18 @@ namespace Griffin.GameServer.Handlers
     public class ClientDataHandler(IAccountStateService accountState, IGunService gunService, IDarkovService darkov) : ClientDataHandlerBase
     {
         private const string StateKey = "client.data";
-        private const int LobbyPresetStride = 19;
+        /// <summary>
+        /// Numbers per lobby preset in field 14: 19 up to client 4.0.5136, 20 from 4.0.5171 (three presets and the active index = 61). With the old
+        /// fixed 19 the second and third presets and the active index were read at the wrong place and "repaired", and the lobby went back to an
+        /// older scene after a restart (R-77).
+        /// </summary>
+        private static int PresetStride(int count)
+        {
+            foreach (int stride in new[] { 20, 19 })
+                if (count > 1 && (count - 1) % stride == 0 && (count - 1) / stride is >= 1 and <= 8)
+                    return stride;
+            return count % 20 == 0 ? 20 : 19;
+        }
 
         public override void HandleClientDataGet(CS_ClientDataGet request, Connection connection)
         {
@@ -157,6 +168,7 @@ namespace Griffin.GameServer.Handlers
                         CodedInputStream packedIn = new(packed);
                         while (!packedIn.IsAtEnd)
                             ints.Add(packedIn.ReadInt32());
+                        int LobbyPresetStride = PresetStride(ints.Count);
 
                         bool slotChanged = false;
                         int slotCount = ints.Count / LobbyPresetStride;
@@ -1101,6 +1113,7 @@ namespace Griffin.GameServer.Handlers
                         List<int> ints = [];
                         while (!packedIn.IsAtEnd)
                             ints.Add(packedIn.ReadInt32());
+                        int LobbyPresetStride = PresetStride(ints.Count);
                         int slotCount = ints.Count / LobbyPresetStride;
                         if (slotCount <= 0)
                             return 0;
@@ -1142,6 +1155,7 @@ namespace Griffin.GameServer.Handlers
                         List<int> ints = [];
                         while (!packedIn.IsAtEnd)
                             ints.Add(packedIn.ReadInt32());
+                        int LobbyPresetStride = PresetStride(ints.Count);
                         int slotCount = ints.Count / LobbyPresetStride;
                         if (slotCount <= 0)
                             return false;
