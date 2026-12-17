@@ -3018,6 +3018,23 @@ if (scenario is "all" or "guild" or "achievements")
     var r81Story = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_GuildWarStoryV2>().FirstOrDefault();
     Check("regress R-81: a guild-war story read stays read", r81Story?.LGNOAHMHJHH.ContainsKey(7) == true);
 
+    // R-82: the NRT PvP arena: a saved defence is kept, and another player's saved defence makes them a real opponent (bots fill the rest)
+    playerB.Send(new CS_NrtPvpInfo());
+    var r82BInfo = playerB.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_NrtPvpInfo>().FirstOrDefault();
+    uint r82Map = r82BInfo?.NrtCurrMapId ?? 0;
+    playerB.Send(new CS_NrtPvpDefend { Used = new PvpDefend { MapId = r82Map, NrtPvpDefend = { new PvpDefendLineUp { NrtPvpLineUp = { 1017, 1001, 1008 } } } } });
+    var r82Saved = playerB.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_NrtPvpDefend>().FirstOrDefault();
+    playerB.Send(new CS_NrtPvpInfo());
+    var r82BAgain = playerB.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_NrtPvpInfo>().FirstOrDefault();
+    main.Send(new CS_NrtPvpMatch());
+    var r82Match = main.ReadFor(TimeSpan.FromSeconds(4)).Select(p => p.Message).OfType<SC_NrtPvpMatch>().FirstOrDefault();
+    Check("regress R-82: a saved PvP defence is kept and makes the player an opponent of the others; bots (dummy_id) fill the other slots",
+        r82Saved?.Used?.NrtPvpDefend.FirstOrDefault()?.NrtPvpLineUp.Count == 3
+            && r82BAgain?.NrtPvpDefends.Any(d => d.MapId == r82Map && d.NrtPvpDefend.Any(l => l.NrtPvpLineUp.Contains(1008u))) == true
+            && r82Match?.Opponents.Count == 5 && r82Match.Opponents.Values.Any(o => o.Uid == bUid)
+            && r82Match.Opponents.Values.Count(o => o.DummyId != 0) >= 1,
+        $"map={r82Map} saved={r82Saved?.Used?.NrtPvpDefend.Count} opponents={r82Match?.Opponents.Count} real={r82Match?.Opponents.Values.Count(o => o.Uid != 0)} bots={r82Match?.Opponents.Values.Count(o => o.DummyId != 0)}");
+
     // R-79: the leadership goes to a manager (CS_ChangeLeader) and back; the activity log names the players
     main.Send(new CS_SetGuildJob { PHHIPKJNOAP = bUid, DAGBCMOABEA = BLPACHOMKPJ.JobManager });
     main.ReadFor(TimeSpan.FromSeconds(2));

@@ -1,0 +1,173 @@
+using Google.Protobuf;
+using Griffin.Common.Proto;
+using Griffin.Common.Table;
+
+namespace Griffin.GameServer.Services
+{
+    /// <summary>
+    /// The NRT PvP arena (R-82), the parts the tables describe: the defence team of every map (saved per account and shown to the others),
+    /// the points and the rank (<c>NrtpvpLevelData</c>: lower/upper points of each level), the five opponents of a refresh
+    /// (<c>NrtpvpMatchingData</c> of the level: for each slot a points range around the player), taken from the other accounts of the server
+    /// that saved a defence and, when there are not enough, from the bots of <c>PvpDummyData</c> nearest in points (the client builds a bot
+    /// from its own table by <c>dummy_id</c>). The battle itself waits for a capture of the official server: the defence of a real opponent
+    /// travels as client battle data the tables do not describe.
+    /// </summary>
+    public sealed class NrtPvpService(ITableService tables, IAccountStateService accountState, IGuildService guilds, IServerStateStore store) : INrtPvpService
+    {
+        private const string Key = "pvp.nrt.v1";
+        private static readonly object Gate = new();
+        /// <summary>Accounts that saved a defence: the pool the opponents of the others come from (server-wide, kept in ServerStates).</summary>
+        private const string PoolKey = "pvp.nrt.pool";
+
+        public sealed class State
+        {
+            public int Points { get; set; }
+            public uint CurrMap { get; set; }
+            public Dictionary<uint, string> Defends { get; set; } = [];
+            public long NextRefresh { get; set; }
+            public uint FreeTimes { get; set; } = 5;
+            public string FreeDay { get; set; } = string.Empty;
+            public long NextOpponentId { get; set; } = 1;
+            public Dictionary<long, string> Opponents { get; set; } = [];
+            public uint AtkTotal { get; set; }
+            public uint AtkWin { get; set; }
+            public uint DefTotal { get; set; }
+            public uint DefWin { get; set; }
+            public HashSet<uint> UpgradeTaken { get; set; } = [];
+        }
+
+        public State Load(uint uid)
+        {
+            State state = accountState.Get<State>(uid, Key) ?? new State();
+            if (state.CurrMap == 0)
+                state.CurrMap = DefaultMap();
+            string today = GuildService.Today();
+            if (state.FreeDay != today)
+            {
+                state.FreeDay = today;
+                state.FreeTimes = 5;
+            }
+            return state;
+        }
+
+        public void Save(uint uid, State state)
+        {
+            accountState.Set(uid, Key, state);
+            if (state.Defends.Count == 0)
+                return;
+            lock (Gate)
+            {
+                HashSet<uint> pool = store.Get<HashSet<uint>>(PoolKey) ?? [];
+                if (pool.Add(uid))
+                    store.Set(PoolKey, pool);
+            }
+        }
+
+        public uint DefaultMap() => tables.GetTable<NrtpvpMapData>().Where(m => m.MapType == 1).Select(m => m.Id).DefaultIfEmpty(1004u).First();
+
+        public uint LevelType() => tables.GetTable<NrtpvpSeasonData>().OrderByDescending(s => s.Id).Select(s => s.LevelType).FirstOrDefault(1u);
+
+        /// <summary>The level of a points total (NrtpvpLevelData of the season's level type).</summary>
+        public NrtpvpLevelData? Level(int points) =>
+            tables.GetTable<NrtpvpLevelData>().Where(l => l.Type == LevelType()).OrderBy(l => l.LowerLimitPoints)
+                .LastOrDefault(l => points >= l.LowerLimitPoints) ?? tables.GetTable<NrtpvpLevelData>().Where(l => l.Type == LevelType()).OrderBy(l => l.LowerLimitPoints).FirstOrDefault();
+
+        public NrtPvpRank Rank(uint uid, State state)
+        {
+            NrtpvpLevelData? level = Level(state.Points);
+            return new NrtPvpRank
+            {
+                Uid = uid,
+                Points = state.Points,
+                Level = level?.LevelId ?? 1,
+                SeasonAtk = new NrtPvpMatchNum { Total = state.AtkTotal, Win = state.AtkWin },
+                SeasonDef = new NrtPvpMatchNum { Total = state.DefTotal, Win = state.DefWin },
+            };
+        }
+
+        public IEnumerable<PvpDefend> Defends(State state)
+        {
+            if (state.Defends.Count == 0)
+                return [new PvpDefend { MapId = state.CurrMap }];
+            return state.Defends.Values.Select(b => PvpDefend.Parser.ParseFrom(Convert.FromBase64String(b)));
+        }
+
+        /// <summary>Five opponents for the slots of NrtpvpMatchingData: real accounts with a defence first, PvpDummyData bots for the rest.</summary>
+        public Dictionary<long, NrtPvpOpponent> Refresh(uint uid, State state)
+        {
+            NrtpvpLevelData? level = Level(state.Points);
+            NrtpvpMatchingData? matching = tables.GetTable<NrtpvpMatchingData>().FirstOrDefault(m => m.Id == (level?.LevelId ?? 1))
+                ?? tables.GetTable<NrtpvpMatchingData>().FirstOrDefault();
+            List<uint> others;
+            lock (Gate)
+                others = (store.Get<HashSet<uint>>(PoolKey) ?? []).Where(other => other != uid).ToList();
+            HashSet<uint> used = [];
+            HashSet<uint> usedBots = [];
+            state.Opponents.Clear();
+            Dictionary<long, NrtPvpOpponent> result = [];
+            for (int slot = 0; slot < 5; slot++)
+            {
+                IReadOnlyList<uint> range = matching is null ? [] : TableFields.List(matching, 2 + slot);
+                int low = state.Points - (range.Count > 0 ? (int)range[0] : 200);
+                int high = state.Points + (range.Count > 1 ? (int)range[1] : 200);
+                NrtPvpOpponent? opponent = null;
+                foreach (uint other in others.OrderBy(_ => Random.Shared.Next()))
+                {
+                    if (used.Contains(other))
+                        continue;
+                    State theirs = Load(other);
+                    if (theirs.Defends.Count == 0 || theirs.Points < low - 400 || theirs.Points > high + 400)
+                        continue;
+                    used.Add(other);
+                    PvpDefend defend = Defends(theirs).FirstOrDefault(d => d.MapId == theirs.CurrMap) ?? Defends(theirs).First();
+                    opponent = new NrtPvpOpponent
+                    {
+                        Uid = other,
+                        Base = guilds.Binary(other),
+                        Points = theirs.Points,
+                        Level = Level(theirs.Points)?.LevelId ?? 1,
+                        MapId = defend.MapId,
+                    };
+                    PvpSyncDefend sync = new() { DefendGuns = new GunAvatars() };
+                    foreach (PvpDefendLineUp line in defend.NrtPvpDefend)
+                    {
+                        sync.DefendGuns.Avatars.AddRange(line.NrtPvpLineUp.Where(g => g != 0).Select(g => new GunAvatar { Id = g, Level = 60 }));
+                        sync.DefendRobots.AddRange(line.NrtPvpRobots);
+                    }
+                    opponent.DefendGuns.Add(sync);
+                    break;
+                }
+                if (opponent is null)
+                {
+                    PvpDummyData? bot = tables.GetTable<PvpDummyData>().Where(d => !usedBots.Contains(d.Id))
+                        .OrderBy(d => Math.Abs(d.Points - (low + high) / 2)).ThenBy(_ => Random.Shared.Next()).FirstOrDefault();
+                    if (bot is null)
+                        continue;
+                    usedBots.Add(bot.Id);
+                    opponent = new NrtPvpOpponent { Points = bot.Points, Level = bot.Level, MapId = bot.MapId, DummyId = bot.Id };
+                }
+                opponent.OpponentId = state.NextOpponentId++;
+                opponent.Idx = (uint)slot;
+                result[opponent.OpponentId] = opponent;
+                state.Opponents[opponent.OpponentId] = Convert.ToBase64String(opponent.ToByteArray());
+            }
+            state.NextRefresh = GuildService.Now() + 3600;
+            return result;
+        }
+
+        public Dictionary<long, NrtPvpOpponent> Opponents(State state) =>
+            state.Opponents.ToDictionary(o => o.Key, o => NrtPvpOpponent.Parser.ParseFrom(Convert.FromBase64String(o.Value)));
+    }
+
+    public interface INrtPvpService : IGameService
+    {
+        NrtPvpService.State Load(uint uid);
+        void Save(uint uid, NrtPvpService.State state);
+        uint DefaultMap();
+        NrtpvpLevelData? Level(int points);
+        NrtPvpRank Rank(uint uid, NrtPvpService.State state);
+        IEnumerable<PvpDefend> Defends(NrtPvpService.State state);
+        Dictionary<long, NrtPvpOpponent> Refresh(uint uid, NrtPvpService.State state);
+        Dictionary<long, NrtPvpOpponent> Opponents(NrtPvpService.State state);
+    }
+}
