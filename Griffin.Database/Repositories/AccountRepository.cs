@@ -10,6 +10,8 @@ namespace Griffin.Database.Repositories
             return Db.Accounts.SingleOrDefault(a => a.Email == email);
         }
 
+        public IReadOnlyList<uint> AllUids() => Db.Accounts.OrderBy(a => a.Uid).Select(a => a.Uid).ToList();
+
         public AccountEntity? GetByUid(uint uid)
         {
             return Db.Accounts.SingleOrDefault(a => a.Uid == uid);
@@ -20,5 +22,6 @@ namespace Griffin.Database.Repositories
     {
         AccountEntity? GetByEmail(string email);
         AccountEntity? GetByUid(uint uid);
+        IReadOnlyList<uint> AllUids();
     }
 }

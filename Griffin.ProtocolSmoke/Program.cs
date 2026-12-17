@@ -2906,12 +2906,22 @@ if (scenario is "all" or "guild" or "achievements")
     var bLogin = playerB.ReadFor(TimeSpan.FromSeconds(20)).Select(p => p.Message).OfType<SC_Login>().FirstOrDefault();
     uint bUid = (uint)(bLogin?.User?.Uid ?? 0);
 
+    // R-79: the account that existed before the real guilds is in the old fixed guild "Griffin", now a real one; alone, leaving disbands it
+    main.Send(new CS_GuildInfo());
+    var r79Griffin = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_GuildInfo>().FirstOrDefault();
+    Check("regress R-79: an account from before the real guilds is in the old guild \"Griffin\", now a real guild it leads",
+        r79Griffin?.EGACCPJBFAD?.Name == "Griffin", $"guild={r79Griffin?.EGACCPJBFAD?.Name}");
+    main.Send(new CS_LeaveGuild());
+    main.ReadFor(TimeSpan.FromSeconds(2));
     main.Send(new CS_GuildInfo());
     var r78None = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_GuildInfo>().FirstOrDefault();
     string guildName = "G" + Guid.NewGuid().ToString("N")[..8];
     main.Send(new CS_CreateGuild { Name = guildName, GBJBCGBOMAC = "hola", FFFHMCINLBK = false, CPAHOGDFLFH = 1, NDIFIFKGALK = 1 });
     var r78Create = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).ToList();
     ulong guildId = r78Create.OfType<SC_CreateGuild>().FirstOrDefault()?.GuildId ?? 0;
+    Check("regress R-79: creating a guild costs its price (GuildSettingData column 7: 200 of item 1)",
+        r78Create.OfType<SC_ResourceUpdate>().Any(u => u.ResourceEx.ContainsKey(1)) || r78Create.OfType<SC_Items>().Any(),
+        string.Join(',', r78Create.Select(m => m.GetType().Name)));
     Check("regress R-78: a player without guild creates one (SC_CreateGuild with its id, SC_GuildSync tells the new guild)",
         r78None is not null && (r78None.EGACCPJBFAD is null || r78None.EGACCPJBFAD.Id == 0) && guildId != 0
             && r78Create.OfType<SC_GuildSync>().Any(g => g.GuildId == guildId && g.GuildName == guildName),
@@ -2940,6 +2950,45 @@ if (scenario is "all" or "guild" or "achievements")
             && r78Members.LLEPAHIHEBE.Any(m => m.Uid == bUid && m.DAGBCMOABEA == BLPACHOMKPJ.JobNormal)
             && r78BInfo?.EGACCPJBFAD?.Id == guildId && r78BInfo.EGACCPJBFAD.ENPCEGHDOGP == 2,
         $"sync={r78BSync?.GuildId} members={r78Members?.LLEPAHIHEBE.Count} bInfo={r78BInfo?.EGACCPJBFAD?.Id}");
+
+    // R-79: the daily supply, opened by a member: one reward tier, items, and the 班组声望 becomes guild experience
+    main.Send(new CS_GetGuildSupplyList());
+    var r79Supplies = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_GetGuildSupplyList>().FirstOrDefault();
+    var daily = r79Supplies?.GIFBPKDGGIP.FirstOrDefault(x => x.StcId / 1000 == 801);
+    main.Send(new CS_GainSupply { HBJDLKNJMCE = daily?.Id ?? 0 });
+    var r79Gain = main.ReadFor(TimeSpan.FromSeconds(4)).Select(p => p.Message).ToList();
+    main.Send(new CS_GainSupply { HBJDLKNJMCE = daily?.Id ?? 0 });
+    var r79Again = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_GainSupply>().FirstOrDefault();
+    main.Send(new CS_GuildInfo());
+    var r79Info = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_GuildInfo>().FirstOrDefault();
+    Check("regress R-79: the guild has its daily supply; opening it gives one tier and its items once, and guild experience",
+        daily is not null && r79Gain.OfType<SC_GainSupply>().Any(g => g.JOKLGHEGECD.Any(x => x.HBJDLKNJMCE == daily.Id && x.RewardLevel is >= 1 and <= 3))
+            && r79Again?.JOKLGHEGECD.Count == 0 && r79Info?.EGACCPJBFAD?.Exp > 0,
+        $"daily={daily?.StcId} gain={string.Join(',', r79Gain.Select(m => m.GetType().Name))} again={r79Again?.JOKLGHEGECD.Count} exp={r79Info?.EGACCPJBFAD?.Exp}");
+
+    // R-79: the leadership goes to a manager (CS_ChangeLeader) and back; the activity log names the players
+    main.Send(new CS_SetGuildJob { PHHIPKJNOAP = bUid, DAGBCMOABEA = BLPACHOMKPJ.JobManager });
+    main.ReadFor(TimeSpan.FromSeconds(2));
+    main.Send(new CS_ChangeLeader { ENNGLKNAAOI = bUid });
+    var r79Change = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).ToList();
+    playerB.ReadFor(TimeSpan.FromSeconds(1));
+    playerB.Send(new CS_GuildMemberList());
+    var r79Members = playerB.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_GuildMemberList>().FirstOrDefault();
+    playerB.Send(new CS_ChangeLeader { ENNGLKNAAOI = bUid == 0 ? 0 : (ulong)(r79Members?.LLEPAHIHEBE.FirstOrDefault(m => m.Uid != bUid)?.Uid ?? 0) });
+    playerB.ReadFor(TimeSpan.FromSeconds(2));
+    Check("regress R-79: the leader hands the guild to a manager (CS_ChangeLeader) and the new leader can hand it back",
+        r79Change.OfType<SC_ChangeLeader>().Any() && r79Members?.LLEPAHIHEBE.Any(m => m.Uid == bUid && m.DAGBCMOABEA == BLPACHOMKPJ.JobLeader) == true,
+        $"change={string.Join(',', r79Change.Select(m => m.GetType().Name))}");
+    main.ReadFor(TimeSpan.FromSeconds(1));
+    main.Send(new CS_GetGuildTrends());
+    var r79Trends = main.ReadFor(TimeSpan.FromSeconds(3)).FirstOrDefault(p => p.RawMsgId == 21960);
+    string r79Text = r79Trends is null ? "" : System.Text.Encoding.UTF8.GetString(r79Trends.RawIMessageData);
+    Check("regress R-79: the activity log lists the creation with the guild's name (4.0.5171 text parameters)",
+        r79Text.Contains(guildName), $"bytes={r79Trends?.RawIMessageData.Length}");
+    main.Send(new CS_GetGuildScoreRank { Num = 50 });
+    var r79Rank = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_GetGuildScoreRank>().FirstOrDefault();
+    Check("regress R-79: the guild ranking lists the guild and marks the player's own",
+        r79Rank?.LNJJNHKMCAE?.Id == guildId && r79Rank.ODBPJJNLGCH.Any(r => r.Id == guildId && r.OALPNKOAGHO), $"mine={r79Rank?.LNJJNHKMCAE?.Id}");
 
     main.Send(new CS_KickGuildMember { EMNOOJHHNKB = bUid });
     main.ReadFor(TimeSpan.FromSeconds(2));

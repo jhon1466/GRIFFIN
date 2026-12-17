@@ -42,17 +42,77 @@ namespace Griffin.GameServer.Services
             public long CreatedAt { get; set; }
             public Dictionary<uint, Member> Members { get; set; } = [];
             public Dictionary<uint, long> Applies { get; set; } = [];
+            public List<Trend> Trends { get; set; } = [];
+            public List<Supply> Supplies { get; set; } = [];
+            public ulong NextSupply { get; set; } = 1;
+            public string LastDaily { get; set; } = string.Empty;
+            /// <summary>Members who already triggered today's task supply (one per member and day).</summary>
+            public Dictionary<uint, string> TaskSupplyDay { get; set; } = [];
 
             public uint Leader => Members.FirstOrDefault(m => m.Value.Job == (int)BLPACHOMKPJ.JobLeader).Key;
+        }
+
+        /// <summary>One line of the guild's activity log (GuildTrendsData: 1 created, 2 renamed, 3 joined, 4 left, 5 kicked, 6/7 manager, 8 task supply, 9 new leader).</summary>
+        public sealed class Trend
+        {
+            public uint Stc { get; set; }
+            public List<string> Args { get; set; } = [];
+            public long Time { get; set; }
+        }
+
+        public sealed class Claim
+        {
+            public uint Tier { get; set; }
+            public long Time { get; set; }
+        }
+
+        /// <summary>A supply package of the guild (GuildSupplyCData): every member opens it once and gets one of its three reward tiers.</summary>
+        public sealed class Supply
+        {
+            public ulong Id { get; set; }
+            public uint Stc { get; set; }
+            public long CreatedAt { get; set; }
+            public long Expire { get; set; }
+            public uint Trigger { get; set; }
+            public Dictionary<uint, Claim> Claims { get; set; } = [];
         }
 
         private sealed class Data
         {
             public ulong NextId { get; set; } = 100001;
             public Dictionary<ulong, Guild> Guilds { get; set; } = [];
+            public bool GriffinMigrated { get; set; }
         }
 
-        private Data Load() => store.Get<Data>(Key) ?? new Data();
+        private Data Load()
+        {
+            Data data = store.Get<Data>(Key) ?? new Data();
+            if (!data.GriffinMigrated)
+                MigrateGriffin(data);
+            return data;
+        }
+
+        /// <summary>
+        /// Every account used to be shown in one fixed guild "Griffin" (id 123123). The first time the real guilds load, that guild is created for
+        /// real with the accounts that existed, the oldest one as leader, up to the members its level allows; the others can join it (it approves
+        /// by itself). Saved at once so it happens only once.
+        /// </summary>
+        private void MigrateGriffin(Data data)
+        {
+            data.GriffinMigrated = true;
+            List<uint> existing = accounts.AllUids().Where(uid => !data.Guilds.Values.Any(g => g.Members.ContainsKey(uid))).ToList();
+            if (existing.Count > 0 && !data.Guilds.Values.Any(g => g.Name.Equals("Griffin", StringComparison.OrdinalIgnoreCase)))
+            {
+                long now = Now();
+                Guild guild = new() { Id = data.NextId++, Name = "Griffin", Declaration = "griffin", FlagBg = 3, FlagMark = 4, Tags = [3, 4, 10], CreatedAt = now };
+                uint cap = MaxMembers(guild);
+                foreach (uint uid in existing.Take((int)cap))
+                    guild.Members[uid] = new Member { Job = guild.Members.Count == 0 ? (int)BLPACHOMKPJ.JobLeader : (int)BLPACHOMKPJ.JobNormal, JoinedAt = now };
+                AddTrend(guild, 1, Name(guild.Leader), guild.Name);
+                data.Guilds[guild.Id] = guild;
+            }
+            store.Set(Key, data);
+        }
 
         /// <summary>Reads and changes the guilds under the lock; the change is saved when <paramref name="change"/> returns true.</summary>
         public T Edit<T>(Func<Dictionary<ulong, Guild>, Func<ulong>, (bool Save, T Result)> change)
@@ -92,12 +152,86 @@ namespace Griffin.GameServer.Services
         private uint LevelColumn(Guild guild, int column, uint fallback)
         {
             foreach (GuildLevelData row in tables.GetTable<GuildLevelData>())
-                if (row.Level == guild.Level && TableFields.U(row, column) is var value and not 0)
+                if (row.Id == guild.Level && TableFields.U(row, column) is var value and not 0)
                     return value;
             return fallback;
         }
 
         public static long Now() => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+
+        /// <summary>The day of the daily reset (05:00 server time, like the daily quests).</summary>
+        public static string Today() => DateTime.Now.AddHours(-5).ToString("yyyy-MM-dd");
+
+        public string Name(uint uid)
+        {
+            string name = profiles.Get(uid).Name;
+            return string.IsNullOrWhiteSpace(name) ? "griffin" : name;
+        }
+
+        public static void AddTrend(Guild guild, uint stc, params string[] args)
+        {
+            guild.Trends.Add(new Trend { Stc = stc, Args = [.. args], Time = Now() });
+            if (guild.Trends.Count > 100)
+                guild.Trends.RemoveRange(0, guild.Trends.Count - 100);
+        }
+
+        /// <summary>
+        /// Adds guild experience (the 班组声望 item 800001 the members get from supplies). <c>GuildLevelData</c> is a ladder: row id = the guild's
+        /// level stage, column 3 = experience needed to reach it, column 2 = the level shown.
+        /// </summary>
+        public void AddExp(Guild guild, uint amount)
+        {
+            guild.Exp += amount;
+            List<GuildLevelData> ladder = tables.GetTable<GuildLevelData>().OrderBy(r => r.Id).ToList();
+            while (ladder.FirstOrDefault(r => r.Id == guild.Level + 1) is { } next && guild.Exp >= TableFields.U(next, 3))
+                guild.Level = next.Id;
+        }
+
+        public GuildSupplyCData? SupplyRow(uint stc) => tables.GetTable<GuildSupplyCData>().FirstOrDefault(r => r.Id == stc);
+
+        private Supply NewSupply(Guild guild, uint stc, uint trigger)
+        {
+            GuildSupplyCData? row = SupplyRow(stc);
+            uint days = row is null ? 1 : Math.Max(1, TableFields.U(row, 8));
+            long now = Now();
+            Supply supply = new() { Id = guild.NextSupply++, Stc = stc, CreatedAt = now, Expire = now + days * 86400, Trigger = trigger };
+            guild.Supplies.Add(supply);
+            guild.Supplies.RemoveAll(s => s.Expire < now - 86400);
+            return supply;
+        }
+
+        /// <summary>The daily supply of the guild's level (GuildLevelData column 6), once per day: the official server sends it every morning.</summary>
+        public bool EnsureDaily(Guild guild)
+        {
+            string today = Today();
+            if (guild.LastDaily == today)
+                return false;
+            guild.LastDaily = today;
+            uint stc = tables.GetTable<GuildLevelData>().FirstOrDefault(r => r.Id == guild.Level) is { } row ? TableFields.U(row, 6) : 801001;
+            if (SupplyRow(stc) is not null)
+                NewSupply(guild, stc, 0);
+            return true;
+        }
+
+        /// <summary>A member finished the daily tasks (要务): the guild gets a task supply (802xxx, same step as the daily one) and the log says who.</summary>
+        public void TaskSupply(uint uid)
+        {
+            Edit<bool>((all, _) =>
+            {
+                Guild? guild = all.Values.FirstOrDefault(g => g.Members.ContainsKey(uid));
+                string today = Today();
+                if (guild is null || guild.TaskSupplyDay.GetValueOrDefault(uid) == today)
+                    return (false, false);
+                guild.TaskSupplyDay[uid] = today;
+                uint daily = tables.GetTable<GuildLevelData>().FirstOrDefault(r => r.Id == guild.Level) is { } row ? TableFields.U(row, 6) : 801001;
+                uint stc = 802000 + daily % 1000;
+                if (SupplyRow(stc) is null)
+                    stc = 802001;
+                NewSupply(guild, stc, uid);
+                AddTrend(guild, 8, Name(uid));
+                return (true, true);
+            });
+        }
 
         public bool Online(uint uid) => connections.Connections.Any(c => c.Account?.Uid == uid);
 
@@ -199,5 +333,10 @@ namespace Griffin.GameServer.Services
         OJHDHMDKIEK Info(GuildService.Guild guild);
         DEJFJJEOHHB Brief(GuildService.Guild guild);
         void Sync(uint uid);
+        string Name(uint uid);
+        void AddExp(GuildService.Guild guild, uint amount);
+        GuildSupplyCData? SupplyRow(uint stc);
+        bool EnsureDaily(GuildService.Guild guild);
+        void TaskSupply(uint uid);
     }
 }

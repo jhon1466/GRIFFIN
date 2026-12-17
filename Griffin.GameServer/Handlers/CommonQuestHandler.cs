@@ -29,7 +29,8 @@ namespace Griffin.GameServer.Handlers
         IBeginnerLevelService beginnerLevel,
         ICommanderLevelService commanderLevel,
         INewbeeQuestService newbee,
-        IGuideQuestService guideQuests) : CommonQuestHandlerBase
+        IGuideQuestService guideQuests,
+        IGuildService guilds) : CommonQuestHandlerBase
     {
         /// <summary>The daily activity points (DailyQuestData rewards 8000:20/8000:10): the client fills the chest bar from this balance.</summary>
         internal const uint DailyPointsItem = 8000;
@@ -324,6 +325,9 @@ namespace Griffin.GameServer.Handlers
                 foreach (uint id in granted)
                     state.ClaimedPhases.Add(id);
                 SaveState(uid, state);
+                // the last chest of the daily tasks (要务) done: the member's guild gets its task supply (GuildSupplyCData 802xxx, R-79)
+                if (configuredPhases.Count > 0 && granted.Contains(configuredPhases.MaxBy(p => p.Value).Key))
+                    guilds.TaskSupply(uid);
                 drops.Finish(messages);
                 messages.Add(new SC_CommonQuestTakePhaseReward
                 {

@@ -92,7 +92,7 @@ namespace Griffin.GameServer.Services
             return [Convert.ToUInt64(value)];
         }
 
-        private static object? Value(IMessage row, int number) =>
+        public static object? Value(IMessage row, int number) =>
             row.Descriptor.FindFieldByNumber(number)?.Accessor.GetValue(row);
     }
 }

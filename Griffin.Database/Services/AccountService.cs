@@ -9,6 +9,8 @@ namespace Griffin.Database.Services
         AccountEntity? GetByEmail(string email);
         AccountEntity CreateAccount(string email, string passwordHash, bool isGuest, DateTime nowUtc);
         void UpdateLastLogin(AccountEntity account, DateTime nowUtc);
+        /// <summary>Every account uid, oldest first.</summary>
+        IReadOnlyList<uint> AllUids();
     }
 
     public sealed class AccountService(IAccountRepository accountRepository) : IAccountService
@@ -17,6 +19,8 @@ namespace Griffin.Database.Services
         {
             return accountRepository.GetByUid(accountUid);
         }
+
+        public IReadOnlyList<uint> AllUids() => accountRepository.AllUids();
 
         public AccountEntity? GetByEmail(string email)
         {
