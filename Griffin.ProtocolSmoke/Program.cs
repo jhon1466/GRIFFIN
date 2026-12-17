@@ -2995,6 +2995,29 @@ if (scenario is "all" or "guild" or "achievements")
             && r80Records?.GHMFCOBBGCF.Any(r => r.Record.Score == 3000) == true,
         $"claim={r80Claim?.ILDJDPKPOFE.Count} twice={r80Twice?.ILDJDPKPOFE.Count} guild={r80GuildClaim?.ILDJDPKPOFE.Count} records={r80Records?.GHMFCOBBGCF.Count}");
 
+    // R-81: the guild war 拓界征途 (V2): the running season and phase, and the force the leader picks in the 邀约期 (phase x0001), refused later
+    main.Send(new CS_GuildWarChooseInfoV2());
+    var r81Info = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_GuildWarChooseInfoV2>().FirstOrDefault();
+    uint r81Force = r81Info?.MPBPMJOCFFM.Keys.OrderBy(k => k).FirstOrDefault() ?? 0;
+    main.Send(new CS_GuildWarChooseUpdateV2 { EPCCANNLACO = r81Info?.EPCCANNLACO ?? 0, AELCJIDJPCB = r81Force });
+    var r81Choose = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).ToList();
+    var r81BPush = playerB.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_GuildWarChooseUpdateV2>().FirstOrDefault();
+    main.Send(new CS_GuildWarChooseInfoV2());
+    var r81After = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_GuildWarChooseInfoV2>().FirstOrDefault();
+    bool r81Invite = r81Info is not null && r81Info.PhaseId % 100 == 1;
+    Check("regress R-81: the guild war season, phase and forces; the leader picks a force in the 邀约期 (members told), refused in other phases",
+        r81Info?.EPCCANNLACO > 0 && r81Info.PhaseId > 0 && r81Force != 0
+            && (r81Invite
+                ? r81Choose.OfType<SC_GuildWarChooseUpdateV2>().Any(u => u.AELCJIDJPCB == r81Force) && r81BPush?.AELCJIDJPCB == r81Force
+                    && r81After?.AELCJIDJPCB == r81Force && r81After.MPBPMJOCFFM[r81Force].Num == 1
+                : !r81Choose.OfType<SC_GuildWarChooseUpdateV2>().Any() && r81After?.AELCJIDJPCB == 0),
+        $"plan={r81Info?.EPCCANNLACO} phase={r81Info?.PhaseId} forces={r81Info?.MPBPMJOCFFM.Count} chose={r81After?.AELCJIDJPCB} got={string.Join(',', r81Choose.Select(m => m.GetType().Name))}");
+    main.Send(new CS_GuildWarReadStoryV2 { LGNOAHMHJHH = { 7 } });
+    main.ReadFor(TimeSpan.FromSeconds(2));
+    main.Send(new CS_GuildWarStoryV2());
+    var r81Story = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_GuildWarStoryV2>().FirstOrDefault();
+    Check("regress R-81: a guild-war story read stays read", r81Story?.LGNOAHMHJHH.ContainsKey(7) == true);
+
     // R-79: the leadership goes to a manager (CS_ChangeLeader) and back; the activity log names the players
     main.Send(new CS_SetGuildJob { PHHIPKJNOAP = bUid, DAGBCMOABEA = BLPACHOMKPJ.JobManager });
     main.ReadFor(TimeSpan.FromSeconds(2));

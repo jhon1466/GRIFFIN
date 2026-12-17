@@ -52,6 +52,8 @@ namespace Griffin.GameServer.Services
             public ulong BattleScore { get; set; }
             public Dictionary<uint, GuildBattleService.MemberBattle> BattleMembers { get; set; } = [];
             public List<GuildBattleService.Record> BattleRecords { get; set; } = [];
+            /// <summary>The force chosen for each guild-war season (plan id).</summary>
+            public Dictionary<uint, WarChoice> WarForce { get; set; } = [];
 
             public uint Leader => Members.FirstOrDefault(m => m.Value.Job == (int)BLPACHOMKPJ.JobLeader).Key;
         }
@@ -61,6 +63,13 @@ namespace Griffin.GameServer.Services
         {
             public uint Stc { get; set; }
             public List<string> Args { get; set; } = [];
+            public long Time { get; set; }
+        }
+
+        public sealed class WarChoice
+        {
+            public uint Force { get; set; }
+            public uint Uid { get; set; }
             public long Time { get; set; }
         }
 
