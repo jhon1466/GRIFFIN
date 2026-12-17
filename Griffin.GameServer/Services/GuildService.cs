@@ -48,6 +48,10 @@ namespace Griffin.GameServer.Services
             public string LastDaily { get; set; } = string.Empty;
             /// <summary>Members who already triggered today's task supply (one per member and day).</summary>
             public Dictionary<uint, string> TaskSupplyDay { get; set; } = [];
+            public uint BattleSeason { get; set; }
+            public ulong BattleScore { get; set; }
+            public Dictionary<uint, GuildBattleService.MemberBattle> BattleMembers { get; set; } = [];
+            public List<GuildBattleService.Record> BattleRecords { get; set; } = [];
 
             public uint Leader => Members.FirstOrDefault(m => m.Value.Job == (int)BLPACHOMKPJ.JobLeader).Key;
         }
@@ -188,6 +192,8 @@ namespace Griffin.GameServer.Services
         }
 
         public GuildSupplyCData? SupplyRow(uint stc) => tables.GetTable<GuildSupplyCData>().FirstOrDefault(r => r.Id == stc);
+
+        public void AddSupply(Guild guild, uint stc, uint trigger) => NewSupply(guild, stc, trigger);
 
         private Supply NewSupply(Guild guild, uint stc, uint trigger)
         {
@@ -338,5 +344,6 @@ namespace Griffin.GameServer.Services
         GuildSupplyCData? SupplyRow(uint stc);
         bool EnsureDaily(GuildService.Guild guild);
         void TaskSupply(uint uid);
+        void AddSupply(GuildService.Guild guild, uint stc, uint trigger);
     }
 }

@@ -2966,6 +2966,35 @@ if (scenario is "all" or "guild" or "achievements")
             && r79Again?.JOKLGHEGECD.Count == 0 && r79Info?.EGACCPJBFAD?.Exp > 0,
         $"daily={daily?.StcId} gain={string.Join(',', r79Gain.Select(m => m.GetType().Name))} again={r79Again?.JOKLGHEGECD.Count} exp={r79Info?.EGACCPJBFAD?.Exp}");
 
+    // R-80: a battle of the guild battle (尘烟前线): mission info, a battle chance, the score goes to the member and the guild, score rewards once
+    main.Send(new CS_GetGuildBattleMissionInfo());
+    var r80Info = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_GetGuildBattleMissionInfo>().FirstOrDefault();
+    main.Send(new CS_StageStart { StcStageId = 80011, Other = new StageOther { Guild = new Loot { JGAFCKGBLCM = 10001 } } });
+    var r80Start = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).ToList();
+    main.Send(new CS_StageResult { BattleResult = BattleResult.Win, Count = 1, StageProgress = new StageProgress { Points = 3000 } });
+    var r80Result = new List<Google.Protobuf.IMessage>();
+    for (DateTime r80End = DateTime.UtcNow.AddSeconds(10); DateTime.UtcNow < r80End && !r80Result.OfType<SC_StageResult>().Any();)
+        r80Result.AddRange(main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message));
+    main.Send(new CS_GetGuildBattleMissionInfo());
+    var r80After = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_GetGuildBattleMissionInfo>().FirstOrDefault();
+    var r80Loot = r80Result.OfType<SC_StageResult>().FirstOrDefault()?.StageOther?.Guild;
+    Check("regress R-80: a guild-battle mission scores for the member and the guild (result StageOther.guild, mission info)",
+        r80Info?.SeasonId > 0 && r80Start.OfType<SC_StageStart>().Any() && r80Loot?.LINAMHCCBPL == 3000 && r80Loot.JGAFCKGBLCM == 10001
+            && r80After?.LOBPPGFMEDH == 3000 && r80After.DPLLIJABLHM == 3000,
+        $"season={r80Info?.SeasonId} start={string.Join(',', r80Start.Select(m => m.GetType().Name))} loot={r80Loot?.LINAMHCCBPL} after={r80After?.LOBPPGFMEDH}/{r80After?.DPLLIJABLHM}");
+    main.Send(new CS_GainIndividualScoreReward { Id = 1 });
+    var r80Claim = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_GainIndividualScoreReward>().FirstOrDefault();
+    main.Send(new CS_GainIndividualScoreReward { Id = 1 });
+    var r80Twice = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_GainIndividualScoreReward>().FirstOrDefault();
+    main.Send(new CS_GainGuildScoreReward { Id = 1 });
+    var r80GuildClaim = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_GainGuildScoreReward>().FirstOrDefault();
+    main.Send(new CS_GetGuildBattleRecord());
+    var r80Records = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_GetGuildBattleRecord>().FirstOrDefault();
+    Check("regress R-80: a reached individual reward is claimed once, an unreached guild reward is not, and the battle is in the record",
+        r80Claim?.ILDJDPKPOFE.Contains(1u) == true && r80Twice?.ILDJDPKPOFE.Count == 0 && r80GuildClaim?.ILDJDPKPOFE.Count == 0
+            && r80Records?.GHMFCOBBGCF.Any(r => r.Record.Score == 3000) == true,
+        $"claim={r80Claim?.ILDJDPKPOFE.Count} twice={r80Twice?.ILDJDPKPOFE.Count} guild={r80GuildClaim?.ILDJDPKPOFE.Count} records={r80Records?.GHMFCOBBGCF.Count}");
+
     // R-79: the leadership goes to a manager (CS_ChangeLeader) and back; the activity log names the players
     main.Send(new CS_SetGuildJob { PHHIPKJNOAP = bUid, DAGBCMOABEA = BLPACHOMKPJ.JobManager });
     main.ReadFor(TimeSpan.FromSeconds(2));

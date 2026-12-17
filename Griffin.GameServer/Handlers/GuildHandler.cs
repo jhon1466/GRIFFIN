@@ -14,7 +14,7 @@ namespace Griffin.GameServer.Handlers
     /// another player is pushed to them when they are online (<c>SC_GuildSync</c>, <c>SC_GuildKick</c>).
     /// </summary>
     public sealed class GuildHandler(IGuildService guilds, IPlayerLevelService playerLevel, IItemUseService items, IRewardService rewards,
-        ITableService tables) : GuildHandlerBase
+        ITableService tables, IGuildBattleService battle) : GuildHandlerBase
     {
         private const int Leader = (int)BLPACHOMKPJ.JobLeader;
         private const int Manager = (int)BLPACHOMKPJ.JobManager;
@@ -709,9 +709,115 @@ namespace Griffin.GameServer.Handlers
             return cost;
         }
 
-        public override void HandleGetGuildBattleMissionInfo(CS_GetGuildBattleMissionInfo request, Connection connection) =>
-            // guild-war missions need a season that this server does not run yet
-            connection.Send(new SC_GetGuildBattleMissionInfo());
+        public override void HandleGetGuildBattleMissionInfo(CS_GetGuildBattleMissionInfo request, Connection connection)
+        {
+            if (connection.Account is null)
+            {
+                connection.Send(new SC_GetGuildBattleMissionInfo());
+                return;
+            }
+            List<Google.Protobuf.IMessage> push = [];
+            battle.DailyTickets(connection.Account.Uid, push);
+            foreach (Google.Protobuf.IMessage message in push)
+                connection.Send(message);
+            connection.Send(battle.Info(connection.Account.Uid));
+        }
+
+        public override void HandleGainGuildScoreReward(CS_GainGuildScoreReward request, Connection connection)
+        {
+            if (connection.Account is null)
+                return;
+            List<Google.Protobuf.IMessage> push = [];
+            List<uint> claimed;
+            using (RewardDrops drops = RewardDrops.Begin())
+            {
+                claimed = battle.Claim(connection.Account.Uid, request.Id, request.Id == 0, guildReward: true, push);
+                drops.Finish(push);
+            }
+            connection.Send(new SC_GainGuildScoreReward { ILDJDPKPOFE = { claimed } });
+            foreach (Google.Protobuf.IMessage message in push)
+                connection.Send(message);
+        }
+
+        public void GainIndividualScoreReward(CS_GainIndividualScoreReward request, Connection connection)
+        {
+            if (connection.Account is null)
+                return;
+            List<Google.Protobuf.IMessage> push = [];
+            List<uint> claimed;
+            using (RewardDrops drops = RewardDrops.Begin())
+            {
+                claimed = battle.Claim(connection.Account.Uid, request.Id, request.JMCPOOICGIF, guildReward: false, push);
+                drops.Finish(push);
+            }
+            connection.Send(new SC_GainIndividualScoreReward { ILDJDPKPOFE = { claimed } });
+            foreach (Google.Protobuf.IMessage message in push)
+                connection.Send(message);
+        }
+
+        public override void HandleBuyGuildBattleTicket(CS_BuyGuildBattleTicket request, Connection connection)
+        {
+            if (connection.Account is null)
+                return;
+            List<Google.Protobuf.IMessage> push = [];
+            if (!battle.BuyTicket(connection.Account.Uid, push))
+            {
+                connection.Refuse(MsgId.MsgCsBuyGuildBattleTicket, HNINDAOJCKP.ItemNotEnough);
+                return;
+            }
+            foreach (Google.Protobuf.IMessage message in push)
+                connection.Send(message);
+            connection.Send(new SC_BuyGuildBattleTicket());
+        }
+
+        /// <summary>The battles of the guild's members this season (who, which mission, score, team).</summary>
+        public override void HandleGetGuildBattleRecord(CS_GetGuildBattleRecord request, Connection connection)
+        {
+            SC_GetGuildBattleRecord reply = new();
+            if (connection.Account is not null)
+                foreach (GuildBattleService.Record record in Enumerable.Reverse(battle.Records(connection.Account.Uid)).Take(100))
+                {
+                    FPEFFEHNIMG line = new()
+                    {
+                        BattleId = record.Id, JGAFCKGBLCM = record.Mission, Score = record.Score, BuffId = record.Buff, NNLFNANMFLF = record.Time,
+                        Uid = record.Uid, SeasonId = record.Season,
+                    };
+                    line.NDKGOAHEAMJ.AddRange(record.Guns.Select(gun => new SkillTarget { Id = gun, Level = 1 }));
+                    reply.GHMFCOBBGCF.Add(new EOBFAJFICFN { PBJAABKNKAP = guilds.Binary(record.Uid), Record = line });
+                }
+            connection.Send(reply);
+        }
+
+        /// <summary>The ranking of the guild's members by their score of the season (the guild-boss ranking of the mode).</summary>
+        public override void HandleGetGuildRecommendRankList(CS_GetGuildRecommendRankList request, Connection connection)
+        {
+            SC_GetGuildRecommendRankList reply = new() { MMHJJHLFCPA = request.MMHJJHLFCPA, LLJNHLLCBIP = request.LLJNHLLCBIP, Type = request.Type };
+            if (connection.Account is not null)
+            {
+                uint uid = connection.Account.Uid;
+                var scores = battle.MemberScores(uid);
+                for (int i = 0; i < scores.Count; i++)
+                {
+                    NFJNKLAHGIK row = new()
+                    {
+                        User = new KKHILOMKNHJ { Uid = scores[i].Uid, Data = Google.Protobuf.MessageExtensions.ToByteString(guilds.BuildUser(scores[i].Uid)) },
+                        Rank = (uint)i + 1,
+                        Point = (uint)Math.Min(scores[i].Score, uint.MaxValue),
+                    };
+                    reply.DNPAFOIANGG.Add(row);
+                    if (scores[i].Uid == uid)
+                        reply.GCLDHPJODII = row;
+                }
+                reply.EDNJOLMGLJD = (uint)scores.Count;
+            }
+            connection.Send(reply);
+        }
+
+        public override void HandleGetGuildRankGunDetailList(CS_GetGuildRankGunDetailList request, Connection connection)
+        {
+            SC_GetGuildRankGunDetailList reply = new() { ECLJJKFNJON = request.ECLJJKFNJON };
+            connection.Send(reply);
+        }
 
         /// <summary>The ranking of the server's guilds by experience (their 班组声望), with the player's own guild apart.</summary>
         public override void HandleGetGuildScoreRank(CS_GetGuildScoreRank request, Connection connection)
@@ -746,4 +852,6 @@ namespace Griffin.GameServer.Handlers
     {
         public override void HandleGainSupply(CS_GainSupply request, Connection connection) => guild.GainSupply(request, connection);
     }
+
+    /// <summary>CS_GainIndividualScoreReward is generated in the reward handler group (implemented by RewardHandler): see RewardHandler.</summary>
 }

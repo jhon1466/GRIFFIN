@@ -23,7 +23,8 @@ namespace Griffin.GameServer.Handlers
         IDailyQuestProgressService questProgress,
         IRougeService rouge,
         ISimCombatWeekService week,
-        StageResultHandler results) : StageHandlerBase
+        StageResultHandler results,
+        IGuildBattleService guildBattle) : StageHandlerBase
     {
         public override void HandleStageUsableGuns(CS_StageUsableGuns request, Connection connection)
         {
@@ -213,6 +214,18 @@ namespace Griffin.GameServer.Handlers
             {
                 connection.Refuse(MsgId.MsgCsStageStart, weekError);
                 return;
+            }
+
+            // a mission of the guild battle (尘烟前线, R-80): in a guild, with a battle chance
+            {
+                List<Google.Protobuf.IMessage> guildPush = [];
+                if (guildBattle.Begin(connection.Account.Uid, stage.Id, guildPush) is { } guildError)
+                {
+                    connection.Refuse(MsgId.MsgCsStageStart, guildError);
+                    return;
+                }
+                foreach (Google.Protobuf.IMessage message in guildPush)
+                    connection.Send(message);
             }
 
             // a heroic chapter battle (英雄模式): the client names the level the enemies scale to in

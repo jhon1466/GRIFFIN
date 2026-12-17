@@ -26,7 +26,8 @@ namespace Griffin.GameServer.Handlers
         IRouge2Service rouge2,
         IEventTaskService eventTasks,
         INewbeeQuestService newbee,
-        ISystemUnlockService systemUnlocks) : StageResultHandlerBase
+        ISystemUnlockService systemUnlocks,
+        IGuildBattleService guildBattle) : StageResultHandlerBase
     {
         /// <summary>
         /// Winning the together-battle of an affection event (<c>LoveEventData</c> type 2, levels 5 to 7) completes it: the level rises and the
@@ -185,6 +186,12 @@ namespace Griffin.GameServer.Handlers
             if (pending is { Weekly: true })
             {
                 ResolveWeekly(connection, uid, pending, stage, battleResult, stageProgress);
+                return;
+            }
+
+            if (guildBattle.MissionOfStage(stage.Id) is not null)
+            {
+                ResolveGuildBattle(connection, uid, pending!, stage, battleResult, stageProgress);
                 return;
             }
 
@@ -414,6 +421,33 @@ namespace Griffin.GameServer.Handlers
         /// The end of a battle of the weekly mode 要塞伯爵 (A-131): a win scores the squad and moves the attempt to the next one; like the 遗珍回收 stages the stage keeps no
         /// stage record, first-clear reward or daily-quest progress. The score is told with the push of the mode after the result.
         /// </summary>
+        /// <summary>The end of a guild-battle mission (R-80): its score goes to the member and the guild; the result screen reads it from StageOther.guild.</summary>
+        private void ResolveGuildBattle(Connection connection, uint uid, StageHandler.PendingStage pending, StageData stage, BattleResult battleResult, StageProgress? stageProgress)
+        {
+            Loot? start = null;
+            if (pending.StartOther is { } startOther)
+                try { start = StageOther.Parser.ParseFrom(Convert.FromBase64String(startOther)).Guild; } catch (Google.Protobuf.InvalidProtocolBufferException) { }
+            uint score = battleResult == BattleResult.Win || stageProgress is not null ? SimCombatWeekService.PhaseFacts.FromProgress(stageProgress).Score : 0;
+            List<uint> guns = stageProgress?.Guns.Select(g => g.Id).Where(id => id != 0).Distinct().ToList() ?? [];
+            var push = new List<Google.Protobuf.IMessage>();
+            Loot? loot;
+            using (RewardDrops drops = RewardDrops.Begin())
+            {
+                loot = guildBattle.End(uid, stage.Id, start?.JGAFCKGBLCM ?? 0, start?.BuffId ?? 0, score, guns, push);
+                drops.Finish(push);
+            }
+            connection.Send(new SC_StageResult
+            {
+                StageId = stage.Id,
+                BattleResult = battleResult,
+                StageOther = new StageOther { Guild = loot ?? new Loot() },
+            });
+            foreach (Google.Protobuf.IMessage message in push)
+                connection.Send(message);
+            accountState.Set<StageHandler.PendingStage?>(uid, "stage.pending", null);
+            Log.Information("Guild battle: account {Uid} {Result} stage {Stage}: score {Score}.", uid, battleResult, stage.Id, loot?.LINAMHCCBPL ?? 0);
+        }
+
         private void ResolveWeekly(Connection connection, uint uid, StageHandler.PendingStage pending, StageData stage, BattleResult battleResult, StageProgress? stageProgress)
         {
             bool won = battleResult == BattleResult.Win;
