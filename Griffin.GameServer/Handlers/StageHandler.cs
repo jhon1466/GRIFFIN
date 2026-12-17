@@ -24,7 +24,8 @@ namespace Griffin.GameServer.Handlers
         IRougeService rouge,
         ISimCombatWeekService week,
         StageResultHandler results,
-        IGuildBattleService guildBattle) : StageHandlerBase
+        IGuildBattleService guildBattle,
+        INrtPvpService nrtPvp) : StageHandlerBase
     {
         public override void HandleStageUsableGuns(CS_StageUsableGuns request, Connection connection)
         {
@@ -279,7 +280,8 @@ namespace Griffin.GameServer.Handlers
                 // the dolls fielded in a battle of the run are remembered for the next one (A-141)
                 accountState.Set(connection.Account.Uid, $"rouge.lineup.{pending.RougePlan}", new SavedLineup(request.Guns.OrderBy(p => p.Key).Select(p => p.Value).ToList(), request.ActionSequence.ToList()));
             StageBattle battle = CreateBattle(stage, pending!.IsAuto, request.Guns, connection,
-                pending.BattleId, pending.RandomSeed, pending.TogetherGun, pending.RougePlan, request.KOJIOLCLCPO, heroLevel: pending.HeroLevel);
+                pending.BattleId, pending.RandomSeed, pending.TogetherGun, pending.RougePlan, request.KOJIOLCLCPO, heroLevel: pending.HeroLevel,
+                enemyUnits: pending.PvpOpponent != 0 ? PvpEnemyUnits(connection.Account.Uid, stage, pending.PvpOpponent) : null);
             if (pending.BattleId == 0 || pending.RandomSeed == 0)
             {
                 // Migrate an in-flight battle created by an older server build without
@@ -313,7 +315,7 @@ namespace Griffin.GameServer.Handlers
         private StageBattle CreateBattle(StageData stage, bool isAuto,
             Google.Protobuf.Collections.MapField<uint, uint>? requestedGuns = null,
             Connection? connection = null, long battleId = 0, long randomSeed = 0, uint togetherGun = 0, uint rougePlan = 0,
-            Google.Protobuf.Collections.MapField<uint, uint>? requestedDevices = null, uint heroLevel = 0)
+            Google.Protobuf.Collections.MapField<uint, uint>? requestedDevices = null, uint heroLevel = 0, IReadOnlyList<byte[]>? enemyUnits = null)
         {
             // a heroic battle (英雄模式) scales its enemies to the level the client names in
             // StageOther.hero_chapter (MIELBFDOBBE), not to the stage's recommended level
@@ -511,7 +513,8 @@ namespace Griffin.GameServer.Handlers
             // observed with the prior one-camp response; the empty second descriptor is a protocol-shape correction to verify in-client.
             // Keep it empty to avoid duplicating the enemies the client creates locally.
             battle.Camps.Add(BattleUnitBuilder.Camp(BattleUnitBuilder.PlayerSide, playerUnits));
-            battle.Camps.Add(BattleUnitBuilder.Camp(BattleUnitBuilder.EnemySide, []));
+            // a PvP battle (R-83): the enemy camp is the opponent's defence, like the official SC_StageStart/SC_StageInto
+            battle.Camps.Add(BattleUnitBuilder.Camp(BattleUnitBuilder.EnemySide, enemyUnits ?? []));
             if (requestedDevices is { Count: > 0 })
             {
                 List<byte[]> deviceUnits = requestedDevices
@@ -590,6 +593,73 @@ namespace Griffin.GameServer.Handlers
         }
 
         /// <summary>The character of a 遗珍回收 preset: the account's own entry (its weapon, costume...) with the level and grade of the preset, or a bare entry when it does not own the character.</summary>
+        /// <summary>
+        /// The units of a PvP opponent (R-83): the dolls of their saved defence (a real account) or of the bot (PvpDummyData humanoid_id at its level),
+        /// one per slot of the line-up, on the stage's defence points (StageConfigData.defend_birth_points, slot i = point i), facing the attacker.
+        /// </summary>
+        internal IReadOnlyList<byte[]> PvpEnemyUnits(uint uid, StageData stage, long opponentId)
+        {
+            List<byte[]> units = [];
+            if (!nrtPvp.Opponents(nrtPvp.Load(uid)).TryGetValue(opponentId, out NrtPvpOpponent? opponent))
+                return units;
+            StageConfigData? config = tableService.GetTable<StageConfigData>().FirstOrDefault(row => row.StageId == stage.StageConfig);
+            List<(uint Point, string Rotation)> points = [];
+            foreach (string entry in (config is null ? "" : TableFields.S(config, 15)).Split('|', StringSplitOptions.RemoveEmptyEntries))
+            {
+                string[] fields = entry.Split(':');
+                if (uint.TryParse(fields[0], out uint point))
+                    points.Add((point, fields.Length > 1 && fields[1].Length > 0 ? fields[1] : "(0.0, 180.0, 0.0)"));
+            }
+
+            List<GunEntity?> slots = [];
+            if (opponent.Uid != 0)
+            {
+                NrtPvpService.State theirs = nrtPvp.Load((uint)opponent.Uid);
+                PvpDefend? defend = nrtPvp.Defends(theirs).FirstOrDefault(d => d.MapId == opponent.MapId) ?? nrtPvp.Defends(theirs).FirstOrDefault();
+                Dictionary<uint, GunEntity> owned = gunService.GetPlayerGuns((uint)opponent.Uid).GroupBy(g => g.GunId).ToDictionary(g => g.Key, g => g.First());
+                foreach (uint gunId in defend?.NrtPvpDefend.FirstOrDefault()?.NrtPvpLineUp ?? [])
+                    slots.Add(gunId != 0 && owned.TryGetValue(gunId, out GunEntity? gun) ? gun : null);
+            }
+            else if (tableService.GetTable<PvpDummyData>().FirstOrDefault(d => d.Id == opponent.DummyId) is { } bot)
+            {
+                foreach (uint gunId in bot.HumanoidId)
+                    slots.Add(gunId == 0 ? null : new GunEntity { GunId = gunId, Level = (int)Math.Max(1u, bot.Level), Grade = 1, GunClass = 1, LoveLevel = 1,
+                        TimeCreated = DateTime.UtcNow, PrivateTalentSkillItems = [0, 0, 0], PublicTalentSkillItems = [0, 0, 0], PublicTalentSkillItemsUid = [0, 0, 0], TalentTree = [] });
+            }
+
+            for (int i = 0; i < Math.Min(slots.Count, points.Count); i++)
+                if (slots[i] is { } gun)
+                    units.Add(BattleUnitBuilder.GunUnit(tableService, points[i].Point, gun.GunId, gun.ToProtoGunCharacter(), null, points[i].Rotation));
+            return units;
+        }
+
+        /// <summary>CS_NrtPvpStart: the battle against an opponent of the list, on the stage of their map (NrtpvpMapData.barrier_id), with their defence as the enemy camp.</summary>
+        public void StartNrtPvp(CS_NrtPvpStart request, Connection connection)
+        {
+            if (connection.Account is null)
+                return;
+            uint uid = connection.Account.Uid;
+            if (!nrtPvp.Opponents(nrtPvp.Load(uid)).TryGetValue(request.OpponentId, out NrtPvpOpponent? opponent))
+            {
+                connection.Refuse(MsgId.MsgCsNrtPvpStart, (HNINDAOJCKP)(-10008));
+                return;
+            }
+            NrtpvpMapData? map = tableService.GetTable<NrtpvpMapData>().FirstOrDefault(m => m.Id == opponent.MapId)
+                ?? tableService.GetTable<NrtpvpMapData>().FirstOrDefault(m => m.Id == nrtPvp.DefaultMap());
+            uint stageId = request.StcStageId != 0 ? request.StcStageId : map?.BarrierId.FirstOrDefault() ?? 81002;
+            StageData? stage = tableService.GetTable<StageData>().FirstOrDefault(row => row.Id == stageId);
+            if (stage is null)
+            {
+                connection.Refuse(MsgId.MsgCsNrtPvpStart, (HNINDAOJCKP)(-10008));
+                return;
+            }
+            StageBattle battle = CreateBattle(stage, request.IsAuto, request.Guns.Count > 0 ? request.Guns : null, connection,
+                enemyUnits: PvpEnemyUnits(uid, stage, request.OpponentId));
+            accountState.Set(uid, "stage.pending", new PendingStage(stage.Id, request.IsAuto, battle.Id, battle.RandomSeed, PvpOpponent: request.OpponentId));
+            connection.Send(new SC_StageStart { Stage = battle });
+            Log.Information("NrtPvp: account {Uid} attacks opponent {Opponent} (uid {OpponentUid}, bot {Bot}) on stage {Stage}.", uid, request.OpponentId, opponent.Uid, opponent.DummyId, stage.Id);
+        }
+
         private GunEntity RougeUnitOf(RougeService.TeamGun member, GunEntity? owned) => new()
         {
             Id = owned?.Id ?? 0,
@@ -631,7 +701,7 @@ namespace Griffin.GameServer.Handlers
         }
 
         /// <summary>TogetherGun/TogetherLevel: the character of a together-battle (affection event, A-55) that the client names in <c>StageOther.together</c>. HeroLevel/HeroChapterId: the enemy level a heroic chapter battle (英雄模式) scales to, named by the client in <c>StageOther.hero_chapter</c>.</summary>
-        internal sealed record PendingStage(uint StageId, bool IsAuto, long BattleId = 0, long RandomSeed = 0, uint TogetherGun = 0, uint TogetherLevel = 0, uint RougePlan = 0, uint RougeNode = 0, bool Weekly = false, uint WeeklyId = 0, uint WeeklyBoss = 0, string? StartOther = null, uint HeroLevel = 0, uint HeroChapterId = 0);
+        internal sealed record PendingStage(uint StageId, bool IsAuto, long BattleId = 0, long RandomSeed = 0, uint TogetherGun = 0, uint TogetherLevel = 0, uint RougePlan = 0, uint RougeNode = 0, bool Weekly = false, uint WeeklyId = 0, uint WeeklyBoss = 0, string? StartOther = null, uint HeroLevel = 0, uint HeroChapterId = 0, long PvpOpponent = 0);
         internal sealed record SavedLineup(List<uint> Lineup, List<uint> Sequence);
 
 

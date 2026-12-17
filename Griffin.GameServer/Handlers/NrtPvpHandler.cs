@@ -5,8 +5,10 @@ using Griffin.GameServer.Services;
 namespace Griffin.GameServer.Handlers
 {
     /// <summary>The NRT PvP arena (R-82): defence teams, rank, opponents from the server's accounts and bots. See NrtPvpService.</summary>
-    public sealed class NrtPvpHandler(INrtPvpService pvp) : NrtPvpHandlerBase
+    public sealed class NrtPvpHandler(INrtPvpService pvp, StageHandler stages) : NrtPvpHandlerBase
     {
+        public override void HandleNrtPvpStart(CS_NrtPvpStart request, Connection connection) => stages.StartNrtPvp(request, connection);
+
         public override void HandleNrtPvpOpponentDailyRefresh(CS_NrtPvpOpponentDailyRefresh request, Connection connection) =>
             connection.Send(new SC_NrtPvpOpponentDailyRefresh { PEPGBOMKNCN = false });
 
@@ -107,6 +109,18 @@ namespace Griffin.GameServer.Handlers
 
         public override void HandleNrtPvpRobots(CS_NrtPvpRobots request, Connection connection) => connection.Send(new SC_NrtPvpRobots());
 
-        public override void HandleNrtPvpHistory(CS_NrtPvpHistory request, Connection connection) => connection.Send(new SC_NrtPvpHistory());
+        /// <summary>The last battles of the player, attacks and defences, newest first.</summary>
+        public override void HandleNrtPvpHistory(CS_NrtPvpHistory request, Connection connection)
+        {
+            SC_NrtPvpHistory reply = new();
+            if (connection.Account is not null)
+            {
+                IEnumerable<NrtPvpHistory> lines = pvp.History(pvp.Load(connection.Account.Uid));
+                if (request.BattleId != 0)
+                    lines = lines.Where(h => h.BattleId == request.BattleId);
+                reply.Histories.AddRange(lines);
+            }
+            connection.Send(reply);
+        }
     }
 }

@@ -27,7 +27,8 @@ namespace Griffin.GameServer.Handlers
         IEventTaskService eventTasks,
         INewbeeQuestService newbee,
         ISystemUnlockService systemUnlocks,
-        IGuildBattleService guildBattle) : StageResultHandlerBase
+        IGuildBattleService guildBattle,
+        INrtPvpService nrtPvp) : StageResultHandlerBase
     {
         /// <summary>
         /// Winning the together-battle of an affection event (<c>LoveEventData</c> type 2, levels 5 to 7) completes it: the level rises and the
@@ -186,6 +187,12 @@ namespace Griffin.GameServer.Handlers
             if (pending is { Weekly: true })
             {
                 ResolveWeekly(connection, uid, pending, stage, battleResult, stageProgress);
+                return;
+            }
+
+            if (pending is { PvpOpponent: not 0 })
+            {
+                ResolveNrtPvp(connection, uid, pending, stage, battleResult);
                 return;
             }
 
@@ -421,6 +428,33 @@ namespace Griffin.GameServer.Handlers
         /// The end of a battle of the weekly mode 要塞伯爵 (A-131): a win scores the squad and moves the attempt to the next one; like the 遗珍回收 stages the stage keeps no
         /// stage record, first-clear reward or daily-quest progress. The score is told with the push of the mode after the result.
         /// </summary>
+        /// <summary>
+        /// The end of a PvP attack (R-83), in the order of the official server: the stage result with the level's reward in other_drop, then the
+        /// rank with the old points (SC_NrtPvpRank). An abandoned battle changes nothing (the official answer to CS_StageGiveUp).
+        /// </summary>
+        private void ResolveNrtPvp(Connection connection, uint uid, StageHandler.PendingStage pending, StageData stage, BattleResult battleResult)
+        {
+            bool won = battleResult == BattleResult.Win;
+            var (rank, oldPoints, rewards) = nrtPvp.Resolve(uid, pending.PvpOpponent, won);
+            var push = new List<Google.Protobuf.IMessage>();
+            var response = new SC_StageResult { StageId = stage.Id, BattleResult = battleResult, StageOther = new StageOther() };
+            using (RewardDrops drops = RewardDrops.Begin())
+            {
+                foreach ((uint item, int count) in rewards)
+                {
+                    response.OtherDrop.Add(new UserDropCache { ItemId = item, ItemNum = (uint)count });
+                    rewardService.Grant(uid, item, count, push);
+                }
+                drops.Finish(push);
+            }
+            connection.Send(response);
+            connection.Send(new SC_NrtPvpRank { Rank = rank, OldPoints = oldPoints });
+            foreach (Google.Protobuf.IMessage message in push)
+                connection.Send(message);
+            accountState.Set<StageHandler.PendingStage?>(uid, "stage.pending", null);
+            Log.Information("NrtPvp: account {Uid} {Result}: points {Old} -> {New}.", uid, battleResult, oldPoints, rank.Points);
+        }
+
         /// <summary>The end of a guild-battle mission (R-80): its score goes to the member and the guild; the result screen reads it from StageOther.guild.</summary>
         private void ResolveGuildBattle(Connection connection, uint uid, StageHandler.PendingStage pending, StageData stage, BattleResult battleResult, StageProgress? stageProgress)
         {

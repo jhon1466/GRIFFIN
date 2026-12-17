@@ -3035,6 +3035,28 @@ if (scenario is "all" or "guild" or "achievements")
             && r82Match.Opponents.Values.Count(o => o.DummyId != 0) >= 1,
         $"map={r82Map} saved={r82Saved?.Used?.NrtPvpDefend.Count} opponents={r82Match?.Opponents.Count} real={r82Match?.Opponents.Values.Count(o => o.Uid != 0)} bots={r82Match?.Opponents.Values.Count(o => o.DummyId != 0)}");
 
+    // R-83 (official capture): attacking a real opponent: their defence is the enemy camp of SC_StageStart, a win adds the slot's points
+    // (SC_NrtPvpRank with the old points) and both players get a history line
+    var r83Opp = r82Match?.Opponents.Values.FirstOrDefault(o => o.Uid == bUid);
+    main.Send(new CS_NrtPvpStart { OpponentId = r83Opp?.OpponentId ?? 0 });
+    var r83Start = main.ReadFor(TimeSpan.FromSeconds(4)).Select(p => p.Message).OfType<SC_StageStart>().FirstOrDefault();
+    int r83Enemy = r83Start?.Stage?.Camps.Count > 1 ? Google.Protobuf.MessageExtensions.ToByteArray(r83Start.Stage.Camps[1]).Length : 0;
+    main.Send(new CS_StageResult { BattleResult = BattleResult.Win, Count = 1 });
+    var r83Result = new List<Google.Protobuf.IMessage>();
+    for (DateTime r83End = DateTime.UtcNow.AddSeconds(10); DateTime.UtcNow < r83End && !r83Result.OfType<SC_NrtPvpRank>().Any();)
+        r83Result.AddRange(main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message));
+    var r83Rank = r83Result.OfType<SC_NrtPvpRank>().FirstOrDefault();
+    main.Send(new CS_NrtPvpHistory());
+    var r83History = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_NrtPvpHistory>().FirstOrDefault();
+    playerB.Send(new CS_NrtPvpHistory());
+    var r83BHistory = playerB.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_NrtPvpHistory>().FirstOrDefault();
+    Check("regress R-83: a PvP attack fields the opponent's defence, a win adds points (rank + old points) and both sides keep a history line",
+        r83Start?.Stage?.StcStageId > 0 && r83Enemy > 100 && r83Result.OfType<SC_StageResult>().Any(r => r.BattleResult == BattleResult.Win)
+            && r83Rank is not null && r83Rank.Rank.Points > r83Rank.OldPoints && r83Rank.Rank.SeasonAtk.Win == 1
+            && r83History?.Histories.Any(h => h.Positive && h.Result && h.ChangePoint > 0) == true
+            && r83BHistory?.Histories.Any(h => !h.Positive && !h.Result) == true,
+        $"stage={r83Start?.Stage?.StcStageId} enemyBytes={r83Enemy} rank={r83Rank?.OldPoints}->{r83Rank?.Rank.Points} hist={r83History?.Histories.Count}/{r83BHistory?.Histories.Count}");
+
     // R-79: the leadership goes to a manager (CS_ChangeLeader) and back; the activity log names the players
     main.Send(new CS_SetGuildJob { PHHIPKJNOAP = bUid, DAGBCMOABEA = BLPACHOMKPJ.JobManager });
     main.ReadFor(TimeSpan.FromSeconds(2));

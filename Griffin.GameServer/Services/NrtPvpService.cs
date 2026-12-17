@@ -34,6 +34,9 @@ namespace Griffin.GameServer.Services
             public uint DefTotal { get; set; }
             public uint DefWin { get; set; }
             public HashSet<uint> UpgradeTaken { get; set; } = [];
+            /// <summary>The last battles, attacks and defences (newest last), as NrtPvpHistory bytes.</summary>
+            public List<string> History { get; set; } = [];
+            public long NextBattleId { get; set; } = 1;
         }
 
         public State Load(uint uid)
@@ -155,6 +158,64 @@ namespace Griffin.GameServer.Services
             return result;
         }
 
+        /// <summary>
+        /// The end of an attack (R-83, from the official capture): the points of the opponent's slot (NrtpvpPointsData of the attacker's level:
+        /// player{slot}_add on a win, _cost on a loss; a real defender gets defender_cost/defender_add the other way), the reward of the level
+        /// (atk_win_reward / atk_lose_reward), the season counters and a history line on both sides. Returns the new rank and the old points.
+        /// </summary>
+        public (NrtPvpRank Rank, int OldPoints, List<(uint Item, int Count)> Rewards) Resolve(uint uid, long opponentId, bool won)
+        {
+            State state = Load(uid);
+            int old = state.Points;
+            List<(uint Item, int Count)> rewards = [];
+            if (!Opponents(state).TryGetValue(opponentId, out NrtPvpOpponent? opponent))
+                return (Rank(uid, state), old, rewards);
+            NrtpvpLevelData? level = Level(state.Points);
+            NrtpvpPointsData? points = tables.GetTable<NrtpvpPointsData>().FirstOrDefault(p => p.Id == (level?.LevelId ?? 1));
+            int slot = (int)Math.Min(opponent.Idx, 4);
+            int change = points is null ? (won ? 10 : 0) : won ? TableFields.I(points, 2 + slot * 2) : -TableFields.I(points, 3 + slot * 2);
+            state.Points = Math.Max(0, state.Points + change);
+            state.AtkTotal++;
+            if (won)
+                state.AtkWin++;
+            if (level is not null && TableFields.Value(level, won ? 10 : 11) is IMessage reward)
+            {
+                IReadOnlyList<uint> ids = TableFields.List(reward, 1), counts = TableFields.List(reward, 2);
+                for (int i = 0; i < Math.Min(ids.Count, counts.Count); i++)
+                    rewards.Add((ids[i], (int)counts[i]));
+            }
+            opponent.Result = won ? NrtPvpResult.NrtPvpWin : NrtPvpResult.NrtPvpLose;
+            state.Opponents[opponentId] = Convert.ToBase64String(opponent.ToByteArray());
+            long now = GuildService.Now();
+            AddHistory(state, new NrtPvpHistory { BattleId = state.NextBattleId++, Positive = true, Result = won, BattleTime = now, Opponent = opponent, ChangePoint = change });
+            Save(uid, state);
+
+            if (opponent.Uid != 0)
+            {
+                uint defender = (uint)opponent.Uid;
+                State theirs = Load(defender);
+                int defChange = points is null ? 0 : won ? -TableFields.I(points, 13) : TableFields.I(points, 12);
+                theirs.Points = Math.Max(0, theirs.Points + defChange);
+                theirs.DefTotal++;
+                if (!won)
+                    theirs.DefWin++;
+                NrtPvpOpponent attacker = new() { Uid = uid, Base = guilds.Binary(uid), Points = old, Level = level?.LevelId ?? 1, MapId = opponent.MapId };
+                AddHistory(theirs, new NrtPvpHistory { BattleId = theirs.NextBattleId++, Positive = false, Result = !won, BattleTime = now, Opponent = attacker, ChangePoint = defChange });
+                Save(defender, theirs);
+            }
+            return (Rank(uid, state), old, rewards);
+        }
+
+        private static void AddHistory(State state, NrtPvpHistory line)
+        {
+            state.History.Add(Convert.ToBase64String(line.ToByteArray()));
+            if (state.History.Count > 30)
+                state.History.RemoveRange(0, state.History.Count - 30);
+        }
+
+        public IEnumerable<NrtPvpHistory> History(State state) =>
+            Enumerable.Reverse(state.History).Select(h => NrtPvpHistory.Parser.ParseFrom(Convert.FromBase64String(h)));
+
         public Dictionary<long, NrtPvpOpponent> Opponents(State state) =>
             state.Opponents.ToDictionary(o => o.Key, o => NrtPvpOpponent.Parser.ParseFrom(Convert.FromBase64String(o.Value)));
     }
@@ -169,5 +230,7 @@ namespace Griffin.GameServer.Services
         IEnumerable<PvpDefend> Defends(NrtPvpService.State state);
         Dictionary<long, NrtPvpOpponent> Refresh(uint uid, NrtPvpService.State state);
         Dictionary<long, NrtPvpOpponent> Opponents(NrtPvpService.State state);
+        (NrtPvpRank Rank, int OldPoints, List<(uint Item, int Count)> Rewards) Resolve(uint uid, long opponentId, bool won);
+        IEnumerable<NrtPvpHistory> History(NrtPvpService.State state);
     }
 }
