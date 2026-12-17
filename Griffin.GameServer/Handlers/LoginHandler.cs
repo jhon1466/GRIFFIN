@@ -13,6 +13,7 @@ using Griffin.Common.Manager;
 namespace Griffin.GameServer.Handlers
 {
     public sealed class LoginHandler(
+        IGuildService guildService,
         IInventoryService inventoryService,
         IAccountService accountService,
         ITableService tableService,
@@ -152,8 +153,9 @@ namespace Griffin.GameServer.Handlers
                         Client = 0
                     },
                     Assistant = null,
-                    GuildId = 123123,
-                    GuildName = "griffin",
+                    // the real guild of the account (R-78); none until the player creates or joins one
+                    GuildId = guildService.Of(account.Uid)?.Id ?? 0,
+                    GuildName = guildService.Of(account.Uid)?.Name ?? string.Empty,
                     GuildNextJoinTime = 0,
                     BKIPIIMKNCF = 3,
                     JNLHINHBEIE = 4,

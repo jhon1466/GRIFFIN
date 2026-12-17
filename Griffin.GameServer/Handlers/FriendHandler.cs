@@ -13,7 +13,8 @@ namespace Griffin.GameServer.Handlers
     public sealed class FriendHandler(
         IAccountStateService accountState,
         IAccountService accounts,
-        IProfileService profiles) : FriendHandlerBase
+        IProfileService profiles,
+        IGuildService guilds) : FriendHandlerBase
     {
         private const string FriendsKey = "social.friends.v1";
         private const string ApplicationsKey = "social.friend-applications.v1";
@@ -266,8 +267,8 @@ namespace Griffin.GameServer.Handlers
                 Portrait = 21089,
                 PortraitFrame = 24164,
                 GunNum = (uint)account.Guns.Count,
-                GuildId = 123123,
-                GuildName = "Griffin",
+                GuildId = guilds.Of(account.Uid)?.Id ?? 0,
+                GuildName = guilds.Of(account.Uid)?.Name ?? string.Empty,
             };
             profiles.ApplyTo(account.Uid, user);
             return new Friend

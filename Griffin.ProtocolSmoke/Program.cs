@@ -3,7 +3,7 @@
 // It never touches the user's game client. Test account credentials come from args/env, never hardcoded secrets.
 //
 // Usage: dotnet run --project Griffin.ProtocolSmoke -- [--http https://127.0.0.1] [--tcp 127.0.0.1:7001]
-//            [--email smoke@local.test] [--password <pw>] [--scenario all|darkov|darkovroom|weekly|party|rouge|roguelegacy|roguemigrate|bugs|login|calendar|inventory|store|mail|profile|prefs|formation|gun|weapon|love|items|cumulative|controlroom|restored|provision|provisionlogin|mods|talents|garden|cooking|equip|lobby|display|locked|battlepass|gacha|dorm|regress]
+//            [--email smoke@local.test] [--password <pw>] [--scenario all|darkov|darkovroom|weekly|party|rouge|roguelegacy|roguemigrate|bugs|login|calendar|inventory|store|mail|profile|prefs|formation|gun|weapon|love|items|cumulative|controlroom|restored|provision|provisionlogin|mods|talents|garden|cooking|equip|lobby|guild|display|locked|battlepass|gacha|dorm|regress]
 using System.Net.Sockets;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -2891,6 +2891,68 @@ if (scenario is "all" or "modes")
     main.Send(new CS_DarkZoneStart());
     var closedMode = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_ReportError>().FirstOrDefault();
     Check("modes: a closed mode answers with its own \"not open\" error instead of \"function locked\"", closedMode is not null && closedMode.ErrorNo != -10018 && closedMode.ErrorNo != 0, $"error={closedMode?.ErrorNo}");
+}
+
+if (scenario is "all" or "guild" or "achievements")
+{
+    // R-78 (2026-12-17, players) real guilds between accounts: before, every account was in one fixed guild "Griffin" and creating or joining
+    // was refused. Two players: A creates a guild that approves by hand, B applies, A accepts (B is told at once), A kicks B, A leaves alone.
+    string r78Email = $"smoke-guild-{Guid.NewGuid():N}@local.test";
+    using var r78Http = await httpClient.PostAsJsonAsync($"{http}/email/login", new { email = r78Email, passwd = password });
+    using var r78Doc = JsonDocument.Parse(await r78Http.Content.ReadAsStringAsync());
+    string r78Token = r78Doc.RootElement.GetProperty("data").GetProperty("access_token").GetString()!;
+    var playerB = new GameClient(host, port);
+    playerB.Send(new CS_Login { Token = r78Token, OpenId = "smoke-b", StcVersion = "0", Platform = 1 });
+    var bLogin = playerB.ReadFor(TimeSpan.FromSeconds(20)).Select(p => p.Message).OfType<SC_Login>().FirstOrDefault();
+    uint bUid = (uint)(bLogin?.User?.Uid ?? 0);
+
+    main.Send(new CS_GuildInfo());
+    var r78None = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_GuildInfo>().FirstOrDefault();
+    string guildName = "G" + Guid.NewGuid().ToString("N")[..8];
+    main.Send(new CS_CreateGuild { Name = guildName, GBJBCGBOMAC = "hola", FFFHMCINLBK = false, CPAHOGDFLFH = 1, NDIFIFKGALK = 1 });
+    var r78Create = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).ToList();
+    ulong guildId = r78Create.OfType<SC_CreateGuild>().FirstOrDefault()?.GuildId ?? 0;
+    Check("regress R-78: a player without guild creates one (SC_CreateGuild with its id, SC_GuildSync tells the new guild)",
+        r78None is not null && (r78None.EGACCPJBFAD is null || r78None.EGACCPJBFAD.Id == 0) && guildId != 0
+            && r78Create.OfType<SC_GuildSync>().Any(g => g.GuildId == guildId && g.GuildName == guildName),
+        $"before={r78None?.EGACCPJBFAD?.Id} id={guildId} got={string.Join(',', r78Create.Select(m => m.GetType().Name))}");
+
+    playerB.Send(new CS_GuildList());
+    var r78List = playerB.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_GuildList>().FirstOrDefault();
+    playerB.Send(new CS_JoinGuild { GuildId = guildId });
+    var r78Join = playerB.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_JoinGuild>().FirstOrDefault();
+    main.Send(new CS_GuildApplyList());
+    var r78Applies = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_GuildApplyList>().FirstOrDefault();
+    Check("regress R-78: another player sees the guild in the list and applies; the leader sees the application",
+        bUid != 0 && r78List?.ONPCHCOHNPD.Any(g => g.Id == guildId && g.ENPCEGHDOGP == 1) == true && r78Join is { PJPAAFKCOKM: false }
+            && r78Applies?.LHAKJLJMOHJ.Count == 1,
+        $"b={bUid} listed={r78List?.ONPCHCOHNPD.Any(g => g.Id == guildId)} joined={r78Join?.PJPAAFKCOKM} applies={r78Applies?.LHAKJLJMOHJ.Count}");
+
+    main.Send(new CS_HandleGuildApply { HFLNPNDPGFF = bUid, JKDOGOBKLCJ = true });
+    main.ReadFor(TimeSpan.FromSeconds(2));
+    var r78BSync = playerB.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_GuildSync>().FirstOrDefault();
+    main.Send(new CS_GuildMemberList());
+    var r78Members = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_GuildMemberList>().FirstOrDefault();
+    playerB.Send(new CS_GuildInfo());
+    var r78BInfo = playerB.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_GuildInfo>().FirstOrDefault();
+    Check("regress R-78: accepting the application adds the member at once (pushed SC_GuildSync, 2 members, its guild info)",
+        r78BSync?.GuildId == guildId && r78Members?.LLEPAHIHEBE.Count == 2
+            && r78Members.LLEPAHIHEBE.Any(m => m.Uid == bUid && m.DAGBCMOABEA == BLPACHOMKPJ.JobNormal)
+            && r78BInfo?.EGACCPJBFAD?.Id == guildId && r78BInfo.EGACCPJBFAD.ENPCEGHDOGP == 2,
+        $"sync={r78BSync?.GuildId} members={r78Members?.LLEPAHIHEBE.Count} bInfo={r78BInfo?.EGACCPJBFAD?.Id}");
+
+    main.Send(new CS_KickGuildMember { EMNOOJHHNKB = bUid });
+    main.ReadFor(TimeSpan.FromSeconds(2));
+    var r78Kicked = playerB.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).ToList();
+    main.Send(new CS_LeaveGuild());
+    var r78Leave = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).ToList();
+    main.Send(new CS_GuildInfo());
+    var r78After = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_GuildInfo>().FirstOrDefault();
+    Check("regress R-78: a kicked member is told (SC_GuildKick) and the leader alone leaving disbands the guild",
+        r78Kicked.OfType<SC_GuildKick>().Any() && r78Kicked.OfType<SC_GuildSync>().Any(g => g.GuildId == 0)
+            && r78Leave.OfType<SC_LeaveGuild>().Any() && (r78After?.EGACCPJBFAD is null || r78After.EGACCPJBFAD.Id == 0),
+        $"kicked={string.Join(',', r78Kicked.Select(m => m.GetType().Name))} after={r78After?.EGACCPJBFAD?.Id}");
+    playerB.Dispose();
 }
 
 if (scenario is "achievements")
