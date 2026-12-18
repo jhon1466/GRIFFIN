@@ -29,6 +29,41 @@ namespace Griffin.GameServer.Services
             return coreOfGun.GetValueOrDefault(gunId);
         }
 
+        /// <summary>
+        /// Adds the cores of the characters the generated list does not know, from the loaded tables: the CoreData row whose name after
+        /// the first "·" is the character's name (GunData column 2). Without it every new doll showed "人形达到55级后解锁" at level 55+ (R-97).
+        /// </summary>
+        public static void LoadFromTables(ITableService tables)
+        {
+            Dictionary<uint, uint> map = Pairs.ToDictionary(p => p.Gun, p => p.Core);
+            try
+            {
+                HashSet<long> wanted = [];
+                List<(uint Id, long Text)> guns = [.. tables.GetTable<GunData>().Select(g => (g.Id, g.Name?.Id ?? 0))];
+                List<(uint Id, long Text)> cores = [.. tables.GetTable<CoreData>().Select(c => (c.Id, c.Name?.Id ?? 0))];
+                foreach ((_, long t) in guns.Concat(cores))
+                    wanted.Add(t);
+                Dictionary<long, string> text = tables.GetTable<LangPackageTableCnData>().Where(r => wanted.Contains(r.Id))
+                    .GroupBy(r => r.Id).ToDictionary(g => g.Key, g => g.First().Content);
+                Dictionary<string, uint> gunByName = [];
+                foreach ((uint id, long t) in guns.OrderBy(g => g.Id))
+                    if (text.GetValueOrDefault(t) is { Length: > 0 } name)
+                        gunByName.TryAdd(name, id);
+                foreach ((uint id, long t) in cores.OrderBy(c => c.Id))
+                {
+                    string name = text.GetValueOrDefault(t) ?? "";
+                    int dot = name.IndexOf('·');
+                    if (dot >= 0 && gunByName.TryGetValue(name[(dot + 1)..], out uint gun))
+                        map.TryAdd(gun, id);
+                }
+            }
+            catch (Exception)
+            {
+                // tables without CoreData keep the generated list
+            }
+            coreOfGun = map;
+        }
+
         /// <summary>The core the character owns now (level reached), 0 when it has not unlocked it.</summary>
         public static uint OwnedCore(GunEntity gun) => gun.Level >= UnlockLevel ? CoreOf(gun.GunId) : 0;
 

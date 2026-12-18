@@ -174,6 +174,6 @@ namespace Griffin.GameServer.Services
     /// <summary>Builds the doll level conditions when the server starts, before any player logs in (R-72).</summary>
     public sealed class AchievementWarmup(ITableService tables) : Microsoft.Extensions.Hosting.BackgroundService
     {
-        protected override Task ExecuteAsync(CancellationToken stoppingToken) => Task.Run(() => LiveAchievementConditions.Get(tables), stoppingToken);
+        protected override Task ExecuteAsync(CancellationToken stoppingToken) => Task.Run(() => { RemouldingCores.LoadFromTables(tables); LiveAchievementConditions.Get(tables); }, stoppingToken);
     }
 }

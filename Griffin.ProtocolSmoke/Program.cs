@@ -556,6 +556,14 @@ if (scenario is "all" or "gun")
     var high = gunList?.Guns.FirstOrDefault(g => g.Level >= 55);
     var low = gunList?.Guns.FirstOrDefault(g => g.Level < 55);
     Check("core: a character under level 55 has no core (the client then shows the 55-level toast)", low is null || low.GrassGroup.Count == 0);
+    // R-97: the cores come from the tables, not only from the generated list: a new doll (Lisbeth 1090) at 55+ has its core
+    main.Send(new CS_Chat { Uid = 1, Message = "/inventory addall gun" });
+    main.ReadFor(TimeSpan.FromSeconds(6));
+    main.Send(new CS_Guns());
+    var allGuns = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_Guns>().FirstOrDefault();
+    var lisbeth = allGuns?.Guns.FirstOrDefault(g => g.Id == 1090);
+    Check("R-97: a new doll of level 55 or more has its remoulding core (no 55-level toast)",
+        lisbeth is not null && (lisbeth.Level < 55 || lisbeth.GrassGroup.Count == 1), $"lisbeth={(lisbeth is null ? "none" : $"lv{lisbeth.Level} cores={lisbeth.GrassGroup.Count}")}");
     if (high is not null)
     {
         Check("core: a character of level 55 or more has its core", high.GrassGroup.Count == 1 && high.GrassGroup[0].CoreLevel != 0 && high.GrassGroup[0].Idx == 1, $"cores={high.GrassGroup.Count}");
