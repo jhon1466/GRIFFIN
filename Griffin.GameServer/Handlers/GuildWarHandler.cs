@@ -64,6 +64,10 @@ namespace Griffin.GameServer.Handlers
             connection.Send(new SC_GuildWarReadStoryV2 { EPCCANNLACO = request.EPCCANNLACO, LGNOAHMHJHH = { request.LGNOAHMHJHH }, DDIGKNLHJIN = { request.DDIGKNLHJIN } });
         }
 
+        /// <summary>The world quests of the season (phase 3 of the plan): official answer before the exploration = the plan and an empty progress block.</summary>
+        public override void HandleGuildWarWorldQuestV2(CS_GuildWarWorldQuestV2 request, Connection connection) =>
+            connection.Send(new SC_GuildWarWorldQuestV2 { EPCCANNLACO = request.EPCCANNLACO != 0 ? request.EPCCANNLACO : war.Plan()?.Id ?? 0, CLPKCCMNKDI = new OGGODLNBKLN() });
+
         private StoryState Story(uint uid) => accountState.Get<StoryState>(uid, StoryKey) ?? new StoryState();
     }
 

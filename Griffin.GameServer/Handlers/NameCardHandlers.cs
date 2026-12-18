@@ -10,13 +10,40 @@ namespace Griffin.GameServer.Handlers
     /// </summary>
     public sealed class QueryNameCardHandler(IAccountStateService accountState) : QueryNameCardHandlerBase
     {
+        /// <summary>
+        /// The gameplays the name card can show (official capture): one entry per gameplay 1..6, each {1: id, 2: {id: its numbers}}, then the
+        /// chosen slots. The numbers of each gameplay are not kept by this server yet, so every entry carries an empty block (the official one
+        /// does the same for a gameplay the player has not played).
+        /// </summary>
         public override void HandleQueryNameCardGameplayOptions(CS_QueryNameCardGameplayOptions request, Connection connection)
         {
-            SC_QueryNameCardGameplayOptions reply = new();
+            using MemoryStream body = new();
+            Google.Protobuf.CodedOutputStream o = new(body);
+            for (int id = 1; id <= 6; id++)
+            {
+                using MemoryStream entry = new();
+                Google.Protobuf.CodedOutputStream e = new(entry);
+                e.WriteTag(1, Google.Protobuf.WireFormat.WireType.Varint); e.WriteUInt32((uint)id);
+                e.WriteTag(2, Google.Protobuf.WireFormat.WireType.LengthDelimited);
+                e.WriteBytes(Google.Protobuf.ByteString.CopyFrom([(byte)((id << 3) | 2), 0]));
+                e.Flush();
+                o.WriteTag(1, Google.Protobuf.WireFormat.WireType.LengthDelimited);
+                o.WriteBytes(Google.Protobuf.ByteString.CopyFrom(entry.ToArray()));
+            }
             if (connection.Account is not null
-                && PreferenceResponder.Recall<CS_SetNameCardGameplaySlots>(accountState, connection.Account.Uid, "SetNameCardGameplaySlots") is { } slots)
-                reply.GPDFKEMELKI.AddRange(slots.GPDFKEMELKI);
-            connection.Send(reply);
+                && PreferenceResponder.Recall<CS_SetNameCardGameplaySlots>(accountState, connection.Account.Uid, "SetNameCardGameplaySlots") is { } slots
+                && slots.GPDFKEMELKI.Count > 0)
+            {
+                using MemoryStream packed = new();
+                Google.Protobuf.CodedOutputStream pk = new(packed);
+                foreach (uint slot in slots.GPDFKEMELKI)
+                    pk.WriteUInt32(slot);
+                pk.Flush();
+                o.WriteTag(2, Google.Protobuf.WireFormat.WireType.LengthDelimited);
+                o.WriteBytes(Google.Protobuf.ByteString.CopyFrom(packed.ToArray()));
+            }
+            o.Flush();
+            connection.SendRawPacket((ushort)Griffin.Common.Protocol.MsgId.MsgScQueryNameCardGameplayOptions, body.ToArray());
         }
 
         /// <summary>The collection slots chosen for one category of the name card (field 1); empty if none were set. ASSUMPTION: the selectable

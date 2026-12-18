@@ -27,7 +27,11 @@ namespace Griffin.GameServer.Handlers
             Guild? guild = connection.Account is null ? null : guilds.Of(connection.Account.Uid);
             SC_GuildInfo reply = new() { QuestId = 10004, SeasonId = 10032, ONBCNAAHJMA = 60 };
             if (guild is not null)
+            {
                 reply.EGACCPJBFAD = guilds.Info(guild);
+                // the official server sends true here for a member (capture of 2026-12-17)
+                reply.MDDICHKNEPE = true;
+            }
             connection.Send(reply);
             // the guild chat channel lives on the chat node: tell the client where it is (R-85)
             if (guild is not null)
@@ -279,7 +283,12 @@ namespace Griffin.GameServer.Handlers
                         PBJAABKNKAP = guilds.Binary(member),
                         DAGBCMOABEA = (BLPACHOMKPJ)state.Job,
                         Uid = member,
-                        BJDMOBCMDAB = state.JoinedAt,
+                        // official capture: field 8 is the member's last login, 4 the 班组声望 they brought, 6 their guild-battle score of the
+                        // season and 9 the furthest guild-battle mission
+                        BJDMOBCMDAB = guilds.BuildUser(member).Status?.LoginTime ?? state.JoinedAt,
+                        DPJNCPIHBFF = state.Reputation,
+                        GPFONDGMFDM = guild.BattleMembers.TryGetValue(member, out GuildBattleService.MemberBattle? fight) ? (uint)Math.Min(fight.Score, uint.MaxValue) : 0,
+                        GDBJIKKMKFD = fight?.Cleared.DefaultIfEmpty(0u).Max() ?? 0,
                     });
             }
             connection.Send(reply);
@@ -677,7 +686,10 @@ namespace Griffin.GameServer.Handlers
                         {
                             granted.Add((ids[i], (int)counts[i]));
                             if (ids[i] == GuildExpItem)
+                            {
                                 guilds.AddExp(guild, counts[i]);
+                                guild.Members[uid].Reputation += counts[i];
+                            }
                         }
                     }
                     opened.Add((supply, (uint)tier + 1));

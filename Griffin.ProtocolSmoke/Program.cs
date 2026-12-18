@@ -96,6 +96,32 @@ Check("login: commander stamina is present as type-resource 101",
         ? $"value={staminaForLog.Value}, refresh={staminaForLog.RefreshTime}"
         : "missing type-resource 101");
 
+// replay: sends every client request of a capture of the official server (GRIFFIN_REPLAY_IN, jsonl {dir, id, hex}) in order and writes Griffin's
+// answers to GRIFFIN_REPLAY_OUT, to compare them with the official ones (scripts/capture/compare_replay.py)
+if (scenario is "capturereplay")
+{
+    string replayIn = Environment.GetEnvironmentVariable("GRIFFIN_REPLAY_IN") ?? "";
+    string replayOut = Environment.GetEnvironmentVariable("GRIFFIN_REPLAY_OUT") ?? "replay-out.jsonl";
+    var skip = new HashSet<int> { 10001, 10002, 10004, 1201, 1203, 1207, 11723 };
+    using var writer = new StreamWriter(replayOut);
+    int sent = 0;
+    foreach (string line in File.ReadLines(replayIn))
+    {
+        using var doc = JsonDocument.Parse(line);
+        if (!doc.RootElement.GetProperty("dir").GetString()!.StartsWith('C'))
+            continue;
+        int id = doc.RootElement.GetProperty("id").GetInt32();
+        if (skip.Contains(id))
+            continue;
+        byte[] payload = Convert.FromHexString(doc.RootElement.GetProperty("hex").GetString()!);
+        main.SendRaw((ushort)id, payload);
+        var answers = main.ReadFor(TimeSpan.FromSeconds(1.2));
+        writer.WriteLine(JsonSerializer.Serialize(new { req = id, answers = answers.Select(a => new { id = a.RawMsgId, hex = Convert.ToHexString(a.RawIMessageData) }) }));
+        sent++;
+    }
+    Check($"replay: {sent} requests of the capture sent, answers in {replayOut}", sent > 0);
+}
+
 if (scenario is "all" or "calendar")
 {
     main.Send(new CS_PlanActivity { Type = 6 });

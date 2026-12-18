@@ -22,6 +22,8 @@ namespace Griffin.GameServer.Services
         {
             public int Job { get; set; } = (int)BLPACHOMKPJ.JobNormal;
             public long JoinedAt { get; set; }
+            /// <summary>The 班组声望 the member brought to the guild (member list field 4).</summary>
+            public uint Reputation { get; set; }
         }
 
         public sealed class Guild
