@@ -362,7 +362,7 @@ fn is_allowed_route(method: &Method, path: &str) -> bool {
         (&Method::POST, ["commands"]) => true,
         (&Method::POST, ["accounts", uid, operation]) => {
             uid.parse::<u32>().is_ok_and(|id| id > 0)
-                && matches!(*operation, "items" | "characters" | "weapons" | "costumes" | "weapon-skins" | "clean")
+                && matches!(*operation, "items" | "characters" | "weapons" | "costumes" | "weapon-skins" | "clean" | "give-all" | "commander-level" | "password")
         }
         (&Method::POST, ["accounts", uid, "inventory", "add-all"]) => {
             uid.parse::<u32>().is_ok_and(|id| id > 0)
