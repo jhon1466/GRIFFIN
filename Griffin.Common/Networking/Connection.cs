@@ -67,7 +67,15 @@ namespace Griffin.Common.Networking
                         return "";
                     System.Net.IPAddress address = endpoint.Address.IsIPv4MappedToIPv6 ? endpoint.Address.MapToIPv4() : endpoint.Address;
                     if (System.Net.IPAddress.IsLoopback(address))
+                    {
+                        // behind a tunnel (frp on the Pixel) every client arrives on 127.0.0.1: announce the public address the gatelist uses,
+                        // or the phone was told to open its chat node / Darkov room on its own 127.0.0.1 (R-90)
+                        if (!System.Net.IPAddress.TryParse(Utils.StaticConfig.GameServerHost, out var publicAddress)
+                            ? !Utils.StaticConfig.GameServerHost.Equals("localhost", StringComparison.OrdinalIgnoreCase)
+                            : !System.Net.IPAddress.IsLoopback(publicAddress) && !publicAddress.Equals(System.Net.IPAddress.Any))
+                            return Utils.StaticConfig.GameServerAddress;
                         address = System.Net.IPAddress.Loopback;
+                    }
                     return $"{address}:{endpoint.Port}";
                 }
                 catch (ObjectDisposedException)

@@ -18,7 +18,7 @@ namespace Griffin.GameServer.Services
     /// </summary>
     public sealed class ChatNodeRawHandler(IGuildService guilds, IServerStateStore store) : IRawPacketHandler
     {
-        private const ushort NotifyAddr = 11719, NodeChat = 11723, NodeChatReply = 11724;
+        private const ushort NotifyAddr = 11719, FetchAddr = 11720, FetchAddrReply = 11721, NodeChat = 11723, NodeChatReply = 11724;
         private const ushort CnLogin = 1201, NcLogin = 1202, CnFetch = 1203, NcFetch = 1204, NcBatch = 1205, CnTakeDetail = 1207, NcTakeDetail = 1208;
         private const uint GuildChannelType = 2;
         private const int Keep = 100;
@@ -63,6 +63,12 @@ namespace Griffin.GameServer.Services
                     return true;
                 case NodeChat:
                     Chat(connection, payload);
+                    return true;
+                case FetchAddr:
+                    // the client asks where the chat node is again (after a lost node connection): answer, then announce it (R-90)
+                    connection.SendRawPacket(FetchAddrReply, []);
+                    if (connection.Account is not null && guilds.Of(connection.Account.Uid) is { } own)
+                        Announce(connection, own.Id);
                     return true;
                 default:
                     return false;

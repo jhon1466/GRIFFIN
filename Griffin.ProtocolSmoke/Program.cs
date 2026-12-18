@@ -3060,6 +3060,9 @@ if (scenario is "all" or "guild" or "achievements")
     var r82BAgain = playerB.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_NrtPvpInfo>().FirstOrDefault();
     main.Send(new CS_NrtPvpMatch());
     var r82Match = main.ReadFor(TimeSpan.FromSeconds(4)).Select(p => p.Message).OfType<SC_NrtPvpMatch>().FirstOrDefault();
+    Check("regress R-92: the arena info carries the running season (PlanData system 2) and the highest level, or the map screen showed TEXT 00:00:00",
+        r82BAgain?.NrtPvpSeason is { SeasonId: > 0, PlanId: > 0 } && r82BAgain.MaxLevel > 0 && r82BAgain.NrtPvpOnceData.Count > 0,
+        $"season={r82BAgain?.NrtPvpSeason?.SeasonId} plan={r82BAgain?.NrtPvpSeason?.PlanId} max={r82BAgain?.MaxLevel}");
     Check("regress R-82: a saved PvP defence is kept and makes the player an opponent of the others; bots (dummy_id) fill the other slots",
         r82Saved?.Used?.NrtPvpDefend.FirstOrDefault()?.NrtPvpLineUp.Count == 3
             && r82BAgain?.NrtPvpDefends.Any(d => d.MapId == r82Map && d.NrtPvpDefend.Any(l => l.NrtPvpLineUp.Contains(1008u))) == true
@@ -3108,6 +3111,10 @@ if (scenario is "all" or "guild" or "achievements")
     var r84Feed = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_MomentFetch>().FirstOrDefault();
     main.Send(new CS_MomentBlessAll());
     var r84Bless = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_MomentBlessAll>().FirstOrDefault();
+    var r91User = r84Board?.OANKLPINLFB?.User is { } r91Binary ? User.Parser.ParseFrom(r91Binary.Data) : null;
+    Check("regress R-91: another player's card carries title, medal, achievement level and creation time (official capture), or the client did not open it",
+        r91User is { Title: > 0, Medal: > 0, AchievementLevel: > 0, CreatTime: > 0 } && r84Board!.OANKLPINLFB.AchievementNum.Count > 0,
+        $"title={r91User?.Title} medal={r91User?.Medal} created={r91User?.CreatTime}");
     Check("regress R-84: another player's profile, the friend settings, and a friend's rank-5 pulls as moments blessed once",
         r84Board is { DKDGKJJMFJH: true } && r84Board.OANKLPINLFB?.Uid == bUid && r84Setting?.RawIMessageData.SequenceEqual(new byte[] { 8, 1 }) == true
             && r84Feed?.KCMDKLFKKGM.Any(m => m.OMDLDJLPBBF.Uid == bUid && m.OMDLDJLPBBF.JDABIBIJPHP.LotteryItemId != 0) == true

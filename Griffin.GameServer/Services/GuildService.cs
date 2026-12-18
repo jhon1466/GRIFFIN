@@ -270,6 +270,16 @@ namespace Griffin.GameServer.Services
                 GunNum = (uint)(account?.Guns.Count ?? 0),
                 GuildId = guild?.Id ?? 0,
                 GuildName = guild?.Name ?? string.Empty,
+                // the card of another player (profile, guild members, friends) needs the same fields as the player's own login: without title,
+                // medal, stage, achievement level and creation time the client did not open it (official capture of 2026-12-17, R-91)
+                Title = 25000,
+                Medal = 22010,
+                MaxStage = 10106,
+                AchievementLevel = 16843009,
+                CreatTime = account is null ? 0 : new DateTimeOffset(DateTime.SpecifyKind(account.TimeCreated, DateTimeKind.Utc)).ToUnixTimeSeconds(),
+                NewMedal = { 22081, 22082, 22083, 22084 },
+                AchievementNum = { 73, 95, 120, 108, 78 },
+                IDMOCOHNLDO = new User.Types.JMMLGEDCIGB { JBMNHBBGAHP = true, OHPHNKCEGCM = 1162, GPJEDMDBIIJ = 40 },
             };
             profiles.ApplyTo(uid, user);
             bool online = Online(uid);

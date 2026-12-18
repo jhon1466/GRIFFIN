@@ -26,15 +26,22 @@ namespace Griffin.GameServer.Handlers
             NrtPvpService.State state = pvp.Load(uid);
             Dictionary<long, NrtPvpOpponent> opponents = state.Opponents.Count == 0 ? pvp.Refresh(uid, state) : pvp.Opponents(state);
             pvp.Save(uid, state);
+            uint level = pvp.Level(state.Points)?.LevelId ?? 1;
             SC_NrtPvpInfo reply = new()
             {
                 NrtPvpDefends = { pvp.Defends(state) },
                 NextRefreshTime = state.NextRefresh,
                 Rank = pvp.Rank(uid, state),
-                CurrLevel = pvp.Level(state.Points)?.LevelId ?? 1,
+                CurrLevel = level,
                 NrtCurrMapId = state.CurrMap,
                 FreeTimes = state.FreeTimes,
+                // official capture: the season of the arena (PlanData system 2), the highest level reached and its once-only flags; without the
+                // season the map screen showed "TEXT 00:00:00" and the arena could not be entered (R-92)
+                NrtPvpSeason = pvp.Season(),
+                MaxLevel = Math.Max(level, state.MaxLevel),
             };
+            for (uint reached = 1; reached <= Math.Max(level, state.MaxLevel); reached++)
+                reply.NrtPvpOnceData[reached] = true;
             foreach ((long id, NrtPvpOpponent opponent) in opponents)
                 reply.Opponents[id] = opponent;
             connection.Send(reply);

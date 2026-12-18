@@ -26,6 +26,8 @@ namespace Griffin.GameServer.Handlers
                     Level = playerLevel.GetLevel(account.Uid),
                     LoginTime = user.Status?.LoginTime ?? 0,
                     Name = user.Name,
+                    NewMedal = { user.NewMedal },
+                    AchievementNum = { user.AchievementNum },
                 };
             }
             connection.Send(reply);

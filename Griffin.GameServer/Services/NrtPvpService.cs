@@ -37,6 +37,7 @@ namespace Griffin.GameServer.Services
             /// <summary>The last battles, attacks and defences (newest last), as NrtPvpHistory bytes.</summary>
             public List<string> History { get; set; } = [];
             public long NextBattleId { get; set; } = 1;
+            public uint MaxLevel { get; set; }
         }
 
         public State Load(uint uid)
@@ -66,9 +67,36 @@ namespace Griffin.GameServer.Services
             }
         }
 
+        /// <summary>The running arena season: PlanData system 2 open now (its args[0] = the NrtpvpSeasonData id) and the one before it.</summary>
+        public NrtPvpSeason Season()
+        {
+            long now = GuildService.Now();
+            List<PlanData> plans = tables.GetTable<PlanData>().Where(p => p.System == 2).OrderBy(p => TableFields.I(p, 4)).ToList();
+            PlanData? current = plans.FirstOrDefault(p => TableFields.U64(p, 4) <= (ulong)now && (ulong)now < TableFields.U64(p, 5))
+                ?? plans.LastOrDefault(p => TableFields.U64(p, 4) <= (ulong)now) ?? plans.LastOrDefault();
+            PlanData? previous = current is null ? null : plans.LastOrDefault(p => TableFields.U64(p, 5) <= TableFields.U64(current, 4));
+            uint season = current is null ? 0 : TableFields.List(current, 6).FirstOrDefault();
+            uint lastSeason = previous is null ? 0 : TableFields.List(previous, 6).FirstOrDefault();
+            uint levelType = tables.GetTable<NrtpvpSeasonData>().FirstOrDefault(s => s.Id == season)?.LevelType ?? LevelType();
+            return new NrtPvpSeason { LevelType = levelType, PlanId = current?.Id ?? 0, LastPlanId = previous?.Id ?? 0, SeasonId = season, LastSeasonId = lastSeason };
+        }
+
         public uint DefaultMap() => tables.GetTable<NrtpvpMapData>().Where(m => m.MapType == 1).Select(m => m.Id).DefaultIfEmpty(1004u).First();
 
-        public uint LevelType() => tables.GetTable<NrtpvpSeasonData>().OrderByDescending(s => s.Id).Select(s => s.LevelType).FirstOrDefault(1u);
+        public uint LevelType()
+        {
+            uint season = SeasonIdNow();
+            return tables.GetTable<NrtpvpSeasonData>().FirstOrDefault(s => s.Id == season)?.LevelType
+                ?? tables.GetTable<NrtpvpSeasonData>().OrderByDescending(s => s.Id).Select(s => s.LevelType).FirstOrDefault(1u);
+        }
+
+        private uint SeasonIdNow()
+        {
+            long now = GuildService.Now();
+            PlanData? current = tables.GetTable<PlanData>().Where(p => p.System == 2)
+                .FirstOrDefault(p => TableFields.U64(p, 4) <= (ulong)now && (ulong)now < TableFields.U64(p, 5));
+            return current is null ? 0 : TableFields.List(current, 6).FirstOrDefault();
+        }
 
         /// <summary>The level of a points total (NrtpvpLevelData of the season's level type).</summary>
         public NrtpvpLevelData? Level(int points) =>
@@ -175,6 +203,7 @@ namespace Griffin.GameServer.Services
             int slot = (int)Math.Min(opponent.Idx, 4);
             int change = points is null ? (won ? 10 : 0) : won ? TableFields.I(points, 2 + slot * 2) : -TableFields.I(points, 3 + slot * 2);
             state.Points = Math.Max(0, state.Points + change);
+            state.MaxLevel = Math.Max(state.MaxLevel, Level(state.Points)?.LevelId ?? 1);
             state.AtkTotal++;
             if (won)
                 state.AtkWin++;
@@ -225,6 +254,7 @@ namespace Griffin.GameServer.Services
         NrtPvpService.State Load(uint uid);
         void Save(uint uid, NrtPvpService.State state);
         uint DefaultMap();
+        NrtPvpSeason Season();
         NrtpvpLevelData? Level(int points);
         NrtPvpRank Rank(uint uid, NrtPvpService.State state);
         IEnumerable<PvpDefend> Defends(NrtPvpService.State state);
