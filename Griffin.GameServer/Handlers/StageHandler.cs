@@ -218,15 +218,12 @@ namespace Griffin.GameServer.Handlers
             }
 
             // a mission of the guild battle (尘烟前线, R-80): in a guild, with a battle chance
+            // (the spent battle chance goes AFTER SC_StageStart: the first message of the request's sequence is its answer, R-87)
+            List<Google.Protobuf.IMessage> guildPush = [];
+            if (guildBattle.Begin(connection.Account.Uid, stage.Id, guildPush) is { } guildError)
             {
-                List<Google.Protobuf.IMessage> guildPush = [];
-                if (guildBattle.Begin(connection.Account.Uid, stage.Id, guildPush) is { } guildError)
-                {
-                    connection.Refuse(MsgId.MsgCsStageStart, guildError);
-                    return;
-                }
-                foreach (Google.Protobuf.IMessage message in guildPush)
-                    connection.Send(message);
+                connection.Refuse(MsgId.MsgCsStageStart, guildError);
+                return;
             }
 
             // a heroic chapter battle (英雄模式): the client names the level the enemies scale to in
@@ -253,6 +250,8 @@ namespace Griffin.GameServer.Handlers
                     Stage = battle,
                     Other = request.Other?.Clone() ?? new StageOther(),
                 });
+            foreach (Google.Protobuf.IMessage message in guildPush)
+                connection.Send(message);
             Log.Information("Stage {StageId} started for account {Uid} (auto={Auto}).", stage.Id, connection.Account.Uid, request.IsAuto);
 
             if (plotOnly)

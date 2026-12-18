@@ -2950,6 +2950,10 @@ if (scenario is "all" or "guild" or "achievements")
     Check("regress R-79: creating a guild costs its price (GuildSettingData column 7: 200 of item 1)",
         r78Create.OfType<SC_ResourceUpdate>().Any(u => u.ResourceEx.ContainsKey(1)) || r78Create.OfType<SC_Items>().Any(),
         string.Join(',', r78Create.Select(m => m.GetType().Name)));
+    // R-87 (2026-12-17, players) the guild was created but the client went back to the guild list: it takes the first message of the request's
+    // sequence as the answer, and the price came first
+    Check("regress R-87: SC_CreateGuild is the first message of the answer (before the price and the sync)",
+        r78Create.FirstOrDefault() is SC_CreateGuild, string.Join(',', r78Create.Select(m => m.GetType().Name)));
     Check("regress R-78: a player without guild creates one (SC_CreateGuild with its id, SC_GuildSync tells the new guild)",
         r78None is not null && (r78None.EGACCPJBFAD is null || r78None.EGACCPJBFAD.Id == 0) && guildId != 0
             && r78Create.OfType<SC_GuildSync>().Any(g => g.GuildId == guildId && g.GuildName == guildName),

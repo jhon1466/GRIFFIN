@@ -92,9 +92,6 @@ namespace Griffin.GameServer.Handlers
                 connection.Refuse(MsgId.MsgCsCreateGuild, HNINDAOJCKP.ItemNotEnough);
                 return;
             }
-            foreach (Google.Protobuf.IMessage message in paid)
-                connection.Send(message);
-
             HNINDAOJCKP error = HNINDAOJCKP.None;
             ulong id = guilds.Edit<ulong>((all, nextId) =>
             {
@@ -134,7 +131,11 @@ namespace Griffin.GameServer.Handlers
                 connection.Refuse(MsgId.MsgCsCreateGuild, error);
                 return;
             }
+            // the reply goes FIRST: the client takes the first message of the request's sequence as the answer; with the resource update first it
+            // saw no guild yet and went back to the guild list although the guild was created (R-87)
             connection.Send(new SC_CreateGuild { GuildId = id });
+            foreach (Google.Protobuf.IMessage message in paid)
+                connection.Send(message);
             guilds.Sync(uid);
         }
 
@@ -514,12 +515,12 @@ namespace Griffin.GameServer.Handlers
                 connection.Refuse(MsgId.MsgCsChangeGuildName, HNINDAOJCKP.ItemNotEnough);
                 return;
             }
-            foreach (Google.Protobuf.IMessage message in paid)
-                connection.Send(message);
             string leaderName = guilds.Name(connection.Account.Uid);
             if (!EditOwn(connection, MsgId.MsgCsChangeGuildName, g => { g.Name = name; AddTrend(g, 2, leaderName, name); }, leaderOnly: true))
                 return;
             connection.Send(new SC_ChangeGuildName());
+            foreach (Google.Protobuf.IMessage message in paid)
+                connection.Send(message);
             if (guilds.Of(connection.Account!.Uid) is { } guild)
                 foreach (uint member in guild.Members.Keys)
                     guilds.Sync(member);
@@ -733,9 +734,9 @@ namespace Griffin.GameServer.Handlers
             }
             List<Google.Protobuf.IMessage> push = [];
             battle.DailyTickets(connection.Account.Uid, push);
+            connection.Send(battle.Info(connection.Account.Uid));
             foreach (Google.Protobuf.IMessage message in push)
                 connection.Send(message);
-            connection.Send(battle.Info(connection.Account.Uid));
         }
 
         public override void HandleGainGuildScoreReward(CS_GainGuildScoreReward request, Connection connection)
@@ -780,9 +781,9 @@ namespace Griffin.GameServer.Handlers
                 connection.Refuse(MsgId.MsgCsBuyGuildBattleTicket, HNINDAOJCKP.ItemNotEnough);
                 return;
             }
+            connection.Send(new SC_BuyGuildBattleTicket());
             foreach (Google.Protobuf.IMessage message in push)
                 connection.Send(message);
-            connection.Send(new SC_BuyGuildBattleTicket());
         }
 
         /// <summary>The battles of the guild's members this season (who, which mission, score, team).</summary>
