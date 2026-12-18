@@ -14,6 +14,7 @@ using System;
 namespace Griffin.GameServer.Handlers
 {
     public sealed class GachaHandler(
+        IMomentService moments,
         IInventoryService inventoryService,
         IAccountService accountService,
         ITableService tableService,
@@ -97,6 +98,9 @@ namespace Griffin.GameServer.Handlers
             if (achievements.NewlyCompleted(uid, achievementsBefore) is { } unlocked)
                 message.Add(new SC_CommonQuestCountUpdate { Counters = unlocked });
 
+            // a rank-5 pull is a moment of the player's friends (R-84)
+            foreach (var pull in pulls.Where(p => p.Rank >= 5))
+                moments.AddPull(uid, pull.ItemId);
             connection.SendAutoEncrypted(message.ToArray());
 
             Log.Information(

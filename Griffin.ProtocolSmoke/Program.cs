@@ -2905,6 +2905,7 @@ if (scenario is "all" or "guild" or "achievements")
     playerB.Send(new CS_Login { Token = r78Token, OpenId = "smoke-b", StcVersion = "0", Platform = 1 });
     var bLogin = playerB.ReadFor(TimeSpan.FromSeconds(20)).Select(p => p.Message).OfType<SC_Login>().FirstOrDefault();
     uint bUid = (uint)(bLogin?.User?.Uid ?? 0);
+    uint mainUid78 = (uint)(login.Select(p => p.Message).OfType<SC_Login>().FirstOrDefault()?.User?.Uid ?? 0);
 
     // R-79: the account that existed before the real guilds is in the old fixed guild "Griffin", now a real one; alone, leaving disbands it
     main.Send(new CS_GuildInfo());
@@ -3056,6 +3057,31 @@ if (scenario is "all" or "guild" or "achievements")
             && r83History?.Histories.Any(h => h.Positive && h.Result && h.ChangePoint > 0) == true
             && r83BHistory?.Histories.Any(h => !h.Positive && !h.Result) == true,
         $"stage={r83Start?.Stage?.StcStageId} enemyBytes={r83Enemy} rank={r83Rank?.OldPoints}->{r83Rank?.Rank.Points} hist={r83History?.Histories.Count}/{r83BHistory?.Histories.Count}");
+
+    // R-84 (official capture): another player's profile, the friend settings (10650 -> {1: 1}), and the moments of a friend's rank-5 pulls
+    main.Send(new CS_OtherUserDisplayBoard { Uid = bUid });
+    var r84Board = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_OtherUserDisplayBoard>().FirstOrDefault();
+    main.SendRaw(10650, []);
+    var r84Setting = main.ReadFor(TimeSpan.FromSeconds(2)).FirstOrDefault(p => p.RawMsgId == 10651);
+    main.Send(new CS_FriendApply { Uid = bUid });
+    main.ReadFor(TimeSpan.FromSeconds(2));
+    playerB.Send(new CS_FriendApproveApplication { Uid = mainUid78, Deal = true });
+    playerB.ReadFor(TimeSpan.FromSeconds(2));
+    for (int pullRound = 0; pullRound < 9; pullRound++)
+    {
+        playerB.Send(new CS_GachaTentimes { GachaId = 234001 });
+        playerB.ReadFor(TimeSpan.FromSeconds(3));
+    }
+    main.ReadFor(TimeSpan.FromSeconds(1));
+    main.Send(new CS_MomentFetch());
+    var r84Feed = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_MomentFetch>().FirstOrDefault();
+    main.Send(new CS_MomentBlessAll());
+    var r84Bless = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_MomentBlessAll>().FirstOrDefault();
+    Check("regress R-84: another player's profile, the friend settings, and a friend's rank-5 pulls as moments blessed once",
+        r84Board is { DKDGKJJMFJH: true } && r84Board.OANKLPINLFB?.Uid == bUid && r84Setting?.RawIMessageData.SequenceEqual(new byte[] { 8, 1 }) == true
+            && r84Feed?.KCMDKLFKKGM.Any(m => m.OMDLDJLPBBF.Uid == bUid && m.OMDLDJLPBBF.JDABIBIJPHP.LotteryItemId != 0) == true
+            && r84Bless?.IEKMOJNONDP > 0 && r84Bless.KCMDKLFKKGM.All(m => m.Op == GJOMFOACDKM.Types.DJPFHMKCKOA.OpSend),
+        $"board={r84Board?.DKDGKJJMFJH} setting={r84Setting?.RawIMessageData.Length} moments={r84Feed?.KCMDKLFKKGM.Count} blessed={r84Bless?.IEKMOJNONDP}");
 
     // R-79: the leadership goes to a manager (CS_ChangeLeader) and back; the activity log names the players
     main.Send(new CS_SetGuildJob { PHHIPKJNOAP = bUid, DAGBCMOABEA = BLPACHOMKPJ.JobManager });

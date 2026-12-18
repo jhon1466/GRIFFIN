@@ -35,6 +35,7 @@ namespace Griffin.GameServer
             services.AddScoped<IRawPacketHandler, Services.Darkov.DarkovRawHandler>();
             services.AddScoped<IRawPacketHandler, Services.CustomwallRawHandler>();
             services.AddScoped<IRawPacketHandler, Services.BarrackBackgroundRawHandler>();
+            services.AddScoped<IRawPacketHandler, Handlers.FriendSettingRawHandler>();
             services.AddScoped<IRawPacketHandler, Services.LobbyHallRawHandler>();
             services.AddScoped<IFallbackResponder, Services.PreferenceResponder>();
             services.AddScoped<IFallbackResponder, Services.QueryResponder>();
