@@ -17,7 +17,7 @@
 ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?style=for-the-badge)
 ![Android](https://img.shields.io/badge/Android-client-3DDC84?style=for-the-badge&logo=android&logoColor=white)
 
-<a href="https://github.com/jhon1466/GRIFFIN-TOOLS/releases/latest"><img src="https://img.shields.io/badge/Griffin%20GM%20Tools%20をダウンロード-b91c1c?style=for-the-badge&logo=github&logoColor=white" alt="Griffin GM Tools をダウンロード" /></a>
+<a href="https://github.com/jhon1466/GRIFFIN/releases/latest"><img src="https://img.shields.io/badge/Griffin%20GM%20Tools%20をダウンロード-b91c1c?style=for-the-badge&logo=github&logoColor=white" alt="Griffin GM Tools をダウンロード" /></a>
 <a href="https://discord.gg/sfPVdxpv98"><img src="https://img.shields.io/badge/Discord%20%E3%81%AB%E5%8F%82%E5%8A%A0-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord" /></a>
 <a href="https://ko-fi.com/jhon1466"><img src="https://img.shields.io/badge/Ko--fi%20%E3%81%A7%E6%94%AF%E6%8F%B4-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white" alt="Ko-fi で支援" /></a>
 
@@ -52,7 +52,7 @@
 | プロジェクト | 用途 |
 |---|---|
 | [**GRIFFIN-ES-EN**](https://github.com/jhon1466/GRIFFIN-ES-EN) | 言語パッチ：ゲームを**スペイン語**または**英語**にします。Android（Shizuku アプリ）と PC に対応。 |
-| [**GRIFFIN-TOOLS**](https://github.com/jhon1466/GRIFFIN-TOOLS) | **Griffin GM Tools**：サーバーのインストール・起動・管理を行うデスクトップアプリ（人形・武器・アイテムの付与、アカウント管理、イベント開催など）。 |
+| [`griffin tools/`](griffin%20tools) | **Griffin GM Tools**：サーバーのインストール・起動・管理を行うデスクトップアプリ（人形・武器・アイテムの付与、アカウント管理、イベント開始など）。2026-12-18 からこのリポジトリに統合され、このリポジトリの Release で配布されます。[GRIFFIN-TOOLS](griffin%20tools) リポジトリはアーカイブとして残り、更新されません。 |
 
 > 非営利・教育および保存目的のプロジェクトです。SunBorn やゲームの運営会社とは無関係で、**ゲームのファイルは含まれていません**。ご自身でクライアントをインストールする必要があります。
 
@@ -60,7 +60,7 @@
 
 ## おすすめの方法：Griffin GM Tools
 
-**サーバーを自分でビルドする必要はなくなりました。** [Griffin GM Tools](https://github.com/jhon1466/GRIFFIN-TOOLS/releases) がこのリポジトリの最新 Release（ビルド済みサーバー＋パッチ）をダウンロードし、PostgreSQL をインストールし、サーバーを起動して自動で最新に保ち、パッチをゲームフォルダにコピーします。手順は次のとおりです：
+**サーバーを自分でビルドする必要はなくなりました。** [Griffin GM Tools](https://github.com/jhon1466/GRIFFIN/releases/latest) がこのリポジトリの最新 Release（ビルド済みサーバー＋パッチ）をダウンロードし、PostgreSQL をインストールし、サーバーを起動して自動で最新に保ち、パッチをゲームフォルダにコピーします。手順は次のとおりです：
 
 1. `Griffin-GM-Tools.exe` をダウンロードして開きます。
 2. **ローカルサーバー** で **すべてインストール** を押し、続けて **サーバー起動** を押します。
@@ -124,7 +124,7 @@
 
 1. スマホとサーバーの PC が**同じネットワーク**（Wi-Fi または PC のホットスポット）にある必要があります。
 2. `Griffin/appsettings.json` の `GameServer:Host` に、`127.0.0.1` ではなく PC の**ローカル IP**（スマホから見えるアドレス）を設定します。
-3. APK の SDK が `http://<PC の IP>`（ポート 80）を向いている必要があります。このリポジトリには APK は含まれていません。お持ちの APK は [Griffin GM Tools](https://github.com/jhon1466/GRIFFIN-TOOLS) の「APK パッチ」タブ（LSPatch + AnimeGamesProxy）でパッチし、ゲーム内の «Settings» でサーバーアドレスを設定してください。
+3. APK の SDK が `http://<PC の IP>`（ポート 80）を向いている必要があります。このリポジトリには APK は含まれていません。お持ちの APK は [Griffin GM Tools](griffin%20tools) の「APK パッチ」タブ（LSPatch + AnimeGamesProxy）でパッチし、ゲーム内の «Settings» でサーバーアドレスを設定してください。
 4. Windows ファイアウォールでローカルネットワーク向けにポート 80 と 7001 を開放します。
 5. 初回はゲームが公式 CDN から全リソース（約 **44 GB**）をダウンロードするため、インターネット接続と空き容量が必要です。
 
@@ -152,7 +152,7 @@ APK の新バージョンが出た場合は、`GRIFFIN_ANDROID_CLIENT_VERSION`�
 - [x] フレンドと内蔵の連絡先とのチャット
 - [x] プロキシなしで SDK を転送する独自パッチ（Griffin Patcher）
 - [x] サーバーで検証される戦闘（クライアントが戦闘をシミュレートし、サーバーが結果を受け入れる）
-- [x] 独自の管理パネル：[Griffin GM Tools](https://github.com/jhon1466/GRIFFIN-TOOLS)（チャットのコマンドも利用可能）
+- [x] 独自の管理パネル：[Griffin GM Tools](griffin%20tools)（チャットのコマンドも利用可能）
 - [x] 好感度：誓約（レベル 8）とレベル 5–7 の共同作戦
 - [x] 改造コア：プラグイン（チップ所持品）と実際のコスト
 

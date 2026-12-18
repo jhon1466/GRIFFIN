@@ -1,0 +1,1157 @@
+import { For, Show, createMemo, createSignal, onCleanup, onMount, type JSX } from 'solid-js';
+import { invoke } from '@tauri-apps/api/core';
+import {
+  Activity, ArrowDownToLine, CalendarDays, ArrowRight, Boxes, Check, CircleHelp, Command, Database,
+  Gauge, Gift, KeyRound, LayoutDashboard, LoaderCircle, LogOut, Package, Plus, RefreshCw,
+  Search, Server, ShieldCheck, TerminalSquare, Trash2, Users, Wifi, X, Zap, Wrench, Smartphone, Sparkles,
+} from 'lucide-solid';
+import { copy, type Language } from '../i18n';
+import gmCatalogUrl from '../data/gm-catalog.json?url';
+import traitMapping from '../data/trait_mapping.json';
+import ServerPanel from './ServerPanel';
+import ApkPatcherPanel from './ApkPatcherPanel';
+
+type TraitMeta = {
+  name: string; category: string; type?: number; group?: number;
+  maxLevel?: number; levels?: string[]; description?: string;
+  element?: string; stat?: string; scaling?: string; dps?: boolean;
+};
+const traitMap = traitMapping as unknown as Record<string, TraitMeta>;
+const CATEGORY_NAMES = ['', 'Bulwark', 'Vanguard', 'Support', 'Sentinel'];
+// trait_mapping.json is keyed by group id; full entry ids encode group * 100 + level
+const mappedTrait = (id: number): TraitMeta | undefined =>
+  traitMap[String(id)] ?? traitMap[String(Math.floor(id / 100))];
+
+type Tab = 'server' | 'apk' | 'overview' | 'accounts' | 'operations' | 'events' | 'commands';
+type GameEvent = { id: number; type: number; name: string; icon: string; officialOpen: number; officialClose: number; open: number | null; close: number | null; nameEn?: string; nameEs?: string };
+type Account = { uid: number; email: string; isGuest: boolean; timeLastLogin: string; selected?: boolean };
+type ServerStatus = { uptimeSeconds: number; database: string; accounts: number | null; online: number };
+type GameCommand = { name: string; description: string; usage: string };
+type CatalogEntry = { id: number; gunId?: number; weaponId?: number; default?: boolean; name: string; displayName?: string; names?: Partial<Record<'en' | 'es', string>>; aliases?: string[]; image?: string };
+type TraitPlugin = { pluginId: number; stcId: number; row: number | null; type: number; rank: number; gunId: number; locked: boolean; entries: number[]; traits: { id: number; level: number; type: number }[] };
+type TraitEntry = { id: number; name: string; type: number; group: number; level: number; value: number; };
+type SlotData = { slot: number; coreId: number | null; stcId?: number | null; type?: number | null; pluginId: string | null; editable: boolean; traits: { id: number; level: number; name?: string }[] };
+type WeaponModAffixOption = { property: number; kind: number; min: number; max: number; step: number; tiers: number[] };
+type WeaponModAffixSlot = { slot: number; enabled: boolean; property: number; value: number; kind: number; calibrationPermille: number; options: WeaponModAffixOption[] };
+type WeaponModDataItem = { modId: number; modUid: string; weaponModId: number; rank: number; level: number; locked: boolean; powerId: number; effectId: number; availablePowers: number[]; affixes: WeaponModAffixSlot[] };
+type WeaponSlotItem = { slot: number; mod: WeaponModDataItem | null };
+type AccountWeaponModsItem = { weaponInstanceId: number; weaponId: number; level: number; breakTimes: number; gunId: number; hasAttachments: boolean; slots: WeaponSlotItem[] };
+type AffixDraft = { slot: number; enabled: boolean; property: number; value: number; kind: number; calibrationPermille: number; options: WeaponModAffixOption[] };
+
+const DEVELOP_PROPERTY_NAMES: Record<number, string> = {
+  1: 'Attack (ATK)',
+  2: 'Life (HP)',
+  3: 'Defense (DEF)',
+  4: 'Defense (DEF)',
+  5: 'Attack %',
+  6: 'Defense %',
+  9: 'Crit Rate / Riot %',
+  10: 'Crit DMG / Assault %',
+  29: 'Attack Boost %',
+  30: 'Health Boost %',
+  31: 'Defense Boost %',
+  32: 'Crit Rate Boost %',
+  33: 'Defense Boost %',
+};
+
+const MOD_POWER_NAMES: Record<number, string> = {
+  17: 'Ultimate Pursuit',
+  18: 'Double Strategy',
+  19: 'Phase Strike',
+  20: 'Phase Resonance',
+  21: 'Emergency Repair',
+  22: 'Allay Support',
+  23: 'Physical Boost',
+  24: 'Burn Boost',
+  25: 'Freeze Boost',
+  26: 'Corrosion Boost',
+  27: 'Electric Boost',
+  28: 'Hydro Boost',
+  29: 'Tactical Calculus',
+  30: 'Shielded Recovery',
+  31: 'Close Assault',
+  32: 'Summon Boost',
+};
+
+const PERCENT_PROPERTIES = new Set([5, 6, 9, 10, 29, 30, 31, 32, 33]);
+const propertyLabel = (prop: number) => DEVELOP_PROPERTY_NAMES[prop] ?? `Stat #${prop}`;
+const isPercentProperty = (prop: number, kind?: number) => kind === 2 || PERCENT_PROPERTIES.has(prop);
+const formatAffixValue = (val: number, prop: number, kind?: number) =>
+  isPercentProperty(prop, kind) ? `${(val / 10).toFixed(1)}%` : String(val);
+const effectiveAffixValue = (val: number, permille: number) => Math.ceil((val * (1000 + permille)) / 1000);
+const powerLabel = (id: number) => MOD_POWER_NAMES[id] ? `${MOD_POWER_NAMES[id]} (#${id})` : `Set Effect #${id}`;
+
+const routeDefs: { id: Tab; key: keyof typeof copy.es; icon: typeof LayoutDashboard }[] = [
+  { id: 'server', key: 'navServer', icon: Server },
+  { id: 'apk', key: 'navApk', icon: Smartphone },
+  { id: 'overview', key: 'navOverview', icon: LayoutDashboard },
+  { id: 'accounts', key: 'navAccounts', icon: Users },
+  { id: 'operations', key: 'navOperations', icon: Boxes },
+  { id: 'events', key: 'navEvents', icon: CalendarDays },
+  { id: 'commands', key: 'navCommands', icon: TerminalSquare },
+];
+type LocalCatalog = { characters: CatalogEntry[]; weapons: CatalogEntry[]; items: CatalogEntry[]; costumes: CatalogEntry[]; weaponSkins: CatalogEntry[] };
+const emptyCatalog: LocalCatalog = { characters: [], weapons: [], items: [], costumes: [], weaponSkins: [] };
+
+export default function GMApp() {
+  const [language, setLanguage] = createSignal<Language>('es');
+  const t = (key: keyof typeof copy.es, params?: Record<string, string | number>) => {
+    let text = copy[language()][key] ?? copy.en[key] ?? String(key);
+    if (params) for (const [name, value] of Object.entries(params)) text = text.replaceAll(`{${name}}`, String(value));
+    return text;
+  };
+  const [tab, setTab] = createSignal<Tab>('server');
+  const [address, setAddress] = createSignal((typeof localStorage !== 'undefined' && localStorage.getItem('gm.address')) || 'https://127.0.0.1');
+  const [token, setToken] = createSignal('');
+  const [connected, setConnected] = createSignal(false);
+  const [busy, setBusy] = createSignal(false);
+  const [status, setStatus] = createSignal<ServerStatus>();
+  const [localCatalog, setLocalCatalog] = createSignal<LocalCatalog>(emptyCatalog);
+  const [giveUid, setGiveUid] = createSignal('');
+  const [giveKind, setGiveKind] = createSignal<'dolls' | 'items' | 'weapons' | 'weaponSkins'>('dolls');
+  const [giveCount, setGiveCount] = createSignal('9999');
+  const [giveMaxed, setGiveMaxed] = createSignal(true);
+  const [accounts, setAccounts] = createSignal<Account[]>([]);
+  const [accountQuery, setAccountQuery] = createSignal('');
+  const [accountDetail, setAccountDetail] = createSignal<Record<string, unknown>>();
+  const [commanderLevel, setCommanderLevel] = createSignal('60');
+  const [commands, setCommands] = createSignal<GameCommand[]>([]);
+  const [commandText, setCommandText] = createSignal('');
+  const [commandResult, setCommandResult] = createSignal('');
+  const [notice, setNotice] = createSignal<{ text: string; error?: boolean }>();
+  const [lastAction, setLastAction] = createSignal('');
+  const [itemUid, setItemUid] = createSignal('');
+  const [itemId, setItemId] = createSignal('');
+  const [itemSearch, setItemSearch] = createSignal('');
+  const [itemCount, setItemCount] = createSignal('1');
+  const [gunUid, setGunUid] = createSignal('');
+  const [gunId, setGunId] = createSignal('');
+  const [gunSearch, setGunSearch] = createSignal('');
+  const [gunLevel, setGunLevel] = createSignal('60');
+  const [gunSegment, setGunSegment] = createSignal('6');
+  const [weaponUid, setWeaponUid] = createSignal('');
+  const [weaponId, setWeaponId] = createSignal('');
+  const [weaponSearch, setWeaponSearch] = createSignal('');
+  const [weaponCount, setWeaponCount] = createSignal('1');
+  const [chosenCostumes, setChosenCostumes] = createSignal<number[]>([]);
+  const [chosenSkins, setChosenSkins] = createSignal<number[]>([]);
+  const [cleanUid, setCleanUid] = createSignal('');
+  const [events, setEvents] = createSignal<GameEvent[]>([]);
+  const [slotsUid, setSlotsUid] = createSignal('');
+  const [slotsCharacters, setSlotsCharacters] = createSignal<{ id: number; level: number }[]>([]);
+  const [selectedCharacterId, setSelectedCharacterId] = createSignal(0);
+  const [slotsLoading, setSlotsLoading] = createSignal(false);
+  const [slotsData, setSlotsData] = createSignal<SlotData[]>([]);
+  const [slotsCatalog, setSlotsCatalog] = createSignal<TraitEntry[]>([]);
+  const [wmUid, setWmUid] = createSignal('');
+  const [wmLoading, setWmLoading] = createSignal(false);
+  const [wmSavingWeapon, setWmSavingWeapon] = createSignal(false);
+  const [wmSavingMod, setWmSavingMod] = createSignal(false);
+  const [wmWeapons, setWmWeapons] = createSignal<AccountWeaponModsItem[]>([]);
+  const [wmSearch, setWmSearch] = createSignal('');
+  const [wmSelectedWeaponId, setWmSelectedWeaponId] = createSignal(0);
+  const [wmWeaponLevel, setWmWeaponLevel] = createSignal('1');
+  const [wmWeaponBreak, setWmWeaponBreak] = createSignal('1');
+  const [wmSelectedSlot, setWmSelectedSlot] = createSignal(1);
+  const [wmDraftAffixes, setWmDraftAffixes] = createSignal<AffixDraft[]>([]);
+  const [wmDraftPowerId, setWmDraftPowerId] = createSignal(0);
+  const [eventQuery, setEventQuery] = createSignal('');
+  const [eventOnlyOpen, setEventOnlyOpen] = createSignal(false);
+  const [eventDays, setEventDays] = createSignal('14');
+  const shownEvents = createMemo(() => {
+    const q = eventQuery().trim().toLowerCase();
+    return events()
+      .filter((e) => !eventOnlyOpen() || e.open !== null)
+      .filter((e) => !q || [e.name, e.nameEn ?? '', e.nameEs ?? ''].some((n) => n.toLowerCase().includes(q)) || String(e.id) === q)
+      .slice()
+      .reverse()
+      .slice(0, 200);
+  });
+  // the name in the language of the app (English/Spanish come from the global client), the Chinese one as a hint
+  const eventTitle = (e: GameEvent) => (language() === 'es' ? e.nameEs || e.nameEn : language() === 'en' || language() === 'ja' ? e.nameEn || e.nameEs : '') || e.name || '—';
+  const day = (seconds: number) => (seconds ? new Date(seconds * 1000).toISOString().slice(0, 10) : '—');
+  const [cleanType, setCleanType] = createSignal('items');
+  let poller: number | undefined;
+  let noticeTimer: number | undefined;
+
+  const filteredCharacters = createMemo(() => {
+    const query = normalizeCatalogQuery(gunSearch());
+    return localCatalog().characters.filter((entry) => !query || normalizeCatalogQuery(catalogSearchText(entry)).includes(query));
+  });
+  const filteredWeapons = createMemo(() => {
+    const query = normalizeCatalogQuery(weaponSearch());
+    return localCatalog().weapons.filter((entry) => !query || normalizeCatalogQuery(catalogSearchText(entry)).includes(query));
+  });
+  const filteredItems = createMemo(() => {
+    const query = normalizeCatalogQuery(itemSearch());
+    const found = localCatalog().items.filter((entry) => !query || normalizeCatalogQuery(catalogSearchText(entry)).includes(query));
+    // Items with an icon (the real, obtainable ones) first; the table also holds many retired rows.
+    return [...found.filter((entry) => entry.image), ...found.filter((entry) => !entry.image)].slice(0, 600);
+  });
+  const costumesOfSelected = createMemo(() => localCatalog().costumes.filter((entry) => entry.gunId === Number(gunId())));
+  const skinsOfSelected = createMemo(() => localCatalog().weaponSkins.filter((entry) => entry.weaponId === Number(weaponId())));
+  const toggleIn = (list: () => number[], set: (value: number[]) => void, id: number) => set(list().includes(id) ? list().filter((x) => x !== id) : [...list(), id]);
+  const selectedItem = createMemo(() => localCatalog().items.find((entry) => entry.id === Number(itemId())));
+  const selectedCharacter = createMemo(() => localCatalog().characters.find((entry) => entry.id === Number(gunId())));
+  const selectedWeapon = createMemo(() => localCatalog().weapons.find((entry) => entry.id === Number(weaponId())));
+
+  // a remote Griffin (the Pixel behind the VPS) is trusted by the SHA-256 of its certificate, saved per address the first time (pinning)
+  const isLocalAddress = (url: string) => /^https:\/\/(127\.0\.0\.1|\[::1\]|localhost)(:\d+)?\/?$/i.test(url.trim());
+  const pins = (): Record<string, string> => (typeof localStorage === 'undefined' ? {} : JSON.parse(localStorage.getItem('gm.pins') ?? '{}'));
+  const pinOf = (url: string) => pins()[url.trim().replace(/\/$/, '')];
+
+  async function request<T = unknown>(method: 'GET' | 'POST' | 'DELETE', path: string, body?: unknown): Promise<T> {
+    return await invoke<T>('gm_request', { baseUrl: address().trim(), method, path, token: token(), body: body ?? null, pin: pinOf(address()) ?? null });
+  }
+
+  /** The first connection to a remote server shows its certificate's fingerprint; only once the user accepts it is the token ever sent. */
+  async function trustRemote(): Promise<boolean> {
+    const url = address().trim().replace(/\/$/, '');
+    if (isLocalAddress(url) || pinOf(url)) return true;
+    const fingerprint = await invoke<string>('gm_server_fingerprint', { baseUrl: url });
+    const pretty = fingerprint.match(/.{1,2}/g)?.join(':') ?? fingerprint;
+    if (!window.confirm(`${t('trustCertificate')}\n\n${url}\n\nSHA-256:\n${pretty}`)) return false;
+    localStorage.setItem('gm.pins', JSON.stringify({ ...pins(), [url]: fingerprint }));
+    return true;
+  }
+
+  function notify(text: string, error = false) {
+    setNotice({ text, error });
+    if (noticeTimer) window.clearTimeout(noticeTimer);
+    noticeTimer = window.setTimeout(() => setNotice(undefined), 4600);
+  }
+
+  // Tauri rejects with a plain string; native errors are Error objects. Never render "undefined".
+  function errorMessage(e: unknown): string {
+    if (e instanceof Error) return e.message;
+    if (typeof e === 'string') return e;
+    if (e && typeof e === 'object' && 'message' in e && typeof (e as { message: unknown }).message === 'string') return (e as { message: string }).message;
+    try { return JSON.stringify(e); } catch { return String(e); }
+  }
+
+  async function loadEvents() {
+    setBusy(true);
+    try { setEvents(await request<GameEvent[]>('GET', 'events')); }
+    catch (error) { notify(String(error), true); }
+    finally { setBusy(false); }
+  }
+
+  async function toggleEvent(event: GameEvent) {
+    setBusy(true);
+    try {
+      if (event.open !== null) {
+        await request('DELETE', `events/${event.id}`);
+        notify(`${t('eventsClosed')}: ${event.id}`);
+      } else {
+        const days = Math.min(3650, Math.max(1, Number.parseInt(eventDays(), 10) || 14));
+        await request('POST', `events/${event.id}`, { days });
+        notify(`${t('eventsOpened')}: ${event.id}`);
+      }
+      setLastAction(`${event.id} · ${event.name}`);
+      setEvents(await request<GameEvent[]>('GET', 'events'));
+    } catch (error) { notify(String(error), true); }
+    finally { setBusy(false); }
+  }
+
+  async function refreshStatus() {
+    const next = await request<ServerStatus>('GET', 'status');
+    setStatus(next);
+    setConnected(true);
+  }
+
+  async function connect() {
+    if (token().trim().length < 24) return notify(t('tokenShort'), true);
+    setToken(token().trim());
+    setBusy(true);
+    try {
+      if (!(await trustRemote())) { setBusy(false); return; }
+      localStorage.setItem('gm.address', address().trim());
+      const [nextStatus, commandList] = await Promise.all([
+        request<ServerStatus>('GET', 'status'),
+        request<GameCommand[]>('GET', 'commands'),
+      ]);
+      setStatus(nextStatus);
+      setCommands(commandList);
+      setConnected(true);
+      void mergeServerCatalog();
+      setLastAction(t('connectionVerified'));
+      try {
+        await invoke('save_gm_token', { token: token().trim(), address: address().trim() });
+        notify(t('connectedMessage'));
+      } catch {
+        notify(t('tokenSaveFailed'), true);
+      }
+      if (poller) window.clearInterval(poller);
+      poller = window.setInterval(() => void refreshStatus().catch((e: Error) => {
+        setConnected(false); setLastAction(e.message);
+      }), 5000);
+    } catch (e) { setConnected(false); notify(errorMessage(e), true); }
+    finally { setBusy(false); }
+  }
+
+  function disconnect() {
+    if (poller) window.clearInterval(poller);
+    setConnected(false); setStatus(undefined);
+    setAccounts([]); setAccountDetail(undefined); setCommands([]); setLastAction(t('sessionClosed'));
+  }
+
+  async function searchAccounts() {
+    setBusy(true);
+    try {
+      const query = encodeURIComponent(accountQuery().trim());
+      const data = await request<Account[]>('GET', `accounts?q=${query}`);
+      setAccounts(data); setAccountDetail(undefined);
+      setLastAction(`${t('search')} · ${data.length} ${t('results').toLocaleLowerCase()}`);
+    } catch (e) { notify(errorMessage(e), true); }
+    finally { setBusy(false); }
+  }
+
+  async function openAccount(account: Account) {
+    setAccounts((rows) => rows.map((row) => ({ ...row, selected: row.uid === account.uid })));
+    try {
+      const detail = await request<Record<string, unknown>>('GET', `accounts/${account.uid}`);
+      setAccountDetail(detail); setLastAction(`${t('account')} ${account.uid}`);
+      setCommanderLevel(String((detail.commander as { level?: number } | undefined)?.level ?? 60));
+    } catch (e) { notify(errorMessage(e), true); }
+  }
+
+  async function removeCharacter(gunId: number) {
+    const account = accountDetail()?.account as Record<string, unknown> | undefined;
+    const uid = Number(account?.uid);
+    if (!Number.isInteger(uid) || uid <= 0) return;
+    if (!window.confirm(t('removeCharacterConfirm').replace('{id}', String(gunId)))) return;
+    setBusy(true);
+    try {
+      await request('DELETE', `accounts/${uid}/characters/${gunId}`);
+      setLastAction(`${t('removeCharacter')} · ${uid} · ${gunId}`);
+      notify(t('characterRemoved'));
+      const row = accounts().find((r) => r.uid === uid);
+      if (row) await openAccount(row);
+    } catch (e) { notify(errorMessage(e), true); }
+    finally { setBusy(false); }
+  }
+
+  async function applyCommanderLevel() {
+    const account = accountDetail()?.account as Record<string, unknown> | undefined;
+    const uid = Number(account?.uid);
+    const level = Number(commanderLevel());
+    if (!Number.isInteger(uid) || uid <= 0) return;
+    if (!Number.isInteger(level) || level < 1 || level > 60) { notify(t('commanderLevelInvalid'), true); return; }
+    setBusy(true);
+    try {
+      await request('POST', `accounts/${uid}/commander-level`, { level });
+      setLastAction(`${t('commanderLevel')} · ${uid} · ${level}`);
+      notify(t('commanderLevelDone'));
+      const row = accounts().find((r) => r.uid === uid);
+      if (row) await openAccount(row);
+    } catch (e) { notify(errorMessage(e), true); }
+    finally { setBusy(false); }
+  }
+
+  async function resetSelectedPassword() {
+    const account = accountDetail()?.account as Record<string, unknown> | undefined;
+    const uid = Number(account?.uid);
+    if (!Number.isInteger(uid) || uid <= 0) return;
+    const password = window.prompt(t('resetPasswordPrompt').replace('{uid}', String(uid)));
+    if (password === null || password === '') return;
+    setBusy(true);
+    try {
+      await request('POST', `accounts/${uid}/password`, { password });
+      setLastAction(`${t('resetPassword')} · ${uid}`);
+      notify(t('passwordReset'));
+    } catch (e) { notify(errorMessage(e), true); }
+    finally { setBusy(false); }
+  }
+
+  async function deleteSelectedAccount() {
+    const account = accountDetail()?.account as Record<string, unknown> | undefined;
+    const uid = Number(account?.uid);
+    if (!Number.isInteger(uid) || uid <= 0 || accountDetail()?.online) return;
+    const confirmation = t('deleteAccountConfirm').replace('{uid}', String(uid));
+    if (window.prompt(confirmation) !== String(uid)) return;
+    setBusy(true);
+    try {
+      await request('DELETE', `accounts/${uid}`);
+      setAccounts((rows) => rows.filter((row) => row.uid !== uid));
+      setAccountDetail(undefined);
+      setLastAction(`${t('deleteAccount')} · ${uid}`);
+      notify(t('accountDeleted'));
+      if (status()) await refreshStatus();
+    } catch (e) { notify(errorMessage(e), true); }
+    finally { setBusy(false); }
+  }
+
+  async function runAction(path: string, body: unknown, label: string) {
+    setBusy(true);
+    try {
+      const result = await request<Record<string, unknown>>('POST', path, body);
+      setLastAction(`${label} · ${new Date().toLocaleTimeString()}`);
+      notify(`${label}. ${JSON.stringify(result)}`);
+      if (accountDetail()) {
+        const uid = (accountDetail()!.account as Record<string, unknown> | undefined)?.uid;
+        if (uid) await openAccount({ uid: Number(uid), email: '', isGuest: false, timeLastLogin: '' });
+      }
+      if (status()) await refreshStatus();
+    } catch (e) { notify(errorMessage(e), true); }
+    finally { setBusy(false); }
+  }
+
+  async function grantItem(event: SubmitEvent) {
+    event.preventDefault();
+    const uid = Number(itemUid()), id = Number(itemId()), count = Number(itemCount());
+    if (!Number.isInteger(uid) || uid <= 0 || !Number.isInteger(id) || !localCatalog().items.some((entry) => entry.id === id) || !Number.isInteger(count) || count < 1 || count > 1_000_000) return notify(t('itemValidation'), true);
+    await runAction(`accounts/${uid}/items`, { itemId: id, count }, t('itemDone'));
+  }
+
+  async function grantGun(event: SubmitEvent) {
+    event.preventDefault();
+    const uid = Number(gunUid()), id = Number(gunId()), level = Number(gunLevel()), segment = Number(gunSegment());
+    if (!Number.isInteger(uid) || uid <= 0 || !localCatalog().characters.some((entry) => entry.id === id) || !Number.isInteger(level) || level < 1 || level > 60 || !Number.isInteger(segment) || segment < 0 || segment > 6) return notify(t('characterValidation'), true);
+    await runAction(`accounts/${uid}/characters`, { gunId: id, level, segment }, t('characterDone'));
+    for (const costumeId of chosenCostumes()) await runAction(`accounts/${uid}/costumes`, { costumeId }, t('costumeDone'));
+  }
+
+  async function grantWeapon(event: SubmitEvent) {
+    event.preventDefault();
+    const uid = Number(weaponUid()), id = Number(weaponId()), count = Number(weaponCount());
+    if (!Number.isInteger(uid) || uid <= 0 || !localCatalog().weapons.some((entry) => entry.id === id) || !Number.isInteger(count) || count < 1 || count > 50) return notify(t('weaponValidation'), true);
+    await runAction(`accounts/${uid}/weapons`, { weaponId: id, count }, t('weaponDone'));
+    for (const skinId of chosenSkins()) await runAction(`accounts/${uid}/weapon-skins`, { skinId }, t('weaponSkinDone'));
+  }
+
+  /** Adds what the server tables have and the bundled catalog lacks (dolls and objects of a new update), with the Chinese name of the tables. */
+  async function mergeServerCatalog() {
+    try {
+      type Named = { id: number; name: string; en?: string };
+      const server = await request<{ characters?: Named[]; weapons?: Named[]; items?: Named[] }>('GET', 'catalog');
+      const add = (local: CatalogEntry[], extra: Named[] | undefined, folder: string) => {
+        const known = new Set(local.map((e) => e.id));
+        const missing = (extra ?? []).filter((e) => !known.has(e.id) && e.name).map((e) => ({
+          id: e.id, name: e.name, names: e.en ? { en: e.en, es: e.en } : undefined, aliases: [String(e.id)], image: `/catalog/${folder}/${e.id}.webp`,
+        } as CatalogEntry));
+        return missing.length ? [...local, ...missing] : local;
+      };
+      const current = localCatalog();
+      setLocalCatalog({ ...current, characters: add(current.characters, server.characters, 'characters'), weapons: add(current.weapons, server.weapons, 'weapons'), items: add(current.items, server.items, 'items') });
+    } catch { /* an older server without names: the bundled catalog stays */ }
+  }
+
+  async function giveAll(event: SubmitEvent) {
+    event.preventDefault();
+    const uid = Number(giveUid()), kind = giveKind(), count = Number(giveCount());
+    if (!Number.isInteger(uid) || uid <= 0) return notify(t('uidInvalid'), true);
+    if ((kind === 'items' && (!Number.isInteger(count) || count < 1 || count > 999_999_999)) || (kind === 'weapons' && (!Number.isInteger(count) || count < 1 || count > 10))) return notify(t('itemValidation'), true);
+    if (!window.confirm(t('giveAllConfirm').replace('{uid}', String(uid)))) return;
+    await runAction(`accounts/${uid}/give-all`, { kind, count: kind === 'items' || kind === 'weapons' ? count : undefined, maxed: kind === 'dolls' && giveMaxed() }, t('giveAllDone'));
+  }
+
+  async function cleanInventory(event: SubmitEvent) {
+    event.preventDefault();
+    const uid = Number(cleanUid());
+    if (!Number.isInteger(uid) || uid <= 0) return notify(t('uidInvalid'), true);
+    const confirmation = t('resetConfirm').replace('{uid}', String(uid));
+    if (window.prompt(confirmation) !== String(uid)) return;
+    await runAction(`accounts/${uid}/clean`, { confirmUid: uid, type: cleanType() }, t('cleanDone'));
+  }
+
+  async function loadAccountCharacters() {
+    const uid = Number(slotsUid());
+    if (!Number.isInteger(uid) || uid <= 0) return notify(t('uidInvalid'), true);
+    setSlotsLoading(true);
+    try {
+      const [data, catalog] = await Promise.all([
+        request<{ uid?: number; characters?: { id: number; level: number; slots?: string[] }[] }>('GET', `accounts/${uid}/remoulding/characters`),
+        request<TraitEntry[]>('GET', 'remoulding/traits-catalog').catch(() => slotsCatalog()),
+      ]);
+      if (Array.isArray(catalog) && catalog.length > 0) setSlotsCatalog(catalog);
+      const list = Array.isArray(data?.characters) ? data.characters! : Array.isArray(data) ? (data as unknown as { id: number; level: number }[]) : [];
+      setSlotsCharacters(list);
+      setSelectedCharacterId(0);
+      setSlotsData([]);
+      notify(`${t('accountLoaded')} · ${list.length} ${t('charsWithCores')}`);
+    } catch (e) { notify(errorMessage(e), true); }
+    finally { setSlotsLoading(false); }
+  }
+
+  // level cap of a trait group: mapping first, server catalog as fallback
+  const maxLevelOf = (group: number): number => {
+    const meta = traitMap[String(group)];
+    if (meta?.maxLevel) return meta.maxLevel;
+    const rows = slotsCatalog().filter((c) => c.group === group);
+    return rows.length ? Math.max(...rows.map((c) => c.level)) : 1;
+  };
+
+  // static level text for a trait entry: "Lv.3 · 3%" — levels are not editable
+  // (changing one invalidates the core)
+  const levelLabel = (t?: { id: number; level: number }): string => {
+    if (!t?.id) return 'Lv.0';
+    const lv = Math.max(t.level || 1, 1);
+    const value = traitMap[String(Math.floor(t.id / 100))]?.levels?.[lv - 1];
+    return `Lv.${lv}${value ? ` · ${value}` : ''}`;
+  };
+
+  // the 4 official main-stat groups of a core type: 1T001..1T004
+  // (type 1 → 11001-11004 HP Boost/Defense Boost/Pinpoint Defense/Annular Defense, etc.)
+  const mainStatGroups = (type: number): number[] =>
+    [1, 2, 3, 4].map((g) => 10000 + type * 1000 + g);
+
+  // dropdown options for one trait position:
+  //  - trait 1 (main stat): only the core type's 4 official main-stat traits
+  //  - traits 2/3: any trait except this core's main-stat pool and the other slot's pick
+  const traitOptions = (s: SlotData, j: number): [string, TraitMeta][] => {
+    const entries = Object.entries(traitMap);
+    let list: [string, TraitMeta][];
+    if (j === 0) {
+      const mains = s.type != null ? new Set(mainStatGroups(s.type)) : null;
+      list = mains ? entries.filter(([id]) => mains.has(Number(id))) : entries;
+    } else {
+      // the core's 4 main-stat traits belong to trait 1 and are never valid as subs,
+      // while mains of the OTHER categories stay selectable
+      const blocked = new Set<number>(s.type != null ? mainStatGroups(s.type) : []);
+      const other = s.traits[j === 1 ? 2 : 1]?.id;
+      if (other) blocked.add(Math.floor(other / 100));
+      list = entries.filter(([id]) => !blocked.has(Number(id)));
+    }
+    const current = s.traits[j]?.id ? Math.floor(s.traits[j].id / 100) : 0;
+    if (current && !list.some(([id]) => Number(id) === current)) {
+      const cur = entries.find(([id]) => Number(id) === current);
+      if (cur) list.push(cur);
+    }
+    return list;
+  };
+
+  // trait id -> { name, level } from FeaturesEntryData (server traits-catalog)
+  const traitInfo = (id: number) => {
+    // First try to get from server catalog
+    const serverTrait = slotsCatalog().find((c) => c.id === id);
+    if (serverTrait) return serverTrait;
+    
+    // Fall back to trait mapping data (group key = id / 100)
+    const mapped = mappedTrait(id);
+    if (mapped) {
+      return {
+        id,
+        name: mapped.name,
+        type: 0, // Default type
+        group: 0, // Default group
+        level: 1, // Default level
+        value: 0, // Default value
+      };
+    }
+    
+    return null;
+  };
+
+  async function loadCharacterSlots(uid: number, gunId: number) {
+    try {
+      const data = await request<{ uid?: number; gunId?: number; slots?: { slot: number; pluginId: string | null; editable: boolean; coreId: number | null; stcId?: number | null; type?: number | null; entries: { id: number; name?: string; level: number }[] }[] }>('GET', `accounts/${uid}/remoulding/slots/${gunId}`);
+      const slots = Array.isArray(data?.slots) ? data.slots : [];
+      const result: SlotData[] = slots.map(s => ({
+        slot: s.slot,
+        coreId: s.coreId ?? s.stcId ?? null,
+        stcId: s.stcId ?? null,
+        type: s.type ?? null,
+        pluginId: s.pluginId ?? null,
+        editable: !!s.editable,
+        traits: (s.entries ?? []).map(e => {
+          const trait = traitInfo(e.id);
+          return { 
+            id: e.id, 
+            level: e.level, 
+            name: e.name || trait?.name || mappedTrait(e.id)?.name || `Trait #${e.id}` 
+          };
+        }),
+      }));
+      setSlotsData(result);
+      notify(`${t('slotsLoaded')} · ${result.filter(r => r.pluginId !== null).length}/6`);
+    } catch (e) { notify(errorMessage(e), true); }
+  }
+
+
+  // Always render 6 slot cards (placeholders until chips are loaded).
+  const displaySlots = createMemo<SlotData[]>(() => {
+    const loaded = slotsData();
+    if (loaded.length > 0) return loaded;
+    return Array.from({ length: 6 }, (_, i) => ({ slot: i + 1, coreId: null, pluginId: null, editable: false, traits: [] }));
+  });
+
+  async function applyCharacterTraits() {
+    const uid = Number(slotsUid());
+    const gunId = selectedCharacterId();
+    if (!Number.isInteger(uid) || uid <= 0) return notify(t('uidInvalid'), true);
+    if (!Number.isInteger(gunId) || gunId <= 0) return notify(t('slotsSelectCharacter'), true);
+    const changed = slotsData().filter(s => s.pluginId !== null && s.editable);
+    if (changed.length === 0) return notify(t('slotsNothingEditable'), true);
+    try {
+      for (const s of changed) {
+        const traits = s.traits.filter(t => t.id > 0).map(t => t.id);
+        if (traits.length === 0) continue;
+        // pluginId travels as a string: 1.8e18 exceeds Number.MAX_SAFE_INTEGER
+        await request('POST', `accounts/${uid}/remoulding/traits`, { pluginId: s.pluginId!, traits });
+      }
+      await loadCharacterSlots(uid, gunId);
+      notify(t('slotsApplied'));
+    } catch (e) { notify(errorMessage(e), true); }
+  }
+
+  const wmWeaponEntry = (weaponId: number) => localCatalog().weapons.find((w) => w.id === weaponId);
+  const wmDollEntry = (gunId: number) => (gunId > 0 ? localCatalog().characters.find((c) => c.id === gunId) : undefined);
+
+  const wmWeaponDisplayLabel = (w: AccountWeaponModsItem) => {
+    const we = wmWeaponEntry(w.weaponId);
+    const de = wmDollEntry(w.gunId);
+    const wName = we ? itemWeaponName(we, language()) : `Weapon #${w.weaponId}`;
+    const dName = de ? catalogName(de, language()) : w.gunId > 0 ? `Doll #${w.gunId}` : '';
+    const vTier = Math.min(6, Math.max(1, w.breakTimes || 1));
+    const attachedCount = w.slots.filter((s) => s.mod !== null).length;
+    return `${wName} (#${w.weaponInstanceId}) · Lv.${w.level} V${vTier}${dName ? ` · ${dName}` : ''} · ${attachedCount}/4`;
+  };
+
+  const filteredWmWeapons = createMemo(() => {
+    const q = normalizeCatalogQuery(wmSearch());
+    if (!q) return wmWeapons();
+    return wmWeapons().filter((w) => {
+      const we = wmWeaponEntry(w.weaponId);
+      const de = wmDollEntry(w.gunId);
+      const text = [
+        String(w.weaponInstanceId),
+        String(w.weaponId),
+        String(w.gunId),
+        we ? catalogSearchText(we) : '',
+        de ? catalogSearchText(de) : '',
+      ].join(' ');
+      return normalizeCatalogQuery(text).includes(q);
+    });
+  });
+
+  const selectedWmWeapon = createMemo(() => wmWeapons().find((w) => w.weaponInstanceId === wmSelectedWeaponId()));
+  const selectedWmSlot = createMemo(() => selectedWmWeapon()?.slots.find((s) => s.slot === wmSelectedSlot()));
+  const selectedWmMod = createMemo(() => selectedWmSlot()?.mod ?? null);
+
+  function syncDraftForMod(mod: WeaponModDataItem | null) {
+    if (!mod) {
+      setWmDraftAffixes([]);
+      setWmDraftPowerId(0);
+      return;
+    }
+    setWmDraftAffixes(mod.affixes.map((a) => ({ ...a, options: a.options })));
+    setWmDraftPowerId(mod.powerId || 0);
+  }
+
+  function selectWmWeapon(weapon: AccountWeaponModsItem | undefined, preferredSlot?: number) {
+    if (!weapon) {
+      setWmSelectedWeaponId(0);
+      setWmWeaponLevel('1');
+      setWmWeaponBreak('1');
+      setWmSelectedSlot(1);
+      syncDraftForMod(null);
+      return;
+    }
+    setWmSelectedWeaponId(weapon.weaponInstanceId);
+    setWmWeaponLevel(String(Math.min(60, Math.max(1, weapon.level || 1))));
+    setWmWeaponBreak(String(Math.min(6, Math.max(1, weapon.breakTimes || 1))));
+    const firstEquipped = weapon.slots.find((s) => s.mod !== null)?.slot ?? 1;
+    const slotNum = preferredSlot && preferredSlot >= 1 && preferredSlot <= 4 ? preferredSlot : firstEquipped;
+    setWmSelectedSlot(slotNum);
+    syncDraftForMod(weapon.slots.find((s) => s.slot === slotNum)?.mod ?? null);
+  }
+
+  function selectWmSlot(slotNum: number) {
+    setWmSelectedSlot(slotNum);
+    const mod = selectedWmWeapon()?.slots.find((s) => s.slot === slotNum)?.mod ?? null;
+    syncDraftForMod(mod);
+  }
+
+  async function loadWeaponMods(keepSelection = false) {
+    const uid = Number(wmUid());
+    if (!Number.isInteger(uid) || uid <= 0) return notify(t('uidInvalid'), true);
+    const prevWeaponId = keepSelection ? wmSelectedWeaponId() : 0;
+    const prevSlot = keepSelection ? wmSelectedSlot() : undefined;
+    setWmLoading(true);
+    try {
+      const data = await request<{ uid?: number; weapons?: AccountWeaponModsItem[] }>('GET', `accounts/${uid}/weapon-mods`);
+      const list = Array.isArray(data?.weapons) ? data.weapons : [];
+      setWmWeapons(list);
+      const next = (prevWeaponId ? list.find((w) => w.weaponInstanceId === prevWeaponId) : undefined)
+        ?? list.find((w) => w.hasAttachments)
+        ?? list[0];
+      selectWmWeapon(next, prevSlot);
+      if (!keepSelection) notify(`Loaded ${list.length} weapons (${list.filter((w) => w.hasAttachments).length} with attachments).`);
+    } catch (e) { notify(errorMessage(e), true); }
+    finally { setWmLoading(false); }
+  }
+
+  async function saveWeaponStats() {
+    const uid = Number(wmUid());
+    const weapon = selectedWmWeapon();
+    if (!Number.isInteger(uid) || uid <= 0) return notify(t('uidInvalid'), true);
+    if (!weapon) return notify('Select a weapon first.', true);
+    const level = Number(wmWeaponLevel());
+    const breakTimes = Number(wmWeaponBreak());
+    if (!Number.isInteger(level) || level < 1 || level > 60) return notify('Weapon level must be between 1 and 60.', true);
+    if (!Number.isInteger(breakTimes) || breakTimes < 1 || breakTimes > 6) return notify('Refinement must be V1–V6 (1–6).', true);
+    setWmSavingWeapon(true);
+    try {
+      await request('POST', `accounts/${uid}/weapons/${weapon.weaponInstanceId}/stats`, { level, breakTimes });
+      setLastAction(`Weapon #${weapon.weaponInstanceId} · Lv.${level} V${breakTimes}`);
+      notify(`Saved weapon Lv.${level} · V${breakTimes}.`);
+      await loadWeaponMods(true);
+    } catch (e) { notify(errorMessage(e), true); }
+    finally { setWmSavingWeapon(false); }
+  }
+
+  function updateDraftAffix(index: number, patch: Partial<AffixDraft>) {
+    setWmDraftAffixes((rows) => rows.map((row, i) => (i === index ? { ...row, ...patch } : row)));
+  }
+
+  function setAllCalibration(permille: number) {
+    setWmDraftAffixes((rows) => rows.map((row) => (row.enabled && row.property > 0 ? { ...row, calibrationPermille: permille } : row)));
+  }
+
+  async function saveSelectedMod() {
+    const uid = Number(wmUid());
+    const mod = selectedWmMod();
+    if (!Number.isInteger(uid) || uid <= 0) return notify(t('uidInvalid'), true);
+    if (!mod) return notify('Select an equipped attachment slot first.', true);
+    setWmSavingMod(true);
+    try {
+      const affixes = wmDraftAffixes().map((a) => ({
+        property: a.enabled ? a.property : 0,
+        value: a.enabled && a.property > 0 ? a.value : 0,
+        calibrationPermille: a.enabled && a.property > 0 ? a.calibrationPermille : 0,
+      }));
+      const payload: { affixes: typeof affixes; powerId?: number } = { affixes };
+      if (mod.availablePowers.length > 0) payload.powerId = wmDraftPowerId();
+      await request('POST', `accounts/${uid}/weapon-mods/${mod.modId}`, payload);
+      setLastAction(`Attachment #${mod.modId} updated`);
+      notify(`Saved attachment #${mod.modId}.`);
+      await loadWeaponMods(true);
+    } catch (e) { notify(errorMessage(e), true); }
+    finally { setWmSavingMod(false); }
+  }
+
+  async function executeCommand(event: SubmitEvent) {
+    event.preventDefault();
+    if (!commandText().trim()) return;
+    setBusy(true);
+    try {
+      const result = await request('POST', 'commands', { command: commandText().trim() });
+      setCommandResult(JSON.stringify(result, null, 2));
+      setLastAction(`${t('execute')} · ${new Date().toLocaleTimeString()}`);
+    } catch (e) { setCommandResult(errorMessage(e)); }
+    finally { setBusy(false); }
+  }
+
+  onMount(() => {
+    // the last server (local or the Pixel) and its own token; read here, after the page is in the window (the prerender has no storage)
+    const savedAddress = localStorage.getItem('gm.address');
+    if (savedAddress) setAddress(savedAddress);
+    void invoke<string | null>('load_saved_gm_token', { address: address().trim() }).then((saved) => {
+      if (saved) setToken(saved);
+    }).catch(() => undefined);
+    const savedLanguage = localStorage.getItem('griffin-gm-language');
+    if (savedLanguage === 'es' || savedLanguage === 'en' || savedLanguage === 'zh' || savedLanguage === 'ja') setLanguage(savedLanguage);
+    void fetch(gmCatalogUrl).then((response) => {
+      if (!response.ok) throw new Error(`Catalog file returned ${response.status}`);
+      return response.json() as Promise<LocalCatalog>;
+    }).then(setLocalCatalog).catch(() => notify(t('catalogLoadError'), true));
+    void import('@tauri-apps/api/window').then(({ getCurrentWindow }) => getCurrentWindow().setTitle('Griffin GM Tools'));
+  });
+  onCleanup(() => { if (poller) window.clearInterval(poller); if (noticeTimer) window.clearTimeout(noticeTimer); });
+
+  return (
+    <div class="app-shell flex h-screen min-h-[720px] w-screen min-w-[1080px] overflow-hidden bg-ink-950 text-ice-100">
+      <aside class="sidebar relative flex w-[248px] shrink-0 flex-col border-r border-white/[0.07] bg-[#111416] px-4 py-5">
+        <div class="brand flex items-center gap-3 px-2 pb-8">
+          <div class="brand-mark grid size-12 place-items-center rounded-xl border border-white/10 bg-[#252a2e] p-1 shadow-[0_0_28px_#f2762b25]"><img src="/griffin-logo.png" alt="Elmo CE" class="h-full w-full object-contain" /></div>
+          <div><div class="text-[15px] font-black tracking-[.22em]">GRIFFIN</div><div class="mt-0.5 text-[10px] font-semibold tracking-[.28em] text-aqua-300">GM CONTROL</div></div>
+        </div>
+        <div class="mb-2 flex items-center justify-between px-3 text-[10px] font-bold uppercase tracking-[.2em] text-ice-500"><span>{t('workspace')}</span><select aria-label={t('language')} class="language-select" value={language()} onChange={(e) => { const next = e.currentTarget.value as Language; setLanguage(next); localStorage.setItem('griffin-gm-language', next); }}><option value="es">ES</option><option value="en">EN</option><option value="zh">中文</option><option value="ja">日本語</option></select></div>
+        <nav class="flex flex-col gap-1"><For each={routeDefs}>{(route) => { const Icon = route.icon; return <button onClick={() => setTab(route.id)} class={`nav-item group flex h-11 items-center gap-3 rounded-lg px-3 text-left text-[13px] font-semibold transition ${tab() === route.id ? 'active-nav' : 'text-ice-300 hover:bg-white/[0.045] hover:text-white'}`}><Icon size={17} strokeWidth={1.8}/><span>{t(route.key)}</span><Show when={tab() === route.id}><ArrowRight class="ml-auto text-aqua-300" size={15}/></Show></button>; }}</For></nav>
+        <div class="mt-8 mb-2 px-3 text-[10px] font-bold uppercase tracking-[.2em] text-ice-500">{t('server')}</div>
+        <div class="mx-1 rounded-xl border border-white/[0.07] bg-white/[0.025] p-3"><div class="flex items-center gap-2 text-xs font-semibold"><span class={`status-dot ${connected() ? 'online' : ''}`}></span>{connected() ? 'Griffin local' : t('disconnected')}</div><div class="mt-2 truncate pl-4 text-[11px] text-ice-500">{address().replace('https://', '')}</div></div>
+        <div class="mt-auto rounded-xl border border-white/[0.07] bg-[#191c1e] p-3.5"><div class="mb-2 flex items-center gap-2 text-xs font-bold text-ice-100"><Activity size={15} class="text-aqua-300"/>{t('liveConsole')}</div><p class="m-0 text-[11px] leading-relaxed text-ice-500">{lastAction() || t('waitingServer')}</p><div class="mt-3 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-ice-500"><span class={`status-dot ${connected() ? 'online' : ''}`}></span>{connected() ? t('secureLink') : t('waitingServer')}</div></div>
+        <div class="mt-4 flex items-center justify-between px-2 text-[10px] text-ice-500"><span>{t('localBuild')}</span><span>v0.2</span></div>
+      </aside>
+
+      <main class="main-canvas relative flex min-w-0 flex-1 flex-col overflow-hidden">
+        <header class="topbar flex h-[76px] shrink-0 items-center justify-between border-b border-white/[0.07] px-8">
+          <div><div class="text-[10px] font-bold uppercase tracking-[.2em] text-ice-500">Griffin Server / <span class="text-aqua-300">{t(routeDefs.find((route) => route.id === tab())!.key)}</span></div><h1 class="mt-1 text-[19px] font-bold tracking-wide">{tab() === 'server' ? t('navServer') : tab() === 'apk' ? t('navApk') : tab() === 'overview' ? t('center') : tab() === 'accounts' ? t('accountAdmin') : tab() === 'operations' ? t('gameOps') : t('serverCommands')}</h1></div>
+          <div class="flex items-center gap-3"><div class="hidden items-center gap-2 rounded-lg border border-white/[0.07] bg-white/[0.025] px-3 py-2 text-[11px] text-ice-300 xl:flex"><Server size={14} class="text-aqua-300"/> {address()}</div><div class={`connection-pill flex items-center gap-2 rounded-lg border px-3 py-2 text-[11px] font-bold ${connected() ? 'border-aqua-400/20 bg-aqua-400/[0.07] text-aqua-300' : 'border-white/[0.08] bg-white/[0.025] text-ice-500'}`}><Wifi size={14}/>{connected() ? t('online') : t('offline')}</div><Show when={connected()}><button class="icon-button" title={t('disconnect')} onClick={disconnect}><LogOut size={16}/></button></Show></div>
+        </header>
+
+        <div class="content-scroll flex-1 overflow-y-auto px-8 py-7">
+          <Show when={!connected()}><section class="connect-card relative mx-auto mb-7 max-w-[1040px] overflow-hidden rounded-2xl border border-aqua-300/15 bg-ink-900 p-6 shadow-[0_25px_100px_#0004]"><div class="connect-glow pointer-events-none absolute -right-10 -top-24 size-80 rounded-full bg-aqua-400/[0.09] blur-3xl"></div><div class="relative flex items-start justify-between gap-8"><div class="max-w-lg"><div class="mb-2 flex items-center gap-2 text-[10px] font-bold uppercase tracking-[.2em] text-aqua-300"><ShieldCheck size={14}/>{t('adminAccess')}</div><h2 class="m-0 text-xl font-bold">{t('connectTitle')}</h2><p class="mb-0 mt-2 text-sm leading-relaxed text-ice-500">{t('connectDescription')}</p></div><form class="grid w-[540px] grid-cols-[1fr_1.3fr_auto] items-end gap-2" onSubmit={(e) => { e.preventDefault(); void connect(); }}><label class="text-[10px] font-bold uppercase tracking-wider text-ice-500">{t('serverAddress')}<input class="input-field mt-1.5 w-full" value={address()} onInput={(e) => setAddress(e.currentTarget.value)} /></label><label class="text-[10px] font-bold uppercase tracking-wider text-ice-500">{t('token')}<input class="input-field mt-1.5 w-full" type="password" autocomplete="off" value={token()} onInput={(e) => setToken(e.currentTarget.value)} placeholder={t('tokenPlaceholder')} /></label><button class="primary-button h-[40px]" disabled={busy()}>{busy() ? <LoaderCircle class="animate-spin" size={16}/> : <ArrowRight size={16}/>} {busy() ? t('connecting') : t('connect')}</button></form></div></section></Show>
+
+          <Show when={tab() === 'server'}><ServerPanel language={language()} notify={notify} onStarted={() => { void invoke<string | null>('manager_saved_token').then((saved) => { if (saved) { setAddress('https://127.0.0.1'); setToken(saved); void connect(); } }).catch(() => undefined); }}/></Show>
+          <Show when={tab() === 'apk'}><ApkPatcherPanel language={language()} notify={notify}/></Show>
+          <Show when={tab() === 'overview'}><div class="mb-6 flex items-end justify-between"><div><h2 class="section-title">{t('serverState')}</h2><p class="section-subtitle">{t('serverStateHint')}</p></div><button class="quiet-button" disabled={!connected() || busy()} onClick={() => void refreshStatus()}><RefreshCw size={14}/> {t('refresh')}</button></div><div class="mb-6 grid grid-cols-4 gap-4"><StatCard icon={Gauge} label={t('uptime')} value={status() ? `${Math.floor(status()!.uptimeSeconds / 3600)}h ${Math.floor(status()!.uptimeSeconds % 3600 / 60)}m` : '—'} hint={t('process')} tone="aqua"/><StatCard icon={Database} label={t('database')} value={status()?.database ?? '—'} hint={t('postgres')} tone="blue"/><StatCard icon={Users} label={t('playersOnline')} value={status()?.online?.toString() ?? '—'} hint={t('sessions')} tone="amber"/><StatCard icon={ShieldCheck} label={t('accounts')} value={status()?.accounts?.toLocaleString() ?? '—'} hint={t('registered')} tone="violet"/></div><div class="grid grid-cols-[1.35fr_.85fr] gap-4"><section class="surface-card min-h-[310px] p-5"><div class="mb-4 flex items-center justify-between"><div><h3 class="card-title">{t('recentActivity')}</h3><p class="card-caption">{t('sessionLog')}</p></div><span class="tiny-chip"><Activity size={12}/> LIVE</span></div><div class="flex items-start gap-3 border-t border-white/[0.06] py-4"><div class="activity-icon"><ShieldCheck size={15}/></div><div class="min-w-0"><div class="text-[13px] font-semibold">{lastAction() || t('waitingServer')}</div><div class="mt-1 text-[11px] text-ice-500">{t('auditSaved')}</div></div><span class="ml-auto whitespace-nowrap text-[10px] text-ice-500">{t('now')}</span></div><div class="empty-log mt-5"><Activity size={18}/><span>{t('newOps')}</span></div></section><section class="surface-card p-5"><div class="mb-4"><h3 class="card-title">{t('shortcuts')}</h3><p class="card-caption">{t('adminTools')}</p></div><QuickRow icon={Users} title={t('findAccount')} subtitle={t('accountState')} onClick={() => setTab('accounts')}/><QuickRow icon={Gift} title={t('manageInventory')} subtitle={t('inventoryTools')} onClick={() => setTab('operations')} amber/><QuickRow icon={Command} title={t('controlledConsole')} subtitle={t('allowedCommands')} onClick={() => setTab('commands')} violet/><div class="mt-4 rounded-lg border border-white/[0.06] bg-black/10 p-3 text-[11px] leading-relaxed text-ice-500"><CircleHelp size={14} class="mr-2 inline text-aqua-300"/>{t('compatibleData')}</div></section></div></Show>
+
+          <Show when={tab() === 'accounts'}><div class="mb-5"><h2 class="section-title">{t('playerAccounts')}</h2><p class="section-subtitle">{t('accountSearchHint')}</p></div><div class="grid grid-cols-[.9fr_1.1fr] gap-4"><section class="surface-card overflow-hidden"><div class="border-b border-white/[0.06] p-4"><form class="flex gap-2" onSubmit={(e) => {e.preventDefault(); void searchAccounts();}}><div class="search-field"><Search size={15}/><input aria-label={t('searchUidEmail')} placeholder={t('emailPlaceholder')} value={accountQuery()} onInput={(e) => setAccountQuery(e.currentTarget.value)}/></div><button class="primary-button square" title={t('search')}><Search size={16}/></button></form><div class="mt-3 flex items-center justify-between text-[10px] text-ice-500"><span>{accounts().length} {t('results')}</span><button class="text-button" onClick={() => void searchAccounts()}><RefreshCw size={12}/> {t('queryRefresh')}</button></div></div><div class="max-h-[560px] overflow-auto"><Show when={accounts().length > 0} fallback={<div class="empty-state"><Search size={21}/><span>{t('searchAccountHint')}</span></div>}><For each={accounts()}>{(account) => <button class={`account-row ${account.selected ? 'selected' : ''}`} onClick={() => void openAccount(account)}><span class="avatar">{String(account.uid).slice(-2)}</span><span class="min-w-0 flex-1 text-left"><b>{account.email || t('guestAccount')}</b><small>UID {account.uid} · {account.isGuest ? t('guest') : t('account')}</small></span><span class="text-right"><i class={`status-dot ${account.selected ? 'online' : ''}`}></i><small class="block">{account.timeLastLogin ? new Date(account.timeLastLogin).toLocaleDateString(language()) : '—'}</small></span></button>}</For></Show></div></section><section class="surface-card min-h-[360px] overflow-hidden"><Show when={accountDetail()} fallback={<div class="empty-state h-full"><Users size={24}/><span>{t('selectAccount')}</span></div>}>{(detail) => { const a = detail().account as Record<string, unknown> | undefined; const inv = detail().inventory as Record<string, unknown> | undefined; const list = (key: string) => Array.isArray(inv?.[key]) ? inv?.[key] as unknown[] : []; return <><div class="flex items-center justify-between border-b border-white/[0.06] p-5"><div><div class="text-[10px] font-bold uppercase tracking-[.17em] text-aqua-300">{t('profile')}</div><h3 class="mt-1 text-lg font-bold">{String(a?.email || t('guest'))}</h3><div class="mt-1 text-xs text-ice-500">UID {String(a?.uid ?? '')}</div></div><div class="flex items-center gap-3"><span class={`tiny-chip ${detail().online ? '' : 'muted-chip'}`}><i class={`status-dot ${detail().online ? 'online' : ''}`}></i>{detail().online ? t('onlineStatus') : t('offlineStatus')}</span><button class="text-button" disabled={!connected() || busy() || !a?.email} onClick={() => void resetSelectedPassword()} title={t('resetPassword')}><KeyRound size={14}/>{t('resetPassword')}</button><button class="danger-button account-delete-button" disabled={!connected() || busy() || detail().online === true} onClick={() => void deleteSelectedAccount()} title={detail().online === true ? t('deleteAccountOffline') : t('deleteAccount') }><Trash2 size={14}/>{t('deleteAccount')}</button></div></div><Show when={detail().online}><div class="border-b border-white/[0.06] px-5 py-2 text-[11px] text-ice-500">{t('deleteAccountOffline')}</div></Show>{(() => { const c = detail().commander as { fresh?: boolean; level?: number; exp?: number } | undefined; return <div class="flex items-center gap-3 border-b border-white/[0.06] px-5 py-3"><div class="min-w-0 flex-1"><div class="text-[10px] font-bold uppercase tracking-widest text-ice-500">{t('commanderLevel')}</div><div class="mt-1 text-[13px] font-semibold">{t('levelShort')} {c?.level ?? '—'} <span class="text-[11px] font-normal text-ice-500">· {c?.fresh ? t('modeFresh') : t('modeVeteran')}{c?.fresh ? ` · EXP ${c?.exp ?? 0}` : ''}</span></div><Show when={!c?.fresh}><div class="mt-1 text-[11px] text-ice-500">{t('commanderVeteranHint')}</div></Show></div><input class="input-field w-20" type="number" min="1" max="60" value={commanderLevel()} disabled={!c?.fresh} onInput={(e) => setCommanderLevel(e.currentTarget.value)}/><button class="primary-button" disabled={!connected() || busy() || !c?.fresh} onClick={() => void applyCommanderLevel()}>{t('commanderLevelApply')}</button></div>; })()}<div class="grid grid-cols-3 gap-2 border-b border-white/[0.06] p-4">{[[t('characters'), list('guns').length], [t('weapons'), list('weapons').length], [t('objects'), list('items').length], [t('costumes'), list('costumes').length], [t('modules'), list('weaponMods').length], [t('backgrounds'), list('backgrounds').length]].map(([label, value]) => <div class="metric-tile"><span>{label}</span><b>{value}</b></div>)}</div><div class="p-4"><div class="mb-2 text-[10px] font-bold uppercase tracking-widest text-ice-500">{t('characterState')}</div><div class="max-h-[300px] overflow-auto"><For each={(list('guns') as Record<string, unknown>[])}>{(gun) => <div class="detail-row"><span class="grid size-8 place-items-center rounded-md bg-aqua-400/10 text-[10px] font-bold text-aqua-300">{String(gun.gunId).slice(-3)}</span><span class="flex-1 text-xs">{(() => { const e = localCatalog().characters.find((c) => c.id === Number(gun.gunId)); return e ? <>{catalogName(e, language())} <span class="text-ice-500">#{String(gun.gunId)}</span></> : `${t('character')} ${String(gun.gunId)}`; })()}</span><span class="text-xs font-bold text-ice-300">{t('levelShort')} {String(gun.level)}</span><span class="text-[10px] text-ice-500">{t('bond')} {String(gun.loveLevel)}</span><button class="text-button" disabled={!connected() || busy()} title={t('removeCharacter')} onClick={() => void removeCharacter(Number(gun.gunId))}><Trash2 size={13}/></button></div>}</For><For each={(list('items') as Record<string, unknown>[]).slice(0, 18)}>{(item) => <div class="detail-row"><span class="grid size-8 place-items-center rounded-md bg-amber-300/10 text-amber-300"><Package size={15}/></span><span class="flex-1 text-xs">{(() => { const e = localCatalog().items.find((c) => c.id === Number(item.itemId)); return e ? <>{itemWeaponName(e, language())} <span class="text-ice-500">#{String(item.itemId)}</span></> : `${t('item')} ${String(item.itemId)}`; })()}</span><span class="text-xs font-bold text-ice-300">×{String(item.count)}</span><span class="text-[10px] text-ice-500">{Number(item.type) === 1 ? t('resource') : t('itemLabel')}</span></div>}</For></div></div></>; }}</Show></section></div></Show>
+
+          <Show when={tab() === 'operations'}><div class="mb-5"><h2 class="section-title">{t('operationsTitle')}</h2><p class="section-subtitle">{t('operationsHint')}</p></div><div class="grid grid-cols-2 gap-4">
+            <form class="surface-card operation-card" onSubmit={grantItem}><OperationHeading icon={Gift} title={t('grantObject')} subtitle={t('objectHint')} number="01" tone="aqua"/><Field label={t('accountUid')}><input class="input-field" inputmode="numeric" placeholder="100001" value={itemUid()} onInput={(e) => setItemUid(e.currentTarget.value)}/></Field><Field label={t('searchItem')}><CatalogPicker language={language()} nameMode="item-weapon" id="items" total={localCatalog().items.length} entries={filteredItems()} selectedId={Number(itemId())} query={itemSearch()} placeholder={t('itemSearchPlaceholder')} empty={t('noMatches')} resultsLabel={t('catalogResults')} onQuery={(value) => { setItemSearch(value); setItemId(''); }} choose={(entry) => { setItemId(String(entry.id)); setItemSearch(itemWeaponName(entry, language())); }} /></Field><div class="selection-summary"><Show when={selectedItem()}>{(entry) => <><Show when={entry().image}><img src={entry().image} alt=""/></Show><span>{itemWeaponName(entry(), language())} <small>#{entry().id}</small></span></>}</Show><Show when={!selectedItem()}><span>{t('chooseItem')}</span></Show></div><Field label={t('quantity')}><input class="input-field" type="number" min="1" max="1000000" value={itemCount()} onInput={(e) => setItemCount(e.currentTarget.value)}/></Field><button class="primary-button mt-2 w-full" disabled={!connected() || busy() || !selectedItem()}><Plus size={15}/>{t('grantToAccount')}</button></form>
+
+            <form class="surface-card operation-card" onSubmit={grantGun}><OperationHeading icon={Users} title={t('grantCharacter')} subtitle={t('characterHint')} number="02" tone="violet"/><Field label={t('accountUid')}><input class="input-field" inputmode="numeric" placeholder="100001" value={gunUid()} onInput={(e) => setGunUid(e.currentTarget.value)}/></Field><Field label={t('searchCharacter')}><CatalogPicker language={language()} id="characters" entries={filteredCharacters()} selectedId={Number(gunId())} query={gunSearch()} placeholder={t('characterSearchPlaceholder')} empty={t('noMatches')} resultsLabel={t('catalogResults')} onQuery={(value) => { setGunSearch(value); setGunId(''); setChosenCostumes([]); }} choose={(entry) => { setGunId(String(entry.id)); setGunSearch(catalogName(entry, language())); setChosenCostumes([]); }} /></Field><div class="selection-summary"><Show when={selectedCharacter()}>{(entry) => <><img src={entry().image || undefined} alt=""/><span>{t('selectedCharacter')}: {catalogName(entry(), language())} <small>#{entry().id}</small></span></>}</Show><Show when={!selectedCharacter()}><span>{t('chooseCharacter')}</span></Show></div><div class="grid grid-cols-2 gap-3"><Field label={t('level')}><input class="input-field" type="number" min="1" max="60" value={gunLevel()} onInput={(e) => setGunLevel(e.currentTarget.value)}/></Field><Field label={t('segment')}><input class="input-field" type="number" min="0" max="6" value={gunSegment()} onInput={(e) => setGunSegment(e.currentTarget.value)}/></Field></div><Show when={selectedCharacter()}><SkinGallery title={t('skinsHeading')} selectedLabel={t('skinsSelected')} allLabel={t('selectAll')} noneLabel={t('clearSelection')} empty={t('noSkinsFor')} language={language()} entries={costumesOfSelected()} chosen={chosenCostumes()} toggle={(id) => toggleIn(chosenCostumes, setChosenCostumes, id)} setAll={(ids) => setChosenCostumes(ids)} nameMode="character"/></Show><button class="primary-button mt-2 w-full" disabled={!connected() || busy() || !selectedCharacter()}><Zap size={15}/>{chosenCostumes().length ? t('applyWithSkins') : t('applyCharacter')}</button></form>
+
+            <form class="surface-card operation-card" onSubmit={grantWeapon}><OperationHeading icon={Boxes} title={t('grantWeapon')} subtitle={t('weaponHint')} number="03" tone="amber"/><Field label={t('accountUid')}><input class="input-field" inputmode="numeric" placeholder="100001" value={weaponUid()} onInput={(e) => setWeaponUid(e.currentTarget.value)}/></Field><Field label={t('searchWeapon')}><CatalogPicker language={language()} nameMode="item-weapon" id="weapons" entries={filteredWeapons()} selectedId={Number(weaponId())} query={weaponSearch()} placeholder={t('weaponSearchPlaceholder')} empty={t('noMatches')} resultsLabel={t('catalogResults')} onQuery={(value) => { setWeaponSearch(value); setWeaponId(''); setChosenSkins([]); }} choose={(entry) => { setWeaponId(String(entry.id)); setWeaponSearch(itemWeaponName(entry, language())); setChosenSkins([]); }} /></Field><div class="selection-summary"><Show when={selectedWeapon()}>{(entry) => <><img src={entry().image || undefined} alt=""/><span>{t('selectedCharacter')}: {itemWeaponName(entry(), language())} <small>#{entry().id}</small></span></>}</Show><Show when={!selectedWeapon()}><span>{t('chooseWeapon')}</span></Show></div><Field label={t('copies')}><input class="input-field" type="number" min="1" max="50" value={weaponCount()} onInput={(e) => setWeaponCount(e.currentTarget.value)}/></Field><Show when={selectedWeapon()}><SkinGallery title={t('skinsHeading')} selectedLabel={t('skinsSelected')} allLabel={t('selectAll')} noneLabel={t('clearSelection')} empty={t('noSkinsFor')} language={language()} entries={skinsOfSelected()} chosen={chosenSkins()} toggle={(id) => toggleIn(chosenSkins, setChosenSkins, id)} setAll={(ids) => setChosenSkins(ids)} nameMode="item-weapon"/></Show><button class="primary-button mt-2 w-full" disabled={!connected() || busy() || !selectedWeapon()}><Plus size={15}/>{chosenSkins().length ? t('addWithSkins') : t('addWeapon')}</button></form>
+
+            <form class="surface-card operation-card" onSubmit={giveAll}><OperationHeading icon={Sparkles} title={t('giveAllTitle')} subtitle={t('giveAllHint')} number="★" tone="violet"/>
+              <Field label={t('accountUid')}><input class="input-field" inputmode="numeric" placeholder="100001" value={giveUid()} onInput={(e) => setGiveUid(e.currentTarget.value)}/></Field>
+              <Field label={t('giveAllKind')}><select class="input-field" value={giveKind()} onChange={(e) => { const k = e.currentTarget.value as 'dolls' | 'items' | 'weapons' | 'weaponSkins'; setGiveKind(k); setGiveCount(k === 'weapons' ? '1' : '9999'); }}>
+                <option value="dolls">{t('giveAllDolls')}</option><option value="items">{t('giveAllItems')}</option><option value="weapons">{t('giveAllWeapons')}</option><option value="weaponSkins">{t('giveAllWeaponSkins')}</option>
+              </select></Field>
+              <Show when={giveKind() === 'items' || giveKind() === 'weapons'}><Field label={t('giveAllCount')}><input class="input-field" inputmode="numeric" value={giveCount()} onInput={(e) => setGiveCount(e.currentTarget.value)}/><p class="mt-1 text-xs text-ice-300/70">{giveKind() === 'items' ? t('giveAllCountItemsHint') : t('giveAllCountWeaponsHint')}</p></Field></Show>
+              <Show when={giveKind() === 'dolls'}><label class="mt-2 flex items-center gap-2 text-sm"><input type="checkbox" checked={giveMaxed()} onChange={(e) => setGiveMaxed(e.currentTarget.checked)}/>{t('giveAllMaxed')}</label></Show>
+              <button type="submit" class="primary-button mt-3 w-full" disabled={!connected() || busy()}><Sparkles size={14}/> {t('giveAllButton')}</button>
+            </form>
+
+            <form class="surface-card operation-card danger-card" onSubmit={cleanInventory}><OperationHeading icon={Trash2} title={t('resetAmounts')} subtitle={t('resetHint')} number="04" tone="rose"/><Field label={t('accountUid')}><input class="input-field" inputmode="numeric" placeholder="100001" value={cleanUid()} onInput={(e) => setCleanUid(e.currentTarget.value)}/></Field><Field label={t('group')}><select class="input-field" value={cleanType()} onChange={(e) => setCleanType(e.currentTarget.value)}><option value="items">{t('allItems')}</option><option value="resources">{t('resources')}</option></select></Field><button class="danger-button mt-4 w-full" disabled={!connected() || busy()}><Trash2 size={15}/>{t('resetButton')}</button></form>
+
+            <form class="surface-card operation-card" onSubmit={(e) => { e.preventDefault(); void loadAccountCharacters(); }}>
+              <OperationHeading icon={Wrench} title={t('slotsTitle')} subtitle={t('slotsHint')} number="05" tone="aqua"/>
+              <Field label={t('accountUid')}><input class="input-field" inputmode="numeric" placeholder="100001" value={slotsUid()} onInput={(e) => setSlotsUid(e.currentTarget.value)}/></Field>
+              <button type="submit" class="primary-button mt-2 w-full" disabled={!connected() || busy() || slotsLoading()}>{slotsLoading() ? <LoaderCircle size={14}/> : <RefreshCw size={14}/>} {t('slotsLoadAccount')}</button>
+              <Field label={t('slotsChooseCharacter')}>
+                <select class="input-field" value={selectedCharacterId()} onChange={(e) => setSelectedCharacterId(Number(e.currentTarget.value || '0'))} disabled={slotsCharacters().length === 0}>
+                  <option value="0">{slotsCharacters().length > 0 ? t('slotsSelectCharacter') : t('slotsNoCharacters')}</option>
+                  <For each={slotsCharacters()}>{(c) => { const ch = localCatalog().characters.find((x) => x.id === c.id); return <option key={c.id} value={c.id}>{ch ? catalogName(ch, language()) : 'Character'} #{c.id} (Lv.{c.level})</option>; }}</For>
+                </select>
+              </Field>
+              <button type="button" class="primary-button mt-2 w-full" disabled={!connected() || busy() || slotsLoading() || selectedCharacterId() === 0} onClick={() => void loadCharacterSlots(Number(slotsUid()), selectedCharacterId())}><RefreshCw size={14}/> {t('slotsLoadChips')}</button>
+              <div class="mt-4">
+                <div class="mb-3 flex items-center justify-between">
+                  <h3 class="card-title">{selectedCharacterId() > 0 ? t('slotsForCharacter', { id: selectedCharacterId() }) : t('slotsSection')}</h3>
+                  <span class="tiny-chip">{slotsLoading() ? t('slotsLoading') : slotsData().length > 0 ? t('slotsReady') : t('slotsIdle')}</span>
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                  <For each={displaySlots()}>{(s) => (
+                    <div class="slot-card" key={s.slot}>
+                      <div class="slot-header"><span class="slot-num">{t('slotsSlot', { n: s.slot })}</span><span class="slot-core">{s.coreId !== null ? `Core ${s.coreId}${s.type ? ` · ${CATEGORY_NAMES[s.type] ?? ''}` : ''}` : t('slotsEmpty')}</span></div>
+                      <div class="slot-plugin">{s.pluginId !== null ? `Core ${s.coreId ?? s.stcId ?? s.pluginId}` : t('slotsEmpty')}{s.pluginId !== null && !s.editable ? ` · ${t('slotsNotEditable')}` : ''}</div>
+                      <div class="slot-traits">
+                        <For each={[0, 1, 2]}>{(j) => (
+                          <Show when={s.pluginId !== null}>
+                            <div class="trait-input">
+                              <div class="trait-display">
+                                <div class="trait-row">
+                                  <span class="trait-head">
+                                    <label>{t('slotsTrait', { n: j + 1 })}</label>
+                                    <span class="trait-id">{s.traits[j]?.id || '---'}</span>
+                                  </span>
+                                  <div class="trait-dropdown">
+                                    <select 
+                                      class="trait-select" 
+                                      value={s.traits[j]?.id ? String(Math.floor(s.traits[j].id / 100)) : ''} 
+                                      disabled={!s.editable}
+                                      onChange={(e) => {
+                                        if (!s.editable) return;
+                                        const group = Number(e.currentTarget.value || '0');
+                                        const sd = slotsData().map((slot) => slot.slot === s.slot ? { ...slot, traits: [...slot.traits] } : slot);
+                                        const target = sd.find((slot) => slot.slot === s.slot);
+                                        if (!target) return;
+                                        while (target.traits.length <= j) target.traits.push({ id: 0, level: 0, name: '' });
+                                        if (!group) { target.traits[j] = { id: 0, level: 0, name: '' }; setSlotsData(sd); return; }
+                                        const meta = mappedTrait(group);
+                                        // keep the current level when switching traits, capped at the new trait's max
+                                        const level = Math.min(Math.max(target.traits[j].level || 1, 1), maxLevelOf(group));
+                                        target.traits[j] = { id: group * 100 + level, level, name: meta?.name || '' };
+                                        // traits 2/3 are mutually exclusive: clear the sibling slot if it holds this trait
+                                        // (trait 1 is the main stat and is never touched)
+                                        const sibling = j === 1 ? 2 : j === 2 ? 1 : -1;
+                                        if (sibling >= 0) {
+                                          const st = target.traits[sibling];
+                                          if (st?.id && Math.floor(st.id / 100) === group) target.traits[sibling] = { id: 0, level: 0, name: '' };
+                                        }
+                                        setSlotsData(sd);
+                                      }}
+                                    >
+                                      <option value="">{t('chooseTrait')}</option>
+                                      <For each={traitOptions(s, j)}>{([id, trait]) => (
+                                        <option value={id}>{trait.name}</option>
+                                      )}</For>
+                                    </select>
+                                  </div>
+                                </div>
+                                <div class="trait-row">
+                                  <span class="trait-level">{levelLabel(s.traits[j])}</span>
+                                  <span class="trait-name">
+                                    {s.traits[j]?.name || (s.traits[j]?.id ? mappedTrait(s.traits[j].id)?.name || `#${s.traits[j].id}` : '')}
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+                          </Show>
+                        )}</For>
+                      </div>
+                    </div>
+                  )}</For>
+                </div>
+                <button type="button" class="primary-button mt-3 w-full" disabled={!connected() || busy() || slotsLoading()} onClick={() => void applyCharacterTraits()}><Zap size={14}/> {t('slotsApply')}</button>
+              </div>
+            </form>
+
+            <form class="surface-card operation-card" onSubmit={(e) => { e.preventDefault(); void loadWeaponMods(false); }}>
+              <OperationHeading icon={Wrench} title="Weapon & attachments editor" subtitle="Edit weapon level, refinement (V1–V6), attachment affixes, calibration & set effect" number="06" tone="amber"/>
+              <div class="flex items-end gap-2">
+                <div class="min-w-0 flex-1">
+                  <Field label={t('accountUid')}><input class="input-field" inputmode="numeric" placeholder="100001" value={wmUid()} onInput={(e) => setWmUid(e.currentTarget.value)}/></Field>
+                </div>
+                <button type="submit" class="primary-button mb-3 shrink-0" disabled={!connected() || busy() || wmLoading()}>{wmLoading() ? <LoaderCircle class="animate-spin" size={14}/> : <RefreshCw size={14}/>} Load attachments</button>
+              </div>
+
+              <Field label="Search weapon / doll">
+                <div class="search-field">
+                  <Search size={14}/>
+                  <input placeholder="Weapon name, Doll name, or ID…" value={wmSearch()} onInput={(e) => setWmSearch(e.currentTarget.value)} disabled={wmWeapons().length === 0}/>
+                </div>
+              </Field>
+
+              <Field label={`Account weapons (${filteredWmWeapons().length}/${wmWeapons().length})`}>
+                <select
+                  class="input-field w-full"
+                  value={wmSelectedWeaponId()}
+                  disabled={filteredWmWeapons().length === 0}
+                  onChange={(e) => {
+                    const id = Number(e.currentTarget.value || '0');
+                    selectWmWeapon(wmWeapons().find((w) => w.weaponInstanceId === id));
+                  }}
+                >
+                  <option value="0">{wmWeapons().length > 0 ? 'Select a weapon…' : 'Load an account first'}</option>
+                  <For each={filteredWmWeapons()}>{(w) => (
+                    <option value={w.weaponInstanceId} selected={w.weaponInstanceId === wmSelectedWeaponId()}>{wmWeaponDisplayLabel(w)}</option>
+                  )}</For>
+                </select>
+              </Field>
+
+              <Show when={selectedWmWeapon()}>{(weapon) => (
+                <>
+                  <div class="mt-2 rounded-lg border border-white/[0.08] bg-[#141719] p-3">
+                    <div class="mb-2 flex items-center justify-between">
+                      <span class="text-[11px] font-bold uppercase tracking-wider text-amber-300">Weapon Stats</span>
+                      <span class="text-[10px] text-ice-500">Instance #{weapon().weaponInstanceId} · ID #{weapon().weaponId}</span>
+                    </div>
+                    <div class="grid grid-cols-[1fr_1fr_auto] items-end gap-2">
+                      <label class="field-label !mb-0">
+                        Weapon Level (1–60)
+                        <input class="input-field" type="number" min="1" max="60" value={wmWeaponLevel()} onInput={(e) => setWmWeaponLevel(e.currentTarget.value)}/>
+                      </label>
+                      <label class="field-label !mb-0">
+                        Refinement / Imprint
+                        <select class="input-field" value={wmWeaponBreak()} onChange={(e) => setWmWeaponBreak(e.currentTarget.value)}>
+                          <option value="1" selected={wmWeaponBreak() === '1'}>V1 (1)</option>
+                          <option value="2" selected={wmWeaponBreak() === '2'}>V2 (2)</option>
+                          <option value="3" selected={wmWeaponBreak() === '3'}>V3 (3)</option>
+                          <option value="4" selected={wmWeaponBreak() === '4'}>V4 (4)</option>
+                          <option value="5" selected={wmWeaponBreak() === '5'}>V5 (5)</option>
+                          <option value="6" selected={wmWeaponBreak() === '6'}>V6 (6)</option>
+                        </select>
+                      </label>
+                      <button type="button" class="primary-button h-[39px]" disabled={!connected() || busy() || wmSavingWeapon()} onClick={() => void saveWeaponStats()}>
+                        {wmSavingWeapon() ? <LoaderCircle class="animate-spin" size={14}/> : <Check size={14}/>} Save Weapon
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="mt-3">
+                    <div class="mb-2 flex items-center justify-between">
+                      <span class="text-[10px] font-bold uppercase tracking-wider text-ice-500">Attachment Slots</span>
+                      <Show when={selectedWmMod()}>{(mod) => (
+                        <span class="text-[10px] text-ice-500">Mod #{mod().modId} · Stc #{mod().weaponModId}{mod().rank ? ` · ★${mod().rank}` : ''}</span>
+                      )}</Show>
+                    </div>
+                    <div class="grid grid-cols-4 gap-2">
+                      <For each={weapon().slots}>{(slotItem) => {
+                        const isActive = () => wmSelectedSlot() === slotItem.slot;
+                        return (
+                          <button
+                            type="button"
+                            class={`flex flex-col items-center justify-center rounded-lg border px-2 py-2 text-center transition ${isActive() ? 'border-aqua-400 bg-aqua-400/15 text-white' : slotItem.mod ? 'border-white/10 bg-[#141719] text-ice-300 hover:border-aqua-300/40' : 'border-white/[0.06] bg-[#121517] text-ice-500'}`}
+                            onClick={() => selectWmSlot(slotItem.slot)}
+                          >
+                            <span class="text-[11px] font-bold">Slot {slotItem.slot}</span>
+                            <span class="mt-0.5 text-[9px] opacity-80">{slotItem.mod ? `#${slotItem.mod.weaponModId}` : 'Empty'}</span>
+                          </button>
+                        );
+                      }}</For>
+                    </div>
+                  </div>
+
+                  <Show when={selectedWmMod()} fallback={<div class="empty-log mt-3 min-h-[90px]"><span>No attachment equipped in Slot {wmSelectedSlot()}.</span></div>}>{(mod) => (
+                    <div class="mt-3 rounded-lg border border-white/[0.08] bg-[#141719] p-3">
+                      <div class="mb-2.5 flex items-center justify-between gap-2">
+                        <span class="text-[11px] font-bold uppercase tracking-wider text-aqua-300">Affixes & Calibration</span>
+                        <div class="flex items-center gap-1.5">
+                          <button type="button" class="quiet-button !min-h-[26px] !px-2 !text-[10px]" onClick={() => setAllCalibration(0)}>0%</button>
+                          <button type="button" class="quiet-button !min-h-[26px] !px-2 !text-[10px]" onClick={() => setAllCalibration(1000)}>100%</button>
+                          <button type="button" class="quiet-button !min-h-[26px] !px-2 !text-[10px]" onClick={() => setAllCalibration(2000)}>All 200%</button>
+                        </div>
+                      </div>
+
+                      <div class="flex flex-col gap-2.5">
+                        <For each={wmDraftAffixes()}>{(affix, idx) => {
+                          const currentOption = () => affix.options.find((o) => o.property === affix.property);
+                          const tiers = () => currentOption()?.tiers ?? [];
+                          const kind = () => currentOption()?.kind ?? affix.kind;
+                          const effectiveVal = () => (affix.value > 0 ? effectiveAffixValue(affix.value, affix.calibrationPermille) : 0);
+                          return (
+                            <Show when={affix.enabled}>
+                              <div class="rounded-lg border border-white/[0.06] bg-[#191d20] p-2.5">
+                                <div class="mb-2 grid grid-cols-[1.35fr_.85fr] gap-2">
+                                  <select
+                                    class="input-field !min-h-[32px] !text-[11px]"
+                                    value={affix.property}
+                                    onChange={(e) => {
+                                      const nextProp = Number(e.currentTarget.value || '0');
+                                      if (!nextProp) {
+                                        updateDraftAffix(idx(), { property: 0, value: 0, calibrationPermille: 0 });
+                                        return;
+                                      }
+                                      const opt = affix.options.find((o) => o.property === nextProp);
+                                      const nextVal = opt?.tiers?.[opt.tiers.length - 1] ?? 0;
+                                      updateDraftAffix(idx(), { property: nextProp, value: nextVal, kind: opt?.kind ?? 1 });
+                                    }}
+                                  >
+                                    <option value="0" selected={affix.property === 0}>— Empty —</option>
+                                    <For each={affix.options}>{(opt) => (
+                                      <option value={opt.property} selected={opt.property === affix.property}>{propertyLabel(opt.property)}</option>
+                                    )}</For>
+                                  </select>
+
+                                  <select
+                                    class="input-field !min-h-[32px] !text-[11px]"
+                                    value={affix.value}
+                                    disabled={affix.property === 0 || tiers().length === 0}
+                                    onChange={(e) => updateDraftAffix(idx(), { value: Number(e.currentTarget.value || '0') })}
+                                  >
+                                    <Show when={affix.property === 0}><option value="0">—</option></Show>
+                                    <For each={tiers()}>{(tierVal) => (
+                                      <option value={tierVal} selected={tierVal === affix.value}>{formatAffixValue(tierVal, affix.property, kind())}</option>
+                                    )}</For>
+                                  </select>
+                                </div>
+
+                                <Show when={affix.property > 0 && affix.value > 0}>
+                                  <div class="flex items-center gap-2 text-[11px]">
+                                    <span class="w-12 shrink-0 font-mono text-[10px] text-ice-300">+{Math.round(affix.calibrationPermille / 10)}%</span>
+                                    <input
+                                      type="range"
+                                      class="h-1.5 flex-1 cursor-pointer accent-[#ff9a55]"
+                                      min="0"
+                                      max="2000"
+                                      step="50"
+                                      value={Math.min(2000, affix.calibrationPermille)}
+                                      onInput={(e) => updateDraftAffix(idx(), { calibrationPermille: Number(e.currentTarget.value || '0') })}
+                                    />
+                                    <span class="min-w-[84px] text-right font-mono text-[11px] font-bold text-aqua-300">
+                                      → {formatAffixValue(effectiveVal(), affix.property, kind())}
+                                    </span>
+                                  </div>
+                                </Show>
+                              </div>
+                            </Show>
+                          );
+                        }}</For>
+                      </div>
+
+                      <Show when={mod().availablePowers.length > 0}>
+                        <div class="mt-3">
+                          <Field label="Set Effect (3-Piece Bonus)">
+                            <select
+                              class="input-field w-full"
+                              value={wmDraftPowerId()}
+                              onChange={(e) => setWmDraftPowerId(Number(e.currentTarget.value || '0'))}
+                            >
+                              <For each={mod().availablePowers}>{(pid) => (
+                                <option value={pid} selected={pid === wmDraftPowerId()}>{powerLabel(pid)}</option>
+                              )}</For>
+                            </select>
+                          </Field>
+                        </div>
+                      </Show>
+
+                      <button type="button" class="primary-button mt-2 w-full" disabled={!connected() || busy() || wmSavingMod()} onClick={() => void saveSelectedMod()}>
+                        {wmSavingMod() ? <LoaderCircle class="animate-spin" size={14}/> : <Zap size={14}/>} Save Attachment
+                      </button>
+                    </div>
+                  )}</Show>
+                </>
+              )}</Show>
+            </form>
+          </div><Show when={notice()}>{(n) => <div class={`result-banner mt-4 ${n().error ? 'error-banner' : ''}`}><Check size={15}/><span>{n().text}</span></div>}</Show></Show>
+
+          <Show when={tab() === 'events'}><div class="mb-5 flex items-end justify-between"><div><h2 class="section-title">{t('eventsTitle')}</h2><p class="section-subtitle">{t('eventsHint')}</p></div><button class="quiet-button" disabled={!connected() || busy()} onClick={() => void loadEvents()}><RefreshCw size={14}/> {t('eventsLoad')}</button></div><div class="mb-4 flex items-start gap-3 rounded-lg border border-amber-400/40 bg-amber-500/10 p-3 text-[12px] leading-relaxed text-amber-200"><CircleHelp size={16} class="mt-0.5 shrink-0"/><span><b>EXPERIMENTAL</b> · {t('eventsExperimental')}</span></div><section class="surface-card p-5"><div class="mb-4 flex items-center gap-3"><label class="search-field"><Search size={14}/><input placeholder={t('eventsSearch')} value={eventQuery()} onInput={(e) => setEventQuery(e.currentTarget.value)}/></label><label class="flex items-center gap-2 text-[12px] text-ice-300"><input type="checkbox" checked={eventOnlyOpen()} onChange={(e) => setEventOnlyOpen(e.currentTarget.checked)}/>{t('eventsOnlyOpen')}</label><label class="flex items-center gap-2 text-[12px] text-ice-300">{t('eventsDays')}<input class="input-field w-20" value={eventDays()} onInput={(e) => setEventDays(e.currentTarget.value)}/></label></div><Show when={shownEvents().length > 0} fallback={<div class="empty-log"><CalendarDays size={18}/><span>{events().length ? t('eventsNone') : t('eventsLoad')}</span></div>}><div class="max-h-[560px] overflow-y-auto"><For each={shownEvents()}>{(event) => <div class="flex items-center gap-3 border-t border-white/[0.06] py-3"><img class="size-14 shrink-0 rounded-md bg-white/[0.04] object-contain" src={`/catalog/events/${event.id}.webp`} alt="" loading="lazy" onError={(e) => { e.currentTarget.style.visibility = 'hidden'; }}/><div class="min-w-0 flex-1"><div class="text-[13px] font-semibold">{eventTitle(event)} <span class="text-ice-500">#{event.id}</span></div><Show when={eventTitle(event) !== event.name && event.name}><div class="text-[11px] text-ice-500">{event.name}</div></Show><div class="mt-1 text-[11px] text-ice-500">{t('eventsType')} {event.type} · {t('eventsOfficial')}: {day(event.officialOpen)} → {day(event.officialClose)}<Show when={event.open !== null}> · <span class="text-aqua-300">{t('eventsUntil')} {day(event.close ?? 0)}</span></Show></div></div><button class={event.open !== null ? 'quiet-button' : 'primary-button'} disabled={busy()} onClick={() => void toggleEvent(event)}>{event.open !== null ? t('eventsClose') : t('eventsOpen')}</button></div>}</For></div></Show></section></Show>
+          <Show when={tab() === 'commands'}><div class="mb-5"><h2 class="section-title">{t('permittedCommands')}</h2><p class="section-subtitle">{t('commandHint')}</p></div><div class="grid grid-cols-[.8fr_1.2fr] gap-4"><section class="surface-card overflow-hidden"><div class="border-b border-white/[0.06] p-4"><h3 class="card-title">{t('commandRegistry')}</h3><p class="card-caption">{t('noShell')}</p></div><div class="max-h-[500px] overflow-auto"><Show when={commands().length} fallback={<div class="empty-state">{connected() ? t('noCommands') : t('connectLoad')}</div>}><For each={commands()}>{(cmd) => <button class="command-row" onClick={() => setCommandText(cmd.usage || cmd.name)}><span class="command-mark"><Command size={15}/></span><span class="min-w-0 flex-1 text-left"><b>{cmd.name}</b><small>{cmd.description}</small></span><ArrowRight size={14} class="text-ice-500"/></button>}</For></Show></div></section><section class="surface-card p-5"><div class="mb-4 flex items-center justify-between"><div><h3 class="card-title">{t('console')}</h3><p class="card-caption">{t('argsValidated')}</p></div><span class="tiny-chip"><TerminalSquare size={12}/> GM CONSOLE</span></div><form onSubmit={executeCommand}><div class="command-input-wrap"><span class="text-aqua-300">griffin</span><span class="text-ice-500">›</span><input value={commandText()} onInput={(e) => setCommandText(e.currentTarget.value)} placeholder={t('commandPlaceholder')}/></div><button class="primary-button mt-3" disabled={!connected() || busy()}><Command size={15}/>{t('execute')}</button></form><div class="mt-5"><div class="mb-2 text-[10px] font-bold uppercase tracking-widest text-ice-500">{t('output')}</div><pre class="command-output">{commandResult() || t('outputPlaceholder')}</pre></div></section></div></Show>
+        </div>
+        <footer class="flex h-9 shrink-0 items-center justify-between border-t border-white/[0.06] px-8 text-[10px] text-ice-500"><span class="flex items-center gap-2"><span class={`status-dot ${connected() ? 'online' : ''}`}></span>{connected() ? t('activeChannel') : t('inactiveChannel')} <span class="text-white/15">/</span> {t('loopback')}</span><span class="flex items-center gap-1.5"><ShieldCheck size={12}/>{t('protectedBy')}</span></footer>
+      </main>
+      <Show when={notice()}>{(n) => <div class={`toast ${n().error ? 'toast-error' : ''}`}><span class="toast-icon">{n().error ? <X size={15}/> : <Check size={15}/>}</span><span class="min-w-0">{n().text}</span><button class="ml-auto text-ice-500 hover:text-white" onClick={() => setNotice(undefined)}><X size={14}/></button></div>}</Show>
+    </div>
+  );
+}
+
+function StatCard(props: { icon: typeof Gauge; label: string; value: string; hint: string; tone: string }) { const Icon = props.icon; return <div class="stat-card"><div class="flex items-start justify-between"><span class={`stat-icon ${props.tone}`}><Icon size={17}/></span><span class="stat-signal"><i></i><i></i><i></i><i></i></span></div><div class="mt-4 text-[10px] font-bold uppercase tracking-[.16em] text-ice-500">{props.label}</div><div class="mt-1 text-[26px] font-bold tracking-tight text-ice-100">{props.value}</div><div class="mt-1 text-[11px] text-ice-500">{props.hint}</div></div>; }
+function Field(props: { label: string; children: JSX.Element }) { return <label class="field-label">{props.label}{props.children}</label>; }
+function OperationHeading(props: { icon: typeof Gift; title: string; subtitle: string; number: string; tone: string }) { const Icon = props.icon; return <div class="operation-heading"><span class={`operation-icon ${props.tone}`}><Icon size={18}/></span><div><h3>{props.title}</h3><p>{props.subtitle}</p></div><span class="operation-number">{props.number}</span></div>; }
+function QuickRow(props: { icon: typeof Users; title: string; subtitle: string; onClick: () => void; amber?: boolean; violet?: boolean }) { const Icon = props.icon; return <button class="quick-row" onClick={props.onClick}><span class={`quick-icon ${props.amber ? 'amber' : props.violet ? 'violet' : ''}`}><Icon size={17}/></span><span><b>{props.title}</b><small>{props.subtitle}</small></span><ArrowRight size={15} class="ml-auto text-ice-500"/></button>; }
+function SkinGallery(props: { title: string; selectedLabel: string; allLabel: string; noneLabel: string; empty: string; language: Language; nameMode: 'character' | 'item-weapon'; entries: CatalogEntry[]; chosen: number[]; toggle: (id: number) => void; setAll: (ids: number[]) => void }) {
+  return <div class="skin-gallery">
+    <div class="skin-gallery-head"><b>{props.title}</b><span>{props.chosen.length}/{props.entries.length} {props.selectedLabel}</span>
+      <button type="button" class="text-button" onClick={() => props.setAll(props.entries.map((entry) => entry.id))}>{props.allLabel}</button>
+      <button type="button" class="text-button" onClick={() => props.setAll([])}>{props.noneLabel}</button></div>
+    <Show when={props.entries.length > 0} fallback={<div class="catalog-empty">{props.empty}</div>}>
+      <div class="skin-grid"><For each={props.entries}>{(entry) => <button type="button" aria-pressed={props.chosen.includes(entry.id)} class={`skin-tile ${props.chosen.includes(entry.id) ? 'chosen' : ''}`} onClick={() => props.toggle(entry.id)}>
+        <span class="skin-art"><Show when={entry.image}><img src={entry.image} alt="" loading="lazy"/></Show><i class="skin-check"><Check size={12}/></i></span>
+        <span class="skin-name">{props.nameMode === 'character' ? catalogName(entry, props.language) : itemWeaponName(entry, props.language)}</span><code>#{entry.id}</code></button>}</For></div>
+    </Show>
+  </div>;
+}
+
+function CatalogPicker(props: { total?: number; id: string; language: Language; nameMode?: 'item-weapon'; entries: CatalogEntry[]; selectedId: number; query: string; placeholder: string; empty: string; resultsLabel: string; onQuery: (query: string) => void; choose: (entry: CatalogEntry) => void }) {
+  const [open, setOpen] = createSignal(false);
+  const [activeIndex, setActiveIndex] = createSignal(0);
+  let blurTimer: number | undefined;
+  onCleanup(() => { if (blurTimer) window.clearTimeout(blurTimer); });
+  const chooseAt = (index: number) => {
+    const entry = props.entries[index];
+    if (!entry) return;
+    props.choose(entry);
+    setActiveIndex(0);
+    setOpen(false);
+  };
+  return <div class={`catalog-picker ${open() ? 'catalog-picker-open' : ''}`}>
+    <div class="catalog-input-wrap"><Search size={15}/><input aria-label={props.placeholder} role="combobox" aria-autocomplete="list" aria-expanded={open()} aria-controls={`catalog-options-${props.id}`} placeholder={props.placeholder} value={props.query} onFocus={() => { setOpen(true); setActiveIndex(0); }} onBlur={() => { blurTimer = window.setTimeout(() => setOpen(false), 180); }} onInput={(event) => { props.onQuery(event.currentTarget.value); setActiveIndex(0); setOpen(true); }} onKeyDown={(event) => {
+      if (event.key === 'ArrowDown') { event.preventDefault(); setOpen(true); setActiveIndex((index) => Math.min(index + 1, props.entries.length - 1)); }
+      else if (event.key === 'ArrowUp') { event.preventDefault(); setActiveIndex((index) => Math.max(index - 1, 0)); }
+      else if (event.key === 'Enter' && open()) { event.preventDefault(); chooseAt(activeIndex()); }
+      else if (event.key === 'Escape') setOpen(false);
+    }}/><button type="button" class="catalog-toggle" aria-label="Open catalog" aria-expanded={open()} onMouseDown={(event) => event.preventDefault()} onClick={() => setOpen((value) => !value)}><span class={`catalog-chevron ${open() ? 'expanded' : ''}`}></span></button></div>
+    <Show when={open()}><div class="catalog-dropdown" id={`catalog-options-${props.id}`} role="listbox"><Show when={props.entries.length > 0} fallback={<div class="catalog-empty">{props.empty}</div>}><div class="catalog-result-count">{props.entries.length}{props.total && props.total > props.entries.length ? ` / ${props.total}` : ''} · {props.resultsLabel}</div><For each={props.entries}>{(entry, index) => <button type="button" role="option" aria-selected={props.selectedId === entry.id} class={`catalog-option ${props.selectedId === entry.id ? 'selected' : ''} ${activeIndex() === index() ? 'keyboard-active' : ''}`} onMouseEnter={() => setActiveIndex(index())} onMouseDown={(event) => event.preventDefault()} onClick={() => chooseAt(index())}><span class="catalog-option-image"><Show when={entry.image} fallback={<span>{entry.id.toString().slice(-3)}</span>}><img src={entry.image} alt="" loading="lazy" /></Show></span><span class="catalog-option-copy"><b>{pickerName(entry, props.language, props.nameMode)}</b><Show when={displayCatalogAlias(entry, props.language, props.nameMode)}>{(alias) => <small>{alias()}</small>}</Show></span><code>#{entry.id}</code></button>}</For></Show></div></Show>
+  </div>;
+}
+
+function normalizeCatalogQuery(value: string) {
+  return value.trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase();
+}
+
+function catalogName(entry: CatalogEntry, locale: Language) {
+  return entry.names?.[locale as 'en' | 'es'] || (locale === 'es' || locale === 'ja' ? entry.names?.en : undefined) || entry.name;
+}
+
+function catalogSearchText(entry: CatalogEntry) {
+  return `${entry.name} ${entry.displayName ?? ''} ${Object.values(entry.names ?? {}).join(' ')} ${entry.aliases?.join(' ')} ${entry.id}`;
+}
+
+function itemWeaponName(entry: CatalogEntry, locale: Language) {
+  return locale === 'zh' ? entry.displayName || entry.name : entry.names?.en || entry.displayName || entry.name;
+}
+
+function pickerName(entry: CatalogEntry, locale: Language, mode?: 'item-weapon') {
+  return mode === 'item-weapon' ? itemWeaponName(entry, locale) : catalogName(entry, locale);
+}
+
+function displayCatalogAlias(entry: CatalogEntry, locale: Language, mode?: 'item-weapon') {
+  if (mode === 'item-weapon') return undefined;
+  const currentName = pickerName(entry, locale, mode);
+  return entry.aliases?.find((alias) => alias !== currentName && !(mode === 'item-weapon' && locale !== 'zh' && alias === entry.names?.es) && /^[\p{L}\p{N} -]+$/u.test(alias) && !alias.includes('_') && !/^\d+$/.test(alias));
+}

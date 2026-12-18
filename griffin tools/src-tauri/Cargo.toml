@@ -1,0 +1,24 @@
+[package]
+name = "griffin-gm-tools"
+version = "0.1.0"
+description = "Griffin GM desktop control panel"
+authors = ["Griffin"]
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = [] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+url = "2"
+sha2 = "0.10"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+tar = "0.4"
+lzma-rs = "0.3"
+getrandom = "0.2"
+tokio = { version = "1", features = ["time"] }
+rfd = "0.15"

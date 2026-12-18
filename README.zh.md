@@ -17,7 +17,7 @@
 ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?style=for-the-badge)
 ![Android](https://img.shields.io/badge/Android-client-3DDC84?style=for-the-badge&logo=android&logoColor=white)
 
-<a href="https://github.com/jhon1466/GRIFFIN-TOOLS/releases/latest"><img src="https://img.shields.io/badge/下载%20Griffin%20GM%20Tools-b91c1c?style=for-the-badge&logo=github&logoColor=white" alt="下载 Griffin GM Tools" /></a>
+<a href="https://github.com/jhon1466/GRIFFIN/releases/latest"><img src="https://img.shields.io/badge/下载%20Griffin%20GM%20Tools-b91c1c?style=for-the-badge&logo=github&logoColor=white" alt="下载 Griffin GM Tools" /></a>
 <a href="https://discord.gg/sfPVdxpv98"><img src="https://img.shields.io/badge/%E5%8A%A0%E5%85%A5%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord" /></a>
 <a href="https://ko-fi.com/jhon1466"><img src="https://img.shields.io/badge/%E5%9C%A8%20Ko--fi%20%E6%94%AF%E6%8C%81%E6%88%91-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white" alt="在 Ko-fi 支持我" /></a>
 
@@ -52,7 +52,7 @@
 | 项目 | 用途 |
 |---|---|
 | [**GRIFFIN-ES-EN**](https://github.com/jhon1466/GRIFFIN-ES-EN) | 语言补丁：将游戏切换为**西班牙语**或**英语**，支持安卓（Shizuku 应用）和 PC。 |
-| [**GRIFFIN-TOOLS**](https://github.com/jhon1466/GRIFFIN-TOOLS) | **Griffin GM Tools**：安装、运行并管理服务器的桌面应用（发放人形、武器、物品，管理账号，开启活动……）。 |
+| [`griffin tools/`](griffin%20tools) | **Griffin GM Tools**：安装、运行并管理服务器的桌面应用（发放人形、武器、物品，管理账号，开启活动……）。自 2026-12-18 起并入本仓库，随本仓库的 Release 发布；[GRIFFIN-TOOLS](griffin%20tools) 仓库仅作存档，不再更新。 |
 
 > 本项目非营利，仅用于学习与保存目的。与散爆网络及任何发行商无关，且**不包含任何游戏文件**：需要你自己安装客户端。
 
@@ -60,7 +60,7 @@
 
 ## 推荐方式：Griffin GM Tools
 
-**现在无需自行编译服务器。** [Griffin GM Tools](https://github.com/jhon1466/GRIFFIN-TOOLS/releases) 会下载本仓库的最新 Release（已编译的服务器 + 补丁），安装 PostgreSQL，启动服务器并自动保持更新，还会把补丁复制到游戏目录。只需：
+**现在无需自行编译服务器。** [Griffin GM Tools](https://github.com/jhon1466/GRIFFIN/releases/latest) 会下载本仓库的最新 Release（已编译的服务器 + 补丁），安装 PostgreSQL，启动服务器并自动保持更新，还会把补丁复制到游戏目录。只需：
 
 1. 下载并打开 `Griffin-GM-Tools.exe`。
 2. 在 **本地服务器** 中点击 **一键安装**，然后点击 **启动服务器**。
@@ -124,7 +124,7 @@
 
 1. 手机与服务器电脑必须在**同一网络**（Wi-Fi 或电脑热点）。
 2. 在 `Griffin/appsettings.json` 中，把 `GameServer:Host` 设为电脑的**局域网 IP**（手机能访问的地址），而不是 `127.0.0.1`。
-3. APK 的 SDK 必须指向 `http://<电脑 IP>`（80 端口）。本仓库不包含任何 APK；可使用 [Griffin GM Tools](https://github.com/jhon1466/GRIFFIN-TOOLS) 的「修补 APK」页（LSPatch + AnimeGamesProxy）修补你的 APK，并在游戏的 «Settings» 中填写服务器地址。
+3. APK 的 SDK 必须指向 `http://<电脑 IP>`（80 端口）。本仓库不包含任何 APK；可使用 [Griffin GM Tools](griffin%20tools) 的「修补 APK」页（LSPatch + AnimeGamesProxy）修补你的 APK，并在游戏的 «Settings» 中填写服务器地址。
 4. 在 Windows 防火墙中为局域网开放 80 和 7001 端口。
 5. 首次进入游戏会从官方 CDN 下载全部资源（约 **44 GB**），需要联网和足够空间。
 
@@ -152,7 +152,7 @@
 - [x] 好友以及与内置联系人的聊天
 - [x] 自有补丁（Griffin Patcher），无需代理即可重定向 SDK
 - [x] 服务器验证战斗（客户端模拟战斗，服务器接受结果）
-- [x] 自有管理面板：[Griffin GM Tools](https://github.com/jhon1466/GRIFFIN-TOOLS)（另有聊天命令）
+- [x] 自有管理面板：[Griffin GM Tools](griffin%20tools)（另有聊天命令）
 - [x] 好感：誓约（8 级）以及 5–7 级的协同作战
 - [x] 改造核心：插件（芯片背包）及其真实消耗
 

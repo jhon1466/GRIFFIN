@@ -1,4 +1,4 @@
-using Griffin.Common.Proto;
+﻿using Griffin.Common.Proto;
 using Griffin.Common.Table;
 using Griffin.Database.Entities;
 using Griffin.Database.Repositories;
@@ -24,7 +24,7 @@ namespace Griffin.GameServer.Services
     public interface IProvisioningService : IGameService
     {
         /// <summary>With <paramref name="refill"/> every balance below the amount of its category is raised to it (<c>/inventory addall</c>), not only the ones at 0 (A-113).</summary>
-        ProvisionReport Provision(uint uid, bool refill = false, bool full = false);
+        ProvisionReport Provision(uint uid, bool refill = false, bool full = false, int? stackAmount = null);
 
         /// <summary>Provisions once per account (login); returns null when it already ran or is disabled.</summary>
         ProvisionReport? ProvisionOnce(uint uid);
@@ -71,7 +71,8 @@ namespace Griffin.GameServer.Services
         /// </summary>
         public static readonly IReadOnlyDictionary<uint, int> ExtraItems = new Dictionary<uint, int> { [304] = SimCombatWeekService.WeeklyTickets * 20 };
 
-        public ProvisionReport Provision(uint uid, bool refill = false, bool full = false)
+        /// <param name="stackAmount">GM Tools "give all materials": every stackable object and resource is raised to this amount (unique objects stay at 1).</param>
+        public ProvisionReport Provision(uint uid, bool refill = false, bool full = false, int? stackAmount = null)
         {
             lock (Gate)
             {
@@ -91,10 +92,11 @@ namespace Griffin.GameServer.Services
                         if (!ExcludedResources.Contains(data.Id))
                         {
                             long balance = resourceService.GetBalance(uid, data.Id);
+                            int resourceTarget = stackAmount ?? ResourceAmount;
                             if (balance <= 0)
-                                resourceGains[data.Id] = ResourceAmount;
-                            else if (refill && balance < ResourceAmount)
-                                resourceGains[data.Id] = (int)(ResourceAmount - balance);
+                                resourceGains[data.Id] = resourceTarget;
+                            else if (refill && balance < resourceTarget)
+                                resourceGains[data.Id] = (int)(resourceTarget - balance);
                         }
                         continue;
                     }
@@ -111,6 +113,8 @@ namespace Griffin.GameServer.Services
                             continue;
                         amount = FullSingleTypes.Contains((uint)data.Type) ? 1 : 99;
                     }
+                    if (stackAmount is int wanted && amount > 1)
+                        amount = wanted;
 
                     if (!rows.TryGetValue(data.Id, out ItemEntity? row))
                     {

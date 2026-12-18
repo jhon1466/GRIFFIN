@@ -17,7 +17,7 @@
 ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?style=for-the-badge)
 ![Android](https://img.shields.io/badge/Android-client-3DDC84?style=for-the-badge&logo=android&logoColor=white)
 
-<a href="https://github.com/jhon1466/GRIFFIN-TOOLS/releases/latest"><img src="https://img.shields.io/badge/Download%20Griffin%20GM%20Tools-b91c1c?style=for-the-badge&logo=github&logoColor=white" alt="Download Griffin GM Tools" /></a>
+<a href="https://github.com/jhon1466/GRIFFIN/releases/latest"><img src="https://img.shields.io/badge/Download%20Griffin%20GM%20Tools-b91c1c?style=for-the-badge&logo=github&logoColor=white" alt="Download Griffin GM Tools" /></a>
 <a href="https://discord.gg/sfPVdxpv98"><img src="https://img.shields.io/badge/Join%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord" /></a>
 <a href="https://ko-fi.com/jhon1466"><img src="https://img.shields.io/badge/Support%20me%20on%20Ko--fi-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white" alt="Support me on Ko-fi" /></a>
 
@@ -52,7 +52,7 @@ Inspired by [NTRSimulator](https://github.com/raphaeIl/NTRSimulator) (see [Credi
 | Project | What it is for |
 |---|---|
 | [**GRIFFIN-ES-EN**](https://github.com/jhon1466/GRIFFIN-ES-EN) | Language patch: puts the game in **Spanish** or **English**, on Android (Shizuku app) and PC. |
-| [**GRIFFIN-TOOLS**](https://github.com/jhon1466/GRIFFIN-TOOLS) | **Griffin GM Tools**: desktop app that installs, runs and administers the server (grant dolls, weapons, items, manage accounts, open events…). |
+| [`griffin tools/`](griffin%20tools) | **Griffin GM Tools**: desktop app that installs, runs and administers the server (grant dolls, weapons, items, manage accounts, open events…). Since 2026-12-18 it lives in this repository and ships in its releases; the [GRIFFIN-TOOLS](griffin%20tools) repo is kept as an archive and no longer updated. |
 
 > Non-profit project made for educational and preservation purposes. It is not affiliated with SunBorn or any publisher of the game and **includes no game files**: you need your own installed client.
 
@@ -60,7 +60,7 @@ Inspired by [NTRSimulator](https://github.com/raphaeIl/NTRSimulator) (see [Credi
 
 ## Recommended way: Griffin GM Tools
 
-**You no longer need to build the server.** [Griffin GM Tools](https://github.com/jhon1466/GRIFFIN-TOOLS/releases) downloads the latest release of this repository (prebuilt server + patch), installs PostgreSQL, starts the server, keeps it up to date and copies the patch into the game folder. You only have to:
+**You no longer need to build the server.** [Griffin GM Tools](https://github.com/jhon1466/GRIFFIN/releases/latest) downloads the latest release of this repository (prebuilt server + patch), installs PostgreSQL, starts the server, keeps it up to date and copies the patch into the game folder. You only have to:
 
 1. Download and open `Griffin-GM-Tools.exe`.
 2. In **Local server**, press **Install everything** and then **Start server**.
@@ -124,7 +124,7 @@ To play from a phone:
 
 1. The phone and the server PC must be on the **same network** (Wi-Fi or the PC's hotspot).
 2. In `Griffin/appsettings.json`, set `GameServer:Host` to the PC's **local IP** (the one the phone sees), not `127.0.0.1`.
-3. The APK must point its SDK to `http://<PC IP>` (port 80). This repository does not include any APK; to patch yours use the «Patch APK» tab of [Griffin GM Tools](https://github.com/jhon1466/GRIFFIN-TOOLS) (LSPatch + AnimeGamesProxy) and set the server address in the game's «Settings».
+3. The APK must point its SDK to `http://<PC IP>` (port 80). This repository does not include any APK; to patch yours use the «Patch APK» tab of [Griffin GM Tools](griffin%20tools) (LSPatch + AnimeGamesProxy) and set the server address in the game's «Settings».
 4. Open ports 80 and 7001 in the Windows firewall for the local network.
 5. The first time, the game downloads all its resources (about **44 GB**) from the official CDN, so it needs internet and free space.
 
@@ -152,7 +152,7 @@ The server answers about 430 of the client's ~1020 request messages with its own
 - [x] Friends and chat with a built-in contact
 - [x] Own patch (Griffin Patcher) that redirects the SDK without a proxy
 - [x] Server-validated combat (the client simulates the battle and the server accepts the result)
-- [x] Own admin panel: [Griffin GM Tools](https://github.com/jhon1466/GRIFFIN-TOOLS) (besides the chat commands)
+- [x] Own admin panel: [Griffin GM Tools](griffin%20tools) (besides the chat commands)
 - [x] Affection: oath (level 8) and joint battle of levels 5–7
 - [x] Remoulding core: its plugins (chip inventory) and its real cost
 

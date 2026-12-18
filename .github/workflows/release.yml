@@ -1,6 +1,7 @@
-# Builds everything a player needs and publishes it as a GitHub Release on every push to main.
-# Griffin GM Tools (repo GRIFFIN-TOOLS) polls the "latest" release here (manifest.json) and installs
-# server + patcher updates by itself, so nobody has to install the .NET SDK or Rust to run the server.
+# Builds everything a player needs and publishes it as a GitHub Release on every push to main:
+# the server, the client patcher and Griffin GM Tools (folder "griffin tools"; it lived in the GRIFFIN-TOOLS repo until 2026-12-18).
+# GM Tools polls the "latest" release here (manifest.json), installs server + patcher updates and replaces itself
+# with the Griffin-GM-Tools.exe of the release, so nobody has to install the .NET SDK, Rust or Node.
 name: Release
 
 on:
@@ -23,6 +24,8 @@ jobs:
     runs-on: windows-latest
     env:
       VERSION: 1.0.${{ github.run_number }}
+      # GM Tools keeps its own numbering, above the 1.2.x of the old GRIFFIN-TOOLS releases
+      GM_TOOLS_VERSION: 1.3.${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
 
@@ -54,12 +57,35 @@ jobs:
           Copy-Item GriffinPatcher/target/release/griffin_launcher.exe out/patcher/
           Compress-Archive -Path out/patcher/* -DestinationPath out/griffin-patcher-win-x64.zip
 
+      # ---------- Griffin GM Tools ----------
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: griffin tools/src-tauri
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: griffin tools/package-lock.json
+      - name: Build GM Tools
+        shell: pwsh
+        env:
+          # Baked into the exe: the self-updater compares it with "gmTools" in manifest.json.
+          GRIFFIN_BUILD_VERSION: ${{ env.GM_TOOLS_VERSION }}
+        run: |
+          Push-Location 'griffin tools'
+          npm ci
+          npm run tauri:build
+          Pop-Location
+          Copy-Item 'griffin tools/src-tauri/target/release/griffin-gm-tools.exe' out/Griffin-GM-Tools.exe
+          $hash = (Get-FileHash out/Griffin-GM-Tools.exe -Algorithm SHA256).Hash.ToLower()
+          Set-Content out/Griffin-GM-Tools.exe.sha256 "$hash  Griffin-GM-Tools.exe" -NoNewline -Encoding ascii
+
       # ---------- Manifest + release ----------
       - name: Write manifest
         shell: pwsh
         run: |
           $assets = [ordered]@{}
-          foreach ($name in 'griffin-server-win-x64.zip', 'griffin-patcher-win-x64.zip') {
+          foreach ($name in 'griffin-server-win-x64.zip', 'griffin-patcher-win-x64.zip', 'Griffin-GM-Tools.exe') {
             $file = Get-Item "out/$name"
             $assets[$name] = [ordered]@{
               sha256 = (Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLower()
@@ -68,6 +94,7 @@ jobs:
           }
           [ordered]@{
             version = $env:VERSION
+            gmTools = $env:GM_TOOLS_VERSION
             commit  = '${{ github.sha }}'
             date    = (Get-Date).ToUniversalTime().ToString('o')
             assets  = $assets
@@ -80,5 +107,5 @@ jobs:
         run: |
           $notes = git log -1 --pretty=format:'%s'
           gh release create "v$env:VERSION" `
-            out/manifest.json out/griffin-server-win-x64.zip out/griffin-patcher-win-x64.zip `
+            out/manifest.json out/griffin-server-win-x64.zip out/griffin-patcher-win-x64.zip out/Griffin-GM-Tools.exe out/Griffin-GM-Tools.exe.sha256 `
             --title "Griffin $env:VERSION" --notes "$notes" --latest

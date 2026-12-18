@@ -3313,6 +3313,32 @@ Check("regress R-94: the game server host is reduced to a bare address (no schem
 
 if (scenario is "all" or "achievements")
 {
+    // R-96 (2026-12-18) GM Tools "give all": the catalog comes from the loaded tables (new dolls such as Lisbet 1090 with their names) and every
+    // doll (maxed), material (chosen amount), weapon (copies) and weapon skin is given in one call.
+    if (Environment.GetEnvironmentVariable("GRIFFIN_GM_TOKEN") is { Length: > 0 } r96Token)
+    {
+        httpClient.DefaultRequestHeaders.Remove("X-GM-Token");
+        httpClient.DefaultRequestHeaders.Add("X-GM-Token", r96Token);
+        string r96Acc = await httpClient.GetStringAsync($"{http}/api/gm/accounts?q={Uri.EscapeDataString(email)}");
+        string r96Uid = System.Text.RegularExpressions.Regex.Match(r96Acc, @"""uid""\s*:\s*(\d+)").Groups[1].Value;
+        using JsonDocument r96Cat = JsonDocument.Parse(await httpClient.GetStringAsync($"{http}/api/gm/catalog"));
+        bool r96Named = r96Cat.RootElement.GetProperty("characters").EnumerateArray()
+            .Any(c => c.GetProperty("id").GetUInt32() == 1090 && c.GetProperty("name").GetString() is { Length: > 0 });
+        async Task<int> GiveAll(object body)
+        {
+            var response = await httpClient.PostAsJsonAsync($"{http}/api/gm/accounts/{r96Uid}/give-all", body);
+            return (int)response.StatusCode;
+        }
+        int[] r96Codes = [await GiveAll(new { kind = "dolls", maxed = true }), await GiveAll(new { kind = "items", count = 7777 }),
+            await GiveAll(new { kind = "weapons", count = 1 }), await GiveAll(new { kind = "weaponSkins" }), await GiveAll(new { kind = "nope" })];
+        main.ReadFor(TimeSpan.FromSeconds(1));
+        using JsonDocument r96Detail = JsonDocument.Parse(await httpClient.GetStringAsync($"{http}/api/gm/accounts/{r96Uid}"));
+        string r96Text = r96Detail.RootElement.GetRawText();
+        Check("regress R-96: GM catalog names the new dolls and give-all gives dolls, materials, weapons and weapon skins",
+            r96Named && r96Codes[..4].All(c => c == 200) && r96Codes[4] == 400 && r96Text.Contains("1090"),
+            $"named1090={r96Named} codes={string.Join(",", r96Codes)}");
+    }
+
     // Achievements are the UNLOCK CONDITIONS of chapters and activity stories (ChapterData column 16): without them chapter 2, the hard
     // chapters and every past-activity story stayed "未解锁" (real client, 2026-10-16).
     main.Send(new CS_QuestCount());

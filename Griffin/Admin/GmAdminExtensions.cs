@@ -122,12 +122,27 @@ public static class GmAdminExtensions
             });
         });
 
-        api.MapGet("/catalog", (ITableService tables) => Results.Ok(new
+        // What exists in the loaded tables, with the Chinese names: the GM Tools adds the dolls and objects of a new update that its bundled catalog lacks.
+        api.MapGet("/catalog", (ITableService tables) =>
         {
-            characterIds = tables.GetTable<GunData>().Where(row => row.Id != 0).Select(row => row.Id).Distinct().Order().ToArray(),
-            weaponIds = tables.GetTable<GunWeaponData>().Where(row => row.Id != 0).Select(row => row.Id).Distinct().Order().ToArray(),
-            itemIds = tables.GetTable<ItemData>().Where(row => row.Id != 0).Select(row => row.Id).Distinct().Order().ToArray(),
-        }));
+            Dictionary<long, string> texts = tables.GetTable<LangPackageTableCnData>().GroupBy(r => r.Id).ToDictionary(g => g.Key, g => g.First().Content);
+            string Name(long id) => texts.GetValueOrDefault(id, string.Empty);
+            var characters = tables.GetTable<GunData>().Where(r => r.Id != 0).DistinctBy(r => r.Id).OrderBy(r => r.Id)
+                .Select(r => new { id = r.Id, name = Name(r.Name?.Id ?? 0), en = r.EnName }).ToArray();
+            var weapons = tables.GetTable<GunWeaponData>().Where(r => r.Id != 0).DistinctBy(r => r.Id).OrderBy(r => r.Id)
+                .Select(r => new { id = r.Id, name = Name(r.Name?.Id ?? 0) }).ToArray();
+            var items = tables.GetTable<ItemData>().Where(r => r.Id != 0).DistinctBy(r => r.Id).OrderBy(r => r.Id)
+                .Select(r => new { id = r.Id, name = Name(r.Name?.Id ?? 0), type = r.Type }).ToArray();
+            return Results.Ok(new
+            {
+                characterIds = characters.Select(c => c.id).ToArray(),
+                weaponIds = weapons.Select(w => w.id).ToArray(),
+                itemIds = items.Select(i => i.id).ToArray(),
+                characters,
+                weapons,
+                items,
+            });
+        });
 
         // Events of the game (ActivityListData): list, open by hand for some days, or back to the official dates.
         api.MapGet("/events", (ITableService tables, Griffin.GameServer.Services.IEventOverrideService overrides) =>
@@ -543,6 +558,84 @@ public static class GmAdminExtensions
 
             await AuditAsync(app, uid, "inventory.add_all", new { category, online = live is not null });
             return Results.Ok(new { uid, category, online = live is not null, refreshedLiveClient = live is not null });
+        });
+
+        // GM Tools "give all": every doll (with its costumes, optionally at level 60 and segment 6), every material and resource raised to an amount,
+        // N copies of every weapon, or every weapon skin. The tables decide what exists, so new dolls and objects of an update are included.
+        api.MapPost("/accounts/{uid}/give-all", async (uint uid, GiveAllRequest request,
+            GriffinDbContext db, ITableService tables, Griffin.Database.Services.IAccountService accounts, IInventoryService inventory, IProvisioningService provisioning,
+            IGunService guns, IWeaponService weapons, ConnectionManager connections, CommandDispatcher dispatcher) =>
+        {
+            if (!await db.Accounts.AnyAsync(a => a.Uid == uid)) return Results.NotFound(new { error = "No existe esa cuenta." });
+            string kind = (request.Kind ?? "").Trim().ToLowerInvariant();
+            int added = 0;
+            switch (kind)
+            {
+                case "dolls":
+                {
+                    AccountEntity account = accounts.GetByUid(uid)!;
+                    HashSet<uint> owned = account.Guns.Select(g => g.GunId).ToHashSet();
+                    foreach (GunData data in tables.GetTable<GunData>().Where(d => d.Id != 0 && !owned.Contains(d.Id)))
+                    {
+                        GunEntity gun = GunService.CreateDefault(data, request.Maxed ? 60 : 1, grade: request.Maxed ? 6u : 0u);
+                        guns.AddGun(uid, gun);
+                        if (GunService.GetDefaultWeaponId(data) is uint weaponId and not 0)
+                        {
+                            WeaponEntity weapon = GunService.CreateDefaultWeapon(weaponId, data.Id);
+                            inventory.Add(uid, weapon);
+                            gun.WeaponId = weapon.Id;
+                        }
+                        added++;
+                    }
+                    if (request.Maxed)
+                    {
+                        foreach (GunEntity gun in account.Guns)
+                        {
+                            gun.Level = Math.Max(gun.Level, 60);
+                            gun.GunClass = GunService.ClassForLevel(gun.Level);
+                            gun.Grade = Math.Max(gun.Grade, 6u);
+                        }
+                    }
+                    guns.Save();
+                    inventory.AddAll<CostumeEntity>(uid);
+                    inventory.AddAll<CostumePartEntity>(uid);
+                    break;
+                }
+                case "items":
+                {
+                    int amount = Math.Clamp(request.Count ?? 9999, 1, 999_999_999);
+                    ProvisionReport report = provisioning.Provision(uid, refill: true, full: true, stackAmount: amount);
+                    added = report.ItemsAdded + report.ItemsRepaired + report.ResourcesRepaired;
+                    break;
+                }
+                case "weapons":
+                {
+                    int copies = Math.Clamp(request.Count ?? 1, 1, 10);
+                    foreach (GunWeaponData data in tables.GetTable<GunWeaponData>().Where(d => d.Id != 0))
+                    {
+                        for (int i = 0; i < copies; i++)
+                        {
+                            inventory.Add(uid, new WeaponEntity
+                            {
+                                WeaponId = data.Id, Level = 1, CurExp = 0, BreakTimes = 1, GunId = 0, Flags = 0,
+                                EquippedSkinId = 0, EquippedModIds = [], TimeCreated = DateTime.UtcNow,
+                            });
+                            added++;
+                        }
+                    }
+                    weapons.Save();
+                    break;
+                }
+                case "weaponskins":
+                    inventory.AddAll<WeaponSkinEntity>(uid);
+                    break;
+                default:
+                    return Results.BadRequest(new { error = "Tipo no válido.", allowed = new[] { "dolls", "items", "weapons", "weaponSkins" } });
+            }
+
+            await AuditAsync(app, uid, "inventory.give_all", new { kind, request.Count, request.Maxed, added });
+            bool online = connections.Connections.Any(c => c.Account?.Uid == uid);
+            return Results.Ok(new { uid, kind, added, online });
         });
 
         api.MapPost("/accounts/{uid}/clean", async (uint uid, CleanRequest request,
@@ -1043,6 +1136,7 @@ public static class GmAdminExtensions
     public sealed record GrantCostumeRequest(uint CostumeId);
     public sealed record GrantWeaponSkinRequest(uint SkinId);
     public sealed record AddAllRequest(string? Category = "all");
+    public sealed record GiveAllRequest(string? Kind, int? Count = null, bool Maxed = false);
     public sealed record CleanRequest(uint ConfirmUid, string? Type);
     public sealed record CommandRequest(string Command);
     public sealed record WeaponStatsRequest(int Level, int BreakTimes);
