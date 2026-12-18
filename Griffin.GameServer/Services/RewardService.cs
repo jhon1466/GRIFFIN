@@ -43,7 +43,8 @@ namespace Griffin.GameServer.Services
         IAccountStateService accountState,
         ICostumePartService costumePartService,
         IPlayerLevelService playerLevel,
-        IMonthCardService monthCards) : IRewardService
+        IMonthCardService monthCards,
+        IServiceProvider services) : IRewardService
     {
         private const uint StaminaItemId = 101;
         private const uint CommanderExpItemId = 200;
@@ -164,9 +165,22 @@ namespace Griffin.GameServer.Services
 
             if (FreshStartOptions.IsEnabled && itemId == CommanderExpItemId)
             {
-                playerLevel.AddExp(accountUid, checked((uint)count), messages, out List<(uint ItemId, uint Count)> upgradeRewards);
+                // functions that open with the commander level reach the client at once, not only at the next login (R-95)
+                ISystemUnlockService? unlocks = services.GetService(typeof(ISystemUnlockService)) as ISystemUnlockService;
+                HashSet<uint>? unlocksBefore = unlocks?.UnlockedSet(accountUid);
+                bool leveled = playerLevel.AddExp(accountUid, checked((uint)count), messages, out List<(uint ItemId, uint Count)> upgradeRewards);
                 foreach ((uint rewardId, uint rewardCount) in upgradeRewards)
                     GrantCore(accountUid, rewardId, checked((int)rewardCount), messages);
+                if (leveled && unlocks is not null && unlocksBefore is not null)
+                {
+                    IReadOnlyList<uint> opened = unlocks.NewlyUnlocked(accountUid, unlocksBefore);
+                    if (opened.Count > 0)
+                    {
+                        foreach (uint unlockId in opened)
+                            messages.Add(new SC_SystemUnlock { UnlockId = unlockId });
+                        messages.Add(unlocks.BuildUnlocksMessage(accountUid));
+                    }
+                }
                 return new GrantResult(true);
             }
 

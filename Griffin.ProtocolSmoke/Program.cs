@@ -1053,7 +1053,12 @@ if (scenario is "all" or "regress")
         JsonElement r70Before = Commander(await httpClient.GetStringAsync($"{http}/api/gm/accounts/{r70Uid}"));
         bool r70Fresh = r70Before.GetProperty("fresh").GetBoolean();
         var r70Set = await httpClient.PostAsJsonAsync($"{http}/api/gm/accounts/{r70Uid}/commander-level", new { level = 20 });
-        main.ReadFor(TimeSpan.FromSeconds(2));
+        var r95Pushed = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).ToList();
+        // R-95 (2026-12-18, players) functions opened by the commander level only reached the client at the next login ("restart the game fixed it")
+        if (r70Before.GetProperty("fresh").GetBoolean() && r70Before.GetProperty("level").GetUInt32() < 10)
+            Check("regress R-95: a commander level-up pushes the newly opened functions at once",
+                r95Pushed.OfType<SC_SystemUnlock>().Any() && r95Pushed.OfType<SC_SystemUnlocks>().Any(),
+                $"unlock={r95Pushed.OfType<SC_SystemUnlock>().Count()} unlocks={r95Pushed.OfType<SC_SystemUnlocks>().Count()}");
         uint r70After = Commander(await httpClient.GetStringAsync($"{http}/api/gm/accounts/{r70Uid}")).GetProperty("level").GetUInt32();
         bool r70Ok;
         string r70Detail;
@@ -2220,14 +2225,14 @@ if (scenario is "all" or "regress")
             $"forged={r62Forged.GetProperty("code")} order={r62Order} confirm={r62Confirm} pushed={string.Join(",", r62Push.Select(m => m.GetType().Name).Distinct())} again={r62Again}");
 
         // R-59 (2026-12-06) CS_SystemUnlockRead (the client marks a newly opened function as seen) had no handler: the fallback answered it
-        // with the "system locked" error. It is acknowledged with SC_SystemUnlockRead; the normal mode still opens everything but PvP 14000.
+        // with the "system locked" error. It is acknowledged with SC_SystemUnlockRead; the veteran mode opens the guild (PvP 14000 too since R-89).
         main.Send(new CS_SystemUnlockRead { UnlockId = 11001 });
         var r59 = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).ToList();
         main.Send(new CS_SystemUnlocks());
         var r59Locks = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_SystemUnlocks>().FirstOrDefault();
-        Check("regress R-59: CS_SystemUnlockRead is acknowledged, not refused; the guild stays open and only PvP 14000 is closed",
+        Check("regress R-59: CS_SystemUnlockRead is acknowledged, not refused; the guild stays open",
             r59.OfType<SC_SystemUnlockRead>().Any(r => r.UnlockId == 11001) && !r59.OfType<SC_ReportError>().Any()
-                && r59Locks?.SystemLock.Unlocks.GetValueOrDefault(19000u) == true && r59Locks.SystemLock.Unlocks.GetValueOrDefault(14000u) != true,
+                && r59Locks?.SystemLock.Unlocks.GetValueOrDefault(19000u) == true,
             string.Join(",", r59.Select(m => m is SC_ReportError e ? $"error {e.ErrorNo}" : m.GetType().Name)) + $" unlocks={r59Locks?.SystemLock.Unlocks.Count}");
 
         // R-54 (2026-12-05, players) the profile background card (CS_ModBackgroundCard) was stored but never sent back: after a new login it was

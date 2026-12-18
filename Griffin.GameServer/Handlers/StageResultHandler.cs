@@ -1,4 +1,4 @@
-using Griffin.Common.Networking;
+﻿using Griffin.Common.Networking;
 using Griffin.Common.Proto;
 using Griffin.Common.Table;
 using Griffin.Database.Entities;
@@ -359,7 +359,9 @@ namespace Griffin.GameServer.Handlers
                             response.FirstDrop.Add(new UserDropCache { ItemId = 200u, ItemNum = firstExp });
                     }
 
-                    IReadOnlyList<uint> newUnlocks = systemUnlocks.NewlyUnlocked(uid, unlocksBefore);
+                    // the commander level-up inside Grant already pushed the level unlocks: only send what is still new
+                    HashSet<uint> pushed = push.OfType<SC_SystemUnlock>().Select(u => u.UnlockId).ToHashSet();
+                    IReadOnlyList<uint> newUnlocks = systemUnlocks.NewlyUnlocked(uid, unlocksBefore).Where(u => !pushed.Contains(u)).ToList();
                     if (newUnlocks.Count > 0)
                     {
                         foreach (uint unlockId in newUnlocks)
