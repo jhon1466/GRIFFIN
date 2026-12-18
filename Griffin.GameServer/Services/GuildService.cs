@@ -97,35 +97,28 @@ namespace Griffin.GameServer.Services
             public ulong NextId { get; set; } = 100001;
             public Dictionary<ulong, Guild> Guilds { get; set; } = [];
             public bool GriffinMigrated { get; set; }
+            public bool GriffinRemoved { get; set; }
         }
 
         private Data Load()
         {
             Data data = store.Get<Data>(Key) ?? new Data();
-            if (!data.GriffinMigrated)
-                MigrateGriffin(data);
+            if (!data.GriffinRemoved)
+                RemoveAutoGriffin(data);
             return data;
         }
 
         /// <summary>
-        /// Every account used to be shown in one fixed guild "Griffin" (id 123123). The first time the real guilds load, that guild is created for
-        /// real with the accounts that existed, the oldest one as leader, up to the members its level allows; the others can join it (it approves
-        /// by itself). Saved at once so it happens only once.
+        /// A first version created a guild "Griffin" by itself with every existing account in it (the old fixed guild made real). Players want to
+        /// create their own guilds and share its code instead, so that automatic guild is removed once (recognised by what the server gave it:
+        /// name "Griffin", declaration "griffin", flag 3/4, tags 3/4/10), and nothing is created any more (R-86).
         /// </summary>
-        private void MigrateGriffin(Data data)
+        private void RemoveAutoGriffin(Data data)
         {
-            data.GriffinMigrated = true;
-            List<uint> existing = accounts.AllUids().Where(uid => !data.Guilds.Values.Any(g => g.Members.ContainsKey(uid))).ToList();
-            if (existing.Count > 0 && !data.Guilds.Values.Any(g => g.Name.Equals("Griffin", StringComparison.OrdinalIgnoreCase)))
-            {
-                long now = Now();
-                Guild guild = new() { Id = data.NextId++, Name = "Griffin", Declaration = "griffin", FlagBg = 3, FlagMark = 4, Tags = [3, 4, 10], CreatedAt = now };
-                uint cap = MaxMembers(guild);
-                foreach (uint uid in existing.Take((int)cap))
-                    guild.Members[uid] = new Member { Job = guild.Members.Count == 0 ? (int)BLPACHOMKPJ.JobLeader : (int)BLPACHOMKPJ.JobNormal, JoinedAt = now };
-                AddTrend(guild, 1, Name(guild.Leader), guild.Name);
-                data.Guilds[guild.Id] = guild;
-            }
+            data.GriffinRemoved = true;
+            foreach (Guild auto in data.Guilds.Values.Where(g => g.Name == "Griffin" && g.Declaration == "griffin" && g.FlagBg == 3 && g.FlagMark == 4
+                && g.Tags.SequenceEqual([3u, 4u, 10u])).ToList())
+                data.Guilds.Remove(auto.Id);
             store.Set(Key, data);
         }
 

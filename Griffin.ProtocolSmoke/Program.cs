@@ -2936,8 +2936,9 @@ if (scenario is "all" or "guild" or "achievements")
     // R-79: the account that existed before the real guilds is in the old fixed guild "Griffin", now a real one; alone, leaving disbands it
     main.Send(new CS_GuildInfo());
     var r79Griffin = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_GuildInfo>().FirstOrDefault();
-    Check("regress R-79: an account from before the real guilds is in the old guild \"Griffin\", now a real guild it leads",
-        r79Griffin?.EGACCPJBFAD?.Name == "Griffin", $"guild={r79Griffin?.EGACCPJBFAD?.Name}");
+    // R-86: no guild is created by the server any more: a player starts without one and creates or joins one by its code
+    Check("regress R-86: the server creates no guild by itself (no automatic \"Griffin\" guild)",
+        r79Griffin is not null && (r79Griffin.EGACCPJBFAD is null || r79Griffin.EGACCPJBFAD.Id == 0), $"guild={r79Griffin?.EGACCPJBFAD?.Name}");
     main.Send(new CS_LeaveGuild());
     main.ReadFor(TimeSpan.FromSeconds(2));
     main.Send(new CS_GuildInfo());
