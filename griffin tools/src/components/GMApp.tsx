@@ -424,15 +424,16 @@ export default function GMApp() {
     try {
       type Named = { id: number; name: string; en?: string };
       const server = await request<{ characters?: Named[]; weapons?: Named[]; items?: Named[] }>('GET', 'catalog');
-      const add = (local: CatalogEntry[], extra: Named[] | undefined, folder: string) => {
+      const add = (local: CatalogEntry[], extra: Named[] | undefined) => {
         const known = new Set(local.map((e) => e.id));
+        // no image: the bundled catalog has no icon for them yet (a made-up path showed a broken picture); the English code name only helps the search
         const missing = (extra ?? []).filter((e) => !known.has(e.id) && e.name).map((e) => ({
-          id: e.id, name: e.name, names: e.en ? { en: e.en, es: e.en } : undefined, aliases: [String(e.id)], image: `/catalog/${folder}/${e.id}.webp`,
+          id: e.id, name: e.name, aliases: [String(e.id), ...(e.en ? [e.en.replace(/SSR$|SR$/, ''), e.en] : [])],
         } as CatalogEntry));
         return missing.length ? [...local, ...missing] : local;
       };
       const current = localCatalog();
-      setLocalCatalog({ ...current, characters: add(current.characters, server.characters, 'characters'), weapons: add(current.weapons, server.weapons, 'weapons'), items: add(current.items, server.items, 'items') });
+      setLocalCatalog({ ...current, characters: add(current.characters, server.characters), weapons: add(current.weapons, server.weapons), items: add(current.items, server.items) });
     } catch { /* an older server without names: the bundled catalog stays */ }
   }
 
@@ -754,7 +755,7 @@ export default function GMApp() {
     void fetch(gmCatalogUrl).then((response) => {
       if (!response.ok) throw new Error(`Catalog file returned ${response.status}`);
       return response.json() as Promise<LocalCatalog>;
-    }).then(setLocalCatalog).catch(() => notify(t('catalogLoadError'), true));
+    }).then((loaded) => { setLocalCatalog(loaded); if (connected()) void mergeServerCatalog(); }).catch(() => notify(t('catalogLoadError'), true));
     void import('@tauri-apps/api/window').then(({ getCurrentWindow }) => getCurrentWindow().setTitle('Griffin GM Tools'));
   });
   onCleanup(() => { if (poller) window.clearInterval(poller); if (noticeTimer) window.clearTimeout(noticeTimer); });
