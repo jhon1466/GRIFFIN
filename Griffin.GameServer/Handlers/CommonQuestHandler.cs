@@ -30,7 +30,8 @@ namespace Griffin.GameServer.Handlers
         ICommanderLevelService commanderLevel,
         INewbeeQuestService newbee,
         IGuideQuestService guideQuests,
-        IGuildService guilds) : CommonQuestHandlerBase
+        IGuildService guilds,
+        INrtPvpService nrtPvp) : CommonQuestHandlerBase
     {
         /// <summary>The daily activity points (DailyQuestData rewards 8000:20/8000:10): the client fills the chest bar from this balance.</summary>
         internal const uint DailyPointsItem = 8000;
@@ -275,6 +276,25 @@ namespace Griffin.GameServer.Handlers
                     return;
                 }
                 connection.SendAutoEncrypted(new SC_CommonQuestTakePhaseReward { Type = request.Type, PhaseId = { tickets } });
+                return;
+            }
+            if (request.Type == CommonQuestCounters.Types.Type.PvpDailyPoints)
+            {
+                List<(uint Item, int Count)> pvpRewards = [];
+                List<uint> pvpTaken = nrtPvp.ClaimDaily(connection.Account.Uid, request.PhaseId, pvpRewards);
+                if (pvpTaken.Count == 0)
+                {
+                    connection.Refuse(MsgId.MsgCsCommonQuestTakePhaseReward, HNINDAOJCKP.QuestPhaseCondNotMatch);
+                    return;
+                }
+                List<IMessage> pvpMessages = [new SC_CommonQuestTakePhaseReward { Type = request.Type, PhaseId = { pvpTaken } }];
+                using (RewardDrops pvpDrops = RewardDrops.Begin())
+                {
+                    foreach ((uint item, int count) in pvpRewards)
+                        rewardService.Grant(connection.Account.Uid, item, count, pvpMessages);
+                    pvpDrops.Finish(pvpMessages);
+                }
+                connection.SendAutoEncrypted(pvpMessages.ToArray());
                 return;
             }
             if (request.Type != CommonQuestCounters.Types.Type.Daily)

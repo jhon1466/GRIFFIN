@@ -3167,6 +3167,27 @@ if (scenario is "all" or "guild" or "achievements")
     Check("regress R-89: the PvP arena (unlock 14000) is open now that the arena works",
         r89 is not null && r89.ToString().Contains("14000"), $"len={r89?.CalculateSize()}");
 
+    // R-93 (2026-12-18, players) bots showed "Rank 0 / PlayerName", and the daily progress chest answered "undefined:11121"
+    {
+        var bots = r82Match?.Opponents.Values.Where(o => o.DummyId != 0).ToList() ?? [];
+        main.Send(new CS_CommonQuestTakePhaseReward { Type = CommonQuestCounters.Types.Type.PvpDailyPoints, PhaseId = { 1 } });
+        var r93Early = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_CommonQuestTakePhaseReward>().FirstOrDefault();
+        main.Send(new CS_NrtPvpMatch());
+        var r93List = main.ReadFor(TimeSpan.FromSeconds(4)).Select(p => p.Message).OfType<SC_NrtPvpMatch>().FirstOrDefault();
+        var r93Opp = r93List?.Opponents.Values.FirstOrDefault();
+        main.Send(new CS_NrtPvpStart { OpponentId = r93Opp?.OpponentId ?? 0 });
+        main.ReadFor(TimeSpan.FromSeconds(3));
+        main.Send(new CS_StageResult { BattleResult = BattleResult.Win, Count = 1 });
+        for (DateTime end93 = DateTime.UtcNow.AddSeconds(10); DateTime.UtcNow < end93;)
+            if (main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_NrtPvpRank>().Any()) break;
+        main.Send(new CS_CommonQuestTakePhaseReward { Type = CommonQuestCounters.Types.Type.PvpDailyPoints, PhaseId = { 1 } });
+        var r93Chest = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_CommonQuestTakePhaseReward>().FirstOrDefault();
+        Check("regress R-93: arena bots carry their card and defence, and the daily progress chest (2 battles) is claimed only once reached",
+            bots.Count > 0 && bots.All(b => b.Base is { Data.Length: > 0 } && b.DefendGuns.Any(d => d.DefendGuns.Avatars.Count > 0))
+                && r93Early is null && r93Chest?.PhaseId.Contains(1u) == true,
+            $"bots={bots.Count} early={r93Early is not null} chest={r93Chest?.PhaseId.Count}");
+    }
+
     // R-79: the leadership goes to a manager (CS_ChangeLeader) and back; the activity log names the players
     main.Send(new CS_SetGuildJob { PHHIPKJNOAP = bUid, DAGBCMOABEA = BLPACHOMKPJ.JobManager });
     main.ReadFor(TimeSpan.FromSeconds(2));

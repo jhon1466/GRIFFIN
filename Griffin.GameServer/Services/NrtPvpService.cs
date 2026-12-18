@@ -38,6 +38,9 @@ namespace Griffin.GameServer.Services
             public List<string> History { get; set; } = [];
             public long NextBattleId { get; set; } = 1;
             public uint MaxLevel { get; set; }
+            public string AttackDay { get; set; } = string.Empty;
+            public uint DailyAttacks { get; set; }
+            public HashSet<uint> DailyClaimed { get; set; } = [];
         }
 
         public State Load(uint uid)
@@ -175,7 +178,18 @@ namespace Griffin.GameServer.Services
                     if (bot is null)
                         continue;
                     usedBots.Add(bot.Id);
-                    opponent = new NrtPvpOpponent { Points = bot.Points, Level = bot.Level, MapId = bot.MapId, DummyId = bot.Id };
+                    // official capture: a bot carries its card (level and avatar; the client takes the name from PvpDummyData) and its defence
+                    // avatars (humanoid_id = doll * 100 + level, costume 1000000 + doll * 100); without them it showed "Rank 0 / PlayerName" (R-93)
+                    User botUser = new() { Level = bot.Level, Portrait = bot.Portrait };
+                    opponent = new NrtPvpOpponent
+                    {
+                        Points = bot.Points, Level = bot.Level, MapId = bot.MapId, DummyId = bot.Id,
+                        Base = new BinaryUser { Data = botUser.ToByteString() },
+                    };
+                    PvpSyncDefend botDefend = new() { DefendGuns = new GunAvatars() };
+                    foreach (uint humanoid in bot.HumanoidId.Where(h => h != 0))
+                        botDefend.DefendGuns.Avatars.Add(new GunAvatar { Id = humanoid, Level = bot.Level, Grade = 1, CostumeId = 1000000 + humanoid / 100 * 100 });
+                    opponent.DefendGuns.Add(botDefend);
                 }
                 opponent.OpponentId = state.NextOpponentId++;
                 opponent.Idx = (uint)slot;
@@ -207,6 +221,8 @@ namespace Griffin.GameServer.Services
             state.AtkTotal++;
             if (won)
                 state.AtkWin++;
+            RollDay(state);
+            state.DailyAttacks++;
             if (level is not null && TableFields.Value(level, won ? 10 : 11) is IMessage reward)
             {
                 IReadOnlyList<uint> ids = TableFields.List(reward, 1), counts = TableFields.List(reward, 2);
@@ -245,6 +261,43 @@ namespace Griffin.GameServer.Services
         public IEnumerable<NrtPvpHistory> History(State state) =>
             Enumerable.Reverse(state.History).Select(h => NrtPvpHistory.Parser.ParseFrom(Convert.FromBase64String(h)));
 
+        private static void RollDay(State state)
+        {
+            string today = GuildService.Today();
+            if (state.AttackDay == today)
+                return;
+            state.AttackDay = today;
+            state.DailyAttacks = 0;
+            state.DailyClaimed.Clear();
+        }
+
+        /// <summary>
+        /// The chests of the arena's daily progress (演习进度, NrtpvpRewardData: value = battles of the day, reward_list): claimed once a day when
+        /// the battles are reached. The client asked with CS_CommonQuestTakePhaseReward type PvpDailyPoints and got "undefined:11121" (R-93).
+        /// </summary>
+        public List<uint> ClaimDaily(uint uid, IEnumerable<uint> phases, List<(uint Item, int Count)> rewards)
+        {
+            State state = Load(uid);
+            RollDay(state);
+            List<uint> taken = [];
+            foreach (uint phase in phases.Distinct())
+            {
+                if (state.DailyClaimed.Contains(phase) || tables.GetTable<NrtpvpRewardData>().FirstOrDefault(r => r.Id == phase) is not { } row
+                    || state.DailyAttacks < row.Value)
+                    continue;
+                state.DailyClaimed.Add(phase);
+                taken.Add(phase);
+                if (TableFields.Value(row, 3) is IMessage reward)
+                {
+                    IReadOnlyList<uint> ids = TableFields.List(reward, 1), counts = TableFields.List(reward, 2);
+                    for (int i = 0; i < Math.Min(ids.Count, counts.Count); i++)
+                        rewards.Add((ids[i], (int)counts[i]));
+                }
+            }
+            Save(uid, state);
+            return taken;
+        }
+
         public Dictionary<long, NrtPvpOpponent> Opponents(State state) =>
             state.Opponents.ToDictionary(o => o.Key, o => NrtPvpOpponent.Parser.ParseFrom(Convert.FromBase64String(o.Value)));
     }
@@ -262,5 +315,6 @@ namespace Griffin.GameServer.Services
         Dictionary<long, NrtPvpOpponent> Opponents(NrtPvpService.State state);
         (NrtPvpRank Rank, int OldPoints, List<(uint Item, int Count)> Rewards) Resolve(uint uid, long opponentId, bool won);
         IEnumerable<NrtPvpHistory> History(NrtPvpService.State state);
+        List<uint> ClaimDaily(uint uid, IEnumerable<uint> phases, List<(uint Item, int Count)> rewards);
     }
 }
