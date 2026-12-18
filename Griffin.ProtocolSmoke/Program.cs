@@ -1,4 +1,4 @@
-// Protocol smoke test for the private server. Plays the client side of the documented flow:
+﻿// Protocol smoke test for the private server. Plays the client side of the documented flow:
 //   HTTP /email/login -> TCP CS_Login -> startup requests -> inventory/gacha/dorm requests -> reconnect.
 // It never touches the user's game client. Test account credentials come from args/env, never hardcoded secrets.
 //
@@ -3297,6 +3297,14 @@ if (scenario is "achievements")
             r73Index is not null && r73Index.Indices.TryGetValue(187, out var i187) && i187.Details.ContainsKey(27001));
     }
 }
+
+// R-94 (2026-12-18, player) the local server host was saved as "https://127.0.0.1": the gatelist announced
+// "https://127.0.0.1:7001" and the game hung on 请求服务器. The host must always be a bare address.
+Check("regress R-94: the game server host is reduced to a bare address (no scheme, port or path)",
+    Griffin.Common.Utils.StaticConfig.CleanHost("https://127.0.0.1") == "127.0.0.1"
+    && Griffin.Common.Utils.StaticConfig.CleanHost(" http://34.0.0.1:8446/ ") == "34.0.0.1"
+    && Griffin.Common.Utils.StaticConfig.CleanHost("192.168.1.5") == "192.168.1.5"
+    && Griffin.Common.Utils.StaticConfig.CleanHost("") == "127.0.0.1");
 
 if (scenario is "all" or "achievements")
 {

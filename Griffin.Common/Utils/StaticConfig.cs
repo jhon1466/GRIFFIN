@@ -4,7 +4,27 @@
     {
         // The SDK gatelist and TCP listener must announce/use the same endpoint.
         // GRIFFIN_* overrides remain available for local test instances.
-        public static readonly string GameServerHost = Env("GRIFFIN_GAME_SERVER_HOST", Env("GameServer__Host", "127.0.0.1"));
+        public static readonly string GameServerHost = CleanHost(Env("GRIFFIN_GAME_SERVER_HOST", Env("GameServer__Host", "127.0.0.1")));
+
+        /// <summary>
+        /// The game connects to "&lt;host&gt;:&lt;port&gt;": a host saved as "https://127.0.0.1" (the GM address)
+        /// made the gatelist announce "https://127.0.0.1:7001" and the client hung on 请求服务器.
+        /// </summary>
+        public static string CleanHost(string raw)
+        {
+            string h = raw.Trim();
+            int scheme = h.IndexOf("://", StringComparison.Ordinal);
+            if (scheme >= 0)
+                h = h[(scheme + 3)..];
+            int cut = h.IndexOfAny(['/', '?', '#']);
+            if (cut >= 0)
+                h = h[..cut];
+            int colon = h.LastIndexOf(':');
+            if (!h.StartsWith('[') && colon > 0 && colon == h.IndexOf(':') && h[(colon + 1)..].All(char.IsAsciiDigit))
+                h = h[..colon];
+            h = h.Trim();
+            return h.Length == 0 ? "127.0.0.1" : h;
+        }
 
         public static readonly int GameServerPort = int.TryParse(Env("GRIFFIN_GAME_SERVER_PORT", Env("GameServer__Port", "7001")), out var port) ? port : 7001;
 
