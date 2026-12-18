@@ -19,6 +19,36 @@ using Microsoft.Extensions.Logging;
 
 namespace Griffin.Admin;
 
+/// <summary>Wrong GM tokens: after 10 in 10 minutes the API refuses everything for 10 minutes (behind a tunnel all clients share one address).</summary>
+internal static class GmFailures
+{
+    private static readonly object Gate = new();
+    private static readonly Queue<DateTime> Recent = new();
+    private static DateTime lockedUntil;
+
+    public static bool Locked()
+    {
+        lock (Gate)
+            return DateTime.UtcNow < lockedUntil;
+    }
+
+    public static void Fail()
+    {
+        lock (Gate)
+        {
+            DateTime now = DateTime.UtcNow;
+            Recent.Enqueue(now);
+            while (Recent.Count > 0 && Recent.Peek() < now.AddMinutes(-10))
+                Recent.Dequeue();
+            if (Recent.Count >= 10)
+            {
+                lockedUntil = now.AddMinutes(10);
+                Recent.Clear();
+            }
+        }
+    }
+}
+
 public static class GmAdminExtensions
 {
     private static readonly DateTime StartedAtUtc = DateTime.UtcNow;
@@ -31,10 +61,15 @@ public static class GmAdminExtensions
             HttpContext http = context.HttpContext;
             IPAddress? remote = http.Connection.RemoteIpAddress;
             string host = http.Request.Host.Host.Trim('[', ']');
-            if (remote is null || !IPAddress.IsLoopback(remote)
+            // Remote administration (the GM Tools on another machine reaching the Pixel through the VPS) is off unless GRIFFIN_GM_REMOTE=1.
+            // A tunnel (frp) makes every client look like 127.0.0.1, so then the protection is HTTPS + a long token + a failure limit (R-88).
+            bool remoteAllowed = Environment.GetEnvironmentVariable("GRIFFIN_GM_REMOTE") == "1";
+            if (!remoteAllowed && (remote is null || !IPAddress.IsLoopback(remote)
                 || !(host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
-                    || IPAddress.TryParse(host, out IPAddress? hostAddress) && IPAddress.IsLoopback(hostAddress)))
+                    || IPAddress.TryParse(host, out IPAddress? hostAddress) && IPAddress.IsLoopback(hostAddress))))
                 return Results.NotFound();
+            if (GmFailures.Locked())
+                return Results.StatusCode(StatusCodes.Status429TooManyRequests);
 
             if (!http.Request.IsHttps)
                 return Results.StatusCode(StatusCodes.Status426UpgradeRequired);
@@ -42,13 +77,16 @@ public static class GmAdminExtensions
             string? expected = Environment.GetEnvironmentVariable("GRIFFIN_GM_TOKEN")
                 ?? app.Configuration["GmAdmin:Token"];
             string supplied = http.Request.Headers["X-GM-Token"].ToString();
-            if (string.IsNullOrWhiteSpace(expected) || expected.Length < 24
+            if (string.IsNullOrWhiteSpace(expected) || expected.Length < (remoteAllowed ? 32 : 24)
                 || !FixedTimeEquals(expected, supplied))
+            {
+                GmFailures.Fail();
                 return Results.Unauthorized();
+            }
 
             if (http.Request.Headers.TryGetValue("Origin", out var origin)
                 && (!Uri.TryCreate(origin.ToString(), UriKind.Absolute, out Uri? originUri)
-                    || !originUri.IsLoopback || !originUri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase)))
+                    || (!originUri.IsLoopback && !remoteAllowed) || !originUri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase)))
                 return Results.StatusCode(StatusCodes.Status403Forbidden);
 
             http.Response.Headers["Cache-Control"] = "no-store";
