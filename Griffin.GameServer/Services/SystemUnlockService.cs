@@ -19,11 +19,11 @@ public sealed class SystemUnlockService(
     private const uint NotReleasedCondition = 99999;
 
     /// <summary>
-    /// Functions kept closed on purpose. 14000 = PvP (NrtPvp): a local server has no opponents; reported open, the AFK assistant's PvP row
-    /// asked for the PvP defence team, which the client only builds after entering the PvP screen, and froze the panel. Locked, it shows
-    /// its unlock requirement instead. The guild (19000) stays open: GuildHandler answers with the local guild.
+    /// Functions kept closed on purpose (none now). The PvP arena (14000) was here while the server had no arena; the AFK assistant's PvP
+    /// row no longer freezes because SC_NrtPvpInfo always carries at least the defence of the current map.
     /// </summary>
-    private static readonly HashSet<uint> NeverOpen = [14000];
+    // 14000 (实兵演习, the NRT PvP arena) is open since the arena works (R-82/R-83): it opens like the official one, at commander level 30 (R-89)
+    private static readonly HashSet<uint> NeverOpen = [];
 
     /// <summary>Fresh-start mode also keeps the rest of the PvP family closed (NrtPvp sub-modes and chess PvP).</summary>
     private static readonly HashSet<uint> NeverOpenFresh = [14001, 14002, 14003, 14004, 14005, 14006, 14007, 14500, 14501, 32001];

@@ -3154,6 +3154,12 @@ if (scenario is "all" or "guild" or "achievements")
         node.Dispose();
     }
 
+    // R-89 (2026-12-18, players) the arena (实兵演习, unlock 14000) stayed locked at level 60: it was closed on purpose before the arena existed
+    main.Send(new CS_SystemUnlocks());
+    var r89 = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_SystemUnlocks>().FirstOrDefault();
+    Check("regress R-89: the PvP arena (unlock 14000) is open now that the arena works",
+        r89 is not null && r89.ToString().Contains("14000"), $"len={r89?.CalculateSize()}");
+
     // R-79: the leadership goes to a manager (CS_ChangeLeader) and back; the activity log names the players
     main.Send(new CS_SetGuildJob { PHHIPKJNOAP = bUid, DAGBCMOABEA = BLPACHOMKPJ.JobManager });
     main.ReadFor(TimeSpan.FromSeconds(2));
