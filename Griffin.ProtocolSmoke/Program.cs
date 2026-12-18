@@ -3083,6 +3083,46 @@ if (scenario is "all" or "guild" or "achievements")
             && r84Bless?.IEKMOJNONDP > 0 && r84Bless.KCMDKLFKKGM.All(m => m.Op == GJOMFOACDKM.Types.DJPFHMKCKOA.OpSend),
         $"board={r84Board?.DKDGKJJMFJH} setting={r84Setting?.RawIMessageData.Length} moments={r84Feed?.KCMDKLFKKGM.Count} blessed={r84Bless?.IEKMOJNONDP}");
 
+    // R-85 (official capture): the guild chat on the chat node: the guild info announces the node (11719), a second connection logs into the
+    // guild's channel (1201 -> 1202 with the history) and a member's message (11723 on the main connection) is pushed to it (1205)
+    {
+        main.Send(new CS_GuildInfo());
+        var r85Notify = main.ReadFor(TimeSpan.FromSeconds(3)).FirstOrDefault(p => p.RawMsgId == 11719);
+        ulong r85Channel = 0; string r85Token = ""; string r85Addr = "";
+        if (r85Notify is not null)
+        {
+            var outer = new Google.Protobuf.CodedInputStream(r85Notify.RawIMessageData);
+            outer.ReadTag();
+            var inner = new Google.Protobuf.CodedInputStream(outer.ReadBytes().ToByteArray());
+            uint t;
+            while ((t = inner.ReadTag()) != 0)
+                switch (t >> 3)
+                {
+                    case 2: r85Addr = inner.ReadString(); break;
+                    case 3: r85Channel = inner.ReadUInt64(); break;
+                    case 4: r85Token = inner.ReadString(); break;
+                    default: inner.SkipLastField(); break;
+                }
+        }
+        byte[] Pb(Action<Google.Protobuf.CodedOutputStream> write) { var ms = new MemoryStream(); var o = new Google.Protobuf.CodedOutputStream(ms); write(o); o.Flush(); return ms.ToArray(); }
+        var node = new GameClient(host, port);
+        node.SendRaw(1201, Pb(o => { o.WriteTag(1, Google.Protobuf.WireFormat.WireType.Varint); o.WriteUInt64(mainUid78);
+            o.WriteTag(2, Google.Protobuf.WireFormat.WireType.Varint); o.WriteUInt32(2); o.WriteTag(3, Google.Protobuf.WireFormat.WireType.Varint); o.WriteUInt64(r85Channel);
+            o.WriteTag(4, Google.Protobuf.WireFormat.WireType.LengthDelimited); o.WriteString(r85Token); }));
+        var r85Login = node.ReadFor(TimeSpan.FromSeconds(3)).FirstOrDefault(p => p.RawMsgId == 1202);
+        byte[] content = Pb(o => { o.WriteTag(2, Google.Protobuf.WireFormat.WireType.LengthDelimited); o.WriteString("hola gremio"); });
+        byte[] chatInner = Pb(o => { o.WriteTag(1, Google.Protobuf.WireFormat.WireType.Varint); o.WriteUInt64(r85Channel);
+            o.WriteTag(2, Google.Protobuf.WireFormat.WireType.LengthDelimited); o.WriteBytes(Google.Protobuf.ByteString.CopyFrom(content)); });
+        playerB.SendRaw(11723, Pb(o => { o.WriteTag(1, Google.Protobuf.WireFormat.WireType.LengthDelimited); o.WriteBytes(Google.Protobuf.ByteString.CopyFrom(chatInner)); }));
+        var r85BAck = playerB.ReadFor(TimeSpan.FromSeconds(2)).FirstOrDefault(p => p.RawMsgId == 11724);
+        var r85Push = node.ReadFor(TimeSpan.FromSeconds(3)).FirstOrDefault(p => p.RawMsgId == 1205);
+        string pushed = r85Push is null ? "" : System.Text.Encoding.UTF8.GetString(r85Push.RawIMessageData);
+        Check("regress R-85: the guild chat node: announced address and channel, channel login with history, a member's message pushed to the channel",
+            r85Channel == guildId && r85Token.Length > 0 && r85Addr.Contains(':') && r85Login is not null && r85BAck is not null && pushed.Contains("hola gremio"),
+            $"channel={r85Channel} addr={r85Addr} login={r85Login?.RawIMessageData.Length} ack={r85BAck is not null} push={r85Push?.RawIMessageData.Length}");
+        node.Dispose();
+    }
+
     // R-79: the leadership goes to a manager (CS_ChangeLeader) and back; the activity log names the players
     main.Send(new CS_SetGuildJob { PHHIPKJNOAP = bUid, DAGBCMOABEA = BLPACHOMKPJ.JobManager });
     main.ReadFor(TimeSpan.FromSeconds(2));

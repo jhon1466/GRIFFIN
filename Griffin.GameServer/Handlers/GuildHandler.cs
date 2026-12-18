@@ -29,6 +29,9 @@ namespace Griffin.GameServer.Handlers
             if (guild is not null)
                 reply.EGACCPJBFAD = guilds.Info(guild);
             connection.Send(reply);
+            // the guild chat channel lives on the chat node: tell the client where it is (R-85)
+            if (guild is not null)
+                ChatNodeRawHandler.Announce(connection, guild.Id);
         }
 
         public override void HandleGuildList(CS_GuildList request, Connection connection)
