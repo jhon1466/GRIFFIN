@@ -11,6 +11,7 @@ using Griffin.Database.Core;
 using Griffin.Database.Entities;
 using Griffin.Database.Repositories;
 using Griffin.GameServer.Extensions;
+using Griffin.GameServer.Handlers;
 using Griffin.GameServer.Services;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -638,6 +639,137 @@ public static class GmAdminExtensions
             return Results.Ok(new { uid, kind, added, online });
         });
 
+        // GM "affection max": every owned doll (or one gunId) is raised to the requested love level with its bar filled. Default level 8
+        // (the cap, full bar: every affection story unlocked, the vow button available) and level 9 completes the vow as well. The level /
+        // spec reward masks are marked paid so the next login does not pay the rewards of the skipped levels again, and the vow
+        // projection backfill is marked served so items are not granted a second time.
+        api.MapPost("/accounts/{uid}/love-max", async (uint uid, LoveMaxRequest request,
+            GriffinDbContext db, ConnectionManager connections, IGunService guns, ILoveService love, ILoveBackfillService loveBackfill,
+            IGunListService gunList, ILoggerFactory loggerFactory) =>
+        {
+            if (!await db.Accounts.AnyAsync(a => a.Uid == uid)) return Results.NotFound(new { error = "No existe esa cuenta." });
+            uint targetLevel = request.Level ?? 8;
+            if (targetLevel < 1) targetLevel = 1;
+            if (targetLevel > LoveHandler.VowLevel) targetLevel = LoveHandler.VowLevel;
+
+            List<GunEntity> targets;
+            long fullExp = love.Threshold(Math.Min(targetLevel, love.Cap));
+            lock (AccountLock.For(uid))
+            {
+                targets = guns.GetPlayerGuns(uid).Where(g => (request.GunId ?? 0) == 0 || g.GunId == request.GunId).ToList();
+                if (targets.Count == 0)
+                    return Results.NotFound(new { error = (request.GunId ?? 0) == 0 ? "La cuenta no tiene personajes." : "La cuenta no tiene ese personaje." });
+
+                uint levelPaid = (1u << (int)(targetLevel + 1)) - 1; // bit 0 = mask ready, bits 2..level = rewards already paid
+                uint specPaid = uint.MaxValue & ~1u;                 // LoveSpecData bits 1..31
+                foreach (GunEntity gun in targets)
+                {
+                    gun.LoveLevel = targetLevel;
+                    gun.LoveExp = fullExp;
+                    if (targetLevel >= LoveHandler.VowLevel && gun.GunTalentConsume.GetValueOrDefault(LoveHandler.VowTimeKey) == 0)
+                        gun.GunTalentConsume[LoveHandler.VowTimeKey] = (uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                    if (targetLevel >= LoveHandler.VowLevel)
+                        gun.GunTalentConsume[LoveHandler.RingPaidKey] = 1;
+                    gun.GunTalentConsume[LoveService.LevelPaidKey] = levelPaid;
+                    gun.GunTalentConsume[LoveService.SpecPaidKey] = specPaid;
+                    _ = loveBackfill.Claim(uid, gun.GunId); // marks the level-5 projection as served (nothing is granted here)
+                }
+                guns.Save();
+            }
+            IReadOnlyList<PublicTalentHandler.ExtraItem> keys = targetLevel >= 5
+                ? loveBackfill.BackfillAffinityKeys(uid)
+                : [];
+
+            List<Google.Protobuf.IMessage> live = [];
+            foreach (GunEntity gun in targets)
+                live.Add(new SC_LoveLevelUpdate { GunId = gun.GunId, JLHFICPMAEI = gun.LoveLevel, FDKIHAPHHPD = 0 });
+            foreach (PublicTalentHandler.ExtraItem key in keys)
+                live.Add(new SC_NewPublicTalentSkillItem { PublicSkillItem = PublicTalentHandler.ToProto(key.Id, key.StcId, 0) });
+            live.Add(gunList.Build(uid));
+            Connection? connection = connections.Connections.FirstOrDefault(c => c.Account?.Uid == uid);
+            if (connection is not null)
+            {
+                try { connection.SendAutoEncrypted(live.ToArray()); }
+                catch (Exception ex) { loggerFactory.CreateLogger("GmAdmin").LogWarning(ex, "Could not push the love update to account {Uid}.", uid); }
+            }
+
+            await AuditAsync(app, uid, "character.love_max", new { count = targets.Count, gunId = request.GunId, level = targetLevel, keysAdded = keys.Count });
+            return Results.Ok(new { uid, updated = targets.Count, loveLevel = targetLevel, loveExp = fullExp, keysAdded = keys.Count, online = connection is not null });
+        });
+
+        // GM "stories unlock all": every lobby story (LobbyGunStoryData) of the owned dolls is written as claimed, from the table, so
+        // new dolls/stories of a later version are included; the story rewards are not granted again.
+        api.MapPost("/accounts/{uid}/stories/unlock-all", async (uint uid,
+            GriffinDbContext db, ITableService tables, IAccountStateService accountState, IGunService guns, ConnectionManager connections) =>
+        {
+            if (!await db.Accounts.AnyAsync(a => a.Uid == uid)) return Results.NotFound(new { error = "No existe esa cuenta." });
+            int added = UnlockAllLobbyStories(tables, accountState, guns, uid);
+            await AuditAsync(app, uid, "story.unlock_all", new { added });
+            return Results.Ok(new { uid, added, online = connections.Connections.Any(c => c.Account?.Uid == uid) });
+        });
+
+        // GM "full clear": all story progress of the account is built from the installed client tables, so a game update or a new
+        // account only needs one call again — stages + challenges (StageData), 3D plots (Avg3dDuoStageData), hard-mode plot stages
+        // and their story screen (DifficultyStoryData) and every doll's lobby stories (LobbyGunStoryData).
+        api.MapPost("/accounts/{uid}/full-clear", async (uint uid,
+            GriffinDbContext db, ITableService tables, IAccountStateService accountState, IAvgDuoService avgDuo, IGunService guns,
+            ConnectionManager connections) =>
+        {
+            if (!await db.Accounts.AnyAsync(a => a.Uid == uid)) return Results.NotFound(new { error = "No existe esa cuenta." });
+
+            Dictionary<string, StageRecord> previous = accountState.Get<Dictionary<string, StageRecord>>(uid, "stage.records") ?? [];
+            Dictionary<string, StageRecord> records = new(previous.Count + 1024);
+            Dictionary<string, HashSet<uint>> challenges = [];
+            const long DefaultFirstPass = 1728667765; // the timestamp of the original full-clear records
+            int stageRows = 0;
+            foreach (StageData stage in tables.GetTable<StageData>())
+            {
+                if (stage.Id == 0) continue;
+                string key = stage.Id.ToString();
+                long firstPass = previous.TryGetValue(key, out StageRecord? old) && old.FirstPassTime != 0 ? old.FirstPassTime : DefaultFirstPass;
+                records[key] = new StageRecord
+                {
+                    StageId = stage.Id,
+                    FirstPassTime = firstPass,
+                    CompleteChallenges = StageResultHandler.ChallengeMask(stage, stage.ChallengeList),
+                    HKEGGELDDEP = 1,
+                    MCDNPPCAFOK = true,
+                };
+                if (stage.ChallengeList.Count > 0)
+                    challenges[key] = new HashSet<uint>(stage.ChallengeList);
+                stageRows++;
+            }
+            accountState.Set(uid, "stage.records", records);
+            accountState.Set(uid, "stage.challenge_ids", challenges);
+
+            avgDuo.AddAllAvgDuo(uid);
+
+            Dictionary<uint, DifficultHandler.DifficultStoryState> difficult =
+                accountState.Get<Dictionary<uint, DifficultHandler.DifficultStoryState>>(uid, "difficult.stories") ?? [];
+            HashSet<uint> clues = accountState.Get<HashSet<uint>>(uid, "difficult.cleared") ?? [];
+            int difficultRows = 0;
+            foreach (DifficultyStoryData row in tables.GetTable<DifficultyStoryData>())
+            {
+                if (row.Id == 0) continue;
+                clues.Add(row.Id);
+                DifficultHandler.DifficultStoryState state = difficult.GetValueOrDefault(row.Id) ?? new DifficultHandler.DifficultStoryState();
+                state.Unlocked = true;
+                difficult[row.Id] = state;
+                difficultRows++;
+            }
+            accountState.Set(uid, "difficult.cleared", clues);
+            accountState.Set(uid, "difficult.stories", difficult);
+
+            int storiesAdded = UnlockAllLobbyStories(tables, accountState, guns, uid);
+            await AuditAsync(app, uid, "account.full_clear", new { stages = stageRows, challengeStages = challenges.Count, difficultRows, storiesAdded });
+            return Results.Ok(new
+            {
+                uid, stages = stageRows, challengeStages = challenges.Count, difficultStories = difficultRows, storiesAdded,
+                online = connections.Connections.Any(c => c.Account?.Uid == uid),
+                note = "El cliente conectado debe volver a iniciar sesión para ver el estado nuevo.",
+            });
+        });
+
         api.MapPost("/accounts/{uid}/clean", async (uint uid, CleanRequest request,
             GriffinDbContext db, ConnectionManager connections, ILoggerFactory loggerFactory) =>
         {
@@ -1121,6 +1253,26 @@ public static class GmAdminExtensions
         }
     }
 
+    private static int UnlockAllLobbyStories(ITableService tables, IAccountStateService accountState, IGunService guns, uint uid)
+    {
+        HashSet<uint> owned = guns.GetPlayerGuns(uid).Select(g => g.GunId).ToHashSet();
+        List<uint> storyIds = tables.GetTable<LobbyGunStoryData>()
+            .Where(row => owned.Contains(TableFields.U(row, 3)))
+            .Select(row => TableFields.U(row, 1))
+            .Where(id => id != 0)
+            .Distinct()
+            .ToList();
+        List<uint> claimed = accountState.Get<List<uint>>(uid, "lobby.stories") ?? [];
+        HashSet<uint> known = claimed.ToHashSet();
+        List<uint> added = storyIds.Where(id => known.Add(id)).ToList();
+        if (added.Count == 0)
+            return 0;
+        claimed.AddRange(added);
+        claimed.Sort();
+        accountState.Set(uid, "lobby.stories", claimed);
+        return added.Count;
+    }
+
     private static void AddAllExceptItems(IInventoryService inventory, uint uid)
     {
         foreach (string category in new[] { "gun", "weapon", "weaponmod", "weaponskin", "weaponmodskin", "costume", "costumepart", "background", "avgduo" })
@@ -1137,6 +1289,7 @@ public static class GmAdminExtensions
     public sealed record GrantWeaponSkinRequest(uint SkinId);
     public sealed record AddAllRequest(string? Category = "all");
     public sealed record GiveAllRequest(string? Kind, int? Count = null, bool Maxed = false);
+    public sealed record LoveMaxRequest(uint? GunId = null, uint? Level = null);
     public sealed record CleanRequest(uint ConfirmUid, string? Type);
     public sealed record CommandRequest(string Command);
     public sealed record WeaponStatsRequest(int Level, int BreakTimes);
