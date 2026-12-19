@@ -70,41 +70,93 @@ namespace Griffin.GameServer.Handlers
             if (connection.Account is null)
                 return;
 
-            var records = new Dictionary<uint, StageRecord>();
-            var stored = accountState.Get<Dictionary<string, StageRecord>>(connection.Account.Uid, "stage.records") ?? [];
-            var metChallenges = accountState.Get<Dictionary<string, HashSet<uint>>>(connection.Account.Uid, "stage.challenge_ids") ?? [];
+            uint uid = connection.Account.Uid;
+            var stored = accountState.Get<Dictionary<string, StageRecord>>(uid, "stage.records") ?? [];
+            var metChallenges = accountState.Get<Dictionary<string, HashSet<uint>>>(uid, "stage.challenge_ids") ?? [];
+
+            // A full-clear account has all 5556 stages: one SC_StageRecord far exceeds the ushort packet length
+            // (System.OverflowException in BasePacket, client shows "account data abnormal" via SC_ReportError).
+            // Official 4.0.5136 server behaviour: each CS_StageRecord(type) answer carries ONLY the records of the
+            // stages of THAT type (StageData col 20), at most 50 records per 10321 packet, all packets inside one main
+            // message (max 60000 bytes body), and the LAST packet has field 3 = true (sync complete).
+            // The client sends one CS_StageRecord per type while it fills the lobby: only the stages of the requested
+            // type are cloned and have their objective mask rebuilt, so 23 requests stay cheap on a full-clear account.
+            const int RecordBatchSize = 50;
+            List<KeyValuePair<uint, StageRecord>> pool = [];
             foreach (StageData stage in tableService.GetTable<StageData>())
             {
-                if (stored.TryGetValue(stage.Id.ToString(), out StageRecord? record))
+                if (TableFields.U(stage, 20) != request.Type)
+                    continue;
+
+                string key = stage.Id.ToString();
+                StageRecord record;
+                if (stored.TryGetValue(key, out StageRecord? saved))
                 {
                     // complete_challenges is a bitmask over StageData.challenge_list; records saved before 21:50 held a COUNT there, so
                     // the mask is rebuilt from the objectives actually reported (none known = no objective marked).
-                    record = record.Clone();
-                    record.CompleteChallenges = StageResultHandler.ChallengeMask(stage, metChallenges.GetValueOrDefault(stage.Id.ToString()) ?? []);
-                    records[stage.Id] = record;
+                    record = saved.Clone();
+                    record.CompleteChallenges = StageResultHandler.ChallengeMask(stage, metChallenges.GetValueOrDefault(key) ?? []);
                 }
-            }
-
-            // The opening stages are always reported as passed, exactly as the original server's records did (types 11, 12, 13): the
-            // 4.0.5136 client keeps its records per stage type and, with 1-1..1-3 not passed, starts the 1-1 tutorial battle by
-            // itself right after the lobby loads, then 1-4 and so on (12:32 and 12:53 sessions). The forced tutorial battles need
-            // the full unit data of the official server, which is not complete yet.
-            foreach ((uint stageId, long passedAt, uint challenges) in ActiveClearedStages)
-            {
-                if (!records.ContainsKey(stageId) && tableService.GetTable<StageData>().Any(stage => stage.Id == stageId))
+                else
                 {
-                    records[stageId] = new StageRecord
+                    // The opening stages are always reported as passed, exactly as the original server's records did (types 11, 12, 13): the
+                    // 4.0.5136 client keeps its records per stage type and, with 1-1..1-3 not passed, starts the 1-1 tutorial battle by
+                    // itself right after the lobby loads, then 1-4 and so on (12:32 and 12:53 sessions). The forced tutorial battles need
+                    // the full unit data of the official server, which is not complete yet.
+                    int cleared = Array.FindIndex(ActiveClearedStages, entry => entry.StageId == stage.Id);
+                    if (cleared < 0)
+                        continue;
+
+                    (_, long passedAt, uint challenges) = ActiveClearedStages[cleared];
+                    record = new StageRecord
                     {
-                        StageId = stageId,
+                        StageId = stage.Id,
                         FirstPassTime = passedAt,
                         CompleteChallenges = challenges,
                         HKEGGELDDEP = 1,
                         MCDNPPCAFOK = true,
                     };
                 }
-            }
 
-            connection.Send(new SC_StageRecord { Records = { records }, IsEnd = true });
+                pool.Add(new KeyValuePair<uint, StageRecord>(stage.Id, record));
+            }
+            pool.Sort((left, right) => left.Key.CompareTo(right.Key));
+
+            if (pool.Count == 0)
+            {
+                connection.SendRawPacket(10321, new byte[] { 0x18, 0x01 });
+                return;
+            }
+            const int MainMessageLimit = 60000; // the body length in the 5-byte header is a ushort
+            List<(ushort MsgId, byte[] Payload)> packets = [];
+            int packetBytes = 0;
+            for (int offset = 0; offset < pool.Count; offset += RecordBatchSize)
+            {
+                List<KeyValuePair<uint, StageRecord>> batch = pool.Skip(offset).Take(RecordBatchSize).ToList();
+                SC_StageRecord reply = new SC_StageRecord();
+                foreach ((uint stageId, StageRecord record) in batch)
+                    reply.Records[stageId] = record;
+                byte[] payload = reply.ToByteArray();
+                if (offset + RecordBatchSize >= pool.Count)
+                {
+                    // field 3 = true on the last message of the answer ("sync complete")
+                    byte[] withFlag = new byte[payload.Length + 2];
+                    Buffer.BlockCopy(payload, 0, withFlag, 0, payload.Length);
+                    withFlag[payload.Length] = 0x18;
+                    withFlag[payload.Length + 1] = 0x01;
+                    payload = withFlag;
+                }
+                if (packets.Count > 0 && packetBytes + payload.Length + 4 > MainMessageLimit)
+                {
+                    connection.SendRawPacketsWith(packets);
+                    packets.Clear();
+                    packetBytes = 0;
+                }
+                packets.Add((10321, payload));
+                packetBytes += payload.Length + 4;
+            }
+            if (packets.Count > 0)
+                connection.SendRawPacketsWith(packets);
         }
 
         internal static (uint StageId, long PassedAt, uint Challenges)[] ActiveClearedStages =>

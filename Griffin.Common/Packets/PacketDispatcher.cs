@@ -117,9 +117,15 @@ namespace Griffin.Common.Packets
             {
                 IMessage? request = packet.Message;
                 object? result;
+                long started = System.Diagnostics.Stopwatch.GetTimestamp();
                 using (AccountScope?.Invoke(connection))
                 using (RequestScope?.Invoke(connection, packet.Header.MsgId.ToString().Replace("MsgCs", "")))
                     result = entry.Method.Invoke(handler, new object?[] { request, connection });
+                // The connection handles requests one after another: a slow handler delays every request queued behind it
+                // (the client pops its "network wait" dialog once a request has waited more than ~1 s).
+                double elapsedMs = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                if (elapsedMs >= 50)
+                    logger.LogInformation("Slow handler {MsgId} {Type}.{Method}: {Elapsed:0} ms", packet.MsgId, entry.Type.Name, entry.Method.Name, elapsedMs);
 
                 // A handler with an empty body leaves the client waiting on that screen. For read-only requests answer
                 // with the empty counterpart message (same rules as for unimplemented handlers).
