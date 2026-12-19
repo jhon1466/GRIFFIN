@@ -3321,6 +3321,24 @@ Check("regress R-94: the game server host is reduced to a bare address (no schem
 
 if (scenario is "all" or "achievements")
 {
+    // R-98: event sign-ins report the days ALREADY claimed; a one-day event (64304) not claimed today is claimable and, claimed, reads done + day 1
+    main.Send(new CS_GetActivityCheckIn());
+    var signins = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_GetActivityCheckIn>().FirstOrDefault();
+    var one = signins?.ActivityCheckin.GetValueOrDefault(64304u);
+    if (one is not null && !one.CheckinDone)
+    {
+        Check("R-98: an unclaimed one-day sign-in reports 0 days claimed", one.CheckinDay == 0, $"day={one.CheckinDay}");
+        main.Send(new CS_ActivityCheckIn { EventId = 64304 });
+        var claimed = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).ToList();
+        Check("R-98: claiming the sign-in is answered and gives its items", claimed.OfType<SC_ActivityCheckIn>().Any() && claimed.OfType<SC_DropCollect>().Any());
+        main.Send(new CS_GetActivityCheckIn());
+        one = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_GetActivityCheckIn>().FirstOrDefault()?.ActivityCheckin.GetValueOrDefault(64304u);
+    }
+    Check("R-98: a claimed one-day sign-in reads done with 1 day", one is null || (one.CheckinDone && one.CheckinDay == 1) || (!one.CheckinDone && one.CheckinDay <= 1),
+        $"done={one?.CheckinDone} day={one?.CheckinDay}");
+}
+if (scenario is "all" or "achievements")
+{
     // R-96 (2026-12-18) GM Tools "give all": the catalog comes from the loaded tables (new dolls such as Lisbet 1090 with their names) and every
     // doll (maxed), material (chosen amount), weapon (copies) and weapon skin is given in one call.
     if (Environment.GetEnvironmentVariable("GRIFFIN_GM_TOKEN") is { Length: > 0 } r96Token)

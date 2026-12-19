@@ -39,12 +39,13 @@ namespace Griffin.GameServer.Services
                     continue;
 
                 EventSigninProgress progress = state.Activities.GetValueOrDefault(activityId) ?? new EventSigninProgress();
-                uint nextDay = rewards.FirstOrDefault(row => row.Days > progress.ClaimedThrough)?.Days
-                    ?? rewards.Max(row => row.Days);
+                // the client reads CheckinDay as the days ALREADY claimed (official: a fresh one-day event has no day, claimed today {done 1, day 1});
+                // sending the next day to claim made a fresh account see day 1 as claimed: one-day events showed 已领取 and gave nothing (R-98)
+                uint claimedDays = (uint)rewards.Count(row => row.Days <= progress.ClaimedThrough);
                 response.ActivityCheckin[activityId] = new ActivityCheckin
                 {
                     CheckinDone = progress.LastClaimDate == ChinaDateKey(),
-                    CheckinDay = nextDay,
+                    CheckinDay = claimedDays,
                 };
             }
             return response;
