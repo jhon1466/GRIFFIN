@@ -3321,6 +3321,12 @@ Check("regress R-94: the game server host is reduced to a bare address (no schem
 
 if (scenario is "all" or "achievements")
 {
+    // R-99: "领取人形" of 律性调协 gives Cheeta at the start (it answered -11122 until every task was taken); afterwards the info says taken
+    main.Send(new CS_NewbeeTakeFirstRewardV2 { ONMNEMDCEIJ = 69998 });
+    main.ReadFor(TimeSpan.FromSeconds(3));
+    main.Send(new CS_GetNewbeeQuestV2 { ONMNEMDCEIJ = 69998 });
+    var newbeeInfo = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_GetNewbeeQuestV2>().FirstOrDefault();
+    Check("R-99: the doll of 律性调协 can be taken at the start", newbeeInfo?.LKAHOENFDFN?.IIOPIOOLBOA == true, $"taken={newbeeInfo?.LKAHOENFDFN?.IIOPIOOLBOA}");
     // R-98: event sign-ins report the days ALREADY claimed; a one-day event (64304) not claimed today is claimable and, claimed, reads done + day 1
     main.Send(new CS_GetActivityCheckIn());
     var signins = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_GetActivityCheckIn>().FirstOrDefault();

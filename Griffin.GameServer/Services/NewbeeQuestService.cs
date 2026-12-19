@@ -163,8 +163,9 @@ namespace Griffin.GameServer.Services
             lock (AccountLock.For(uid))
             {
                 NewbeeQuestState state = State(uid, now);
-                int total = tableService.GetTable<EventSevendayTasklistData>().Count;
-                if (state.MainTaken || state.Taken.Count < total)
+                // "领取人形" (CS_NewbeeTakeFirstRewardV2) gives Cheeta at the start, as on the official server: the tasks ask to level her up,
+                // so asking every task first answered -11122 forever (R-99)
+                if (state.MainTaken)
                     return false;
 
                 EventSevendayMainTableData? main = tableService.GetTable<EventSevendayMainTableData>().FirstOrDefault(m => m.Id == EventId);
