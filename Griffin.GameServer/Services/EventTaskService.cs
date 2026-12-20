@@ -58,6 +58,7 @@ namespace Griffin.GameServer.Services
         ITableService tableService,
         IAccountStateService accountState,
         IRewardService rewardService,
+        IFitnessGameService? fitness = null,
         ConnectionManager? connections = null) : IEventTaskService
     {
         private const string StateKey = "event.tasks";
@@ -80,7 +81,7 @@ namespace Griffin.GameServer.Services
             Fed.Any(f => f.Class == conditionClass && (link.Length == 0 || f.Link.Length == 0 || f.Link == link));
 
         public bool IsTaskType(CommonQuestCounters.Types.Type type) =>
-            type is CommonQuestCounters.Types.Type.ActivityFreeSkin or CommonQuestCounters.Types.Type.RubyShop or CommonQuestCounters.Types.Type.ActivityMainTask or CommonQuestCounters.Types.Type.Motorcycle;
+            type is CommonQuestCounters.Types.Type.FitnessGame or CommonQuestCounters.Types.Type.ActivityFreeSkin or CommonQuestCounters.Types.Type.RubyShop or CommonQuestCounters.Types.Type.ActivityMainTask or CommonQuestCounters.Types.Type.Motorcycle;
 
         // ---- table access ----
 
@@ -150,6 +151,7 @@ namespace Griffin.GameServer.Services
                     Build(CommonQuestCounters.Types.Type.RubyShop, RubyTasks(), state.Ruby, state.RubyClaimed),
                     MainCounters(uid, state),
                     MotoCounters(uid, state),
+                    .. (fitness is null ? (IEnumerable<CommonQuestCounters>)[] : [fitness.Counters(uid)]),
                 ];
             }
         }
@@ -171,7 +173,8 @@ namespace Griffin.GameServer.Services
             return Syncs(FreeSkinCounterSystem, FreeSkinTasks().Select(t => (t.Id, Progress(state.FreeSkin, t))))
                 .Concat(Syncs(RubyCounterSystem, RubyTasks().Select(t => (t.Id, Progress(state.Ruby, t)))))
                 .Concat(Syncs(MainTaskCounterSystem, MainTasks().Select(t => (t.Id, MainProgress(uid, t)))))
-                .Concat(Syncs(MotoCounterSystem, MotoTasks().Select(t => (t.Id, MotoProgress(uid, t))))).ToList();
+                .Concat(Syncs(MotoCounterSystem, MotoTasks().Select(t => (t.Id, MotoProgress(uid, t)))))
+                .Concat(fitness?.CounterSyncs(uid) ?? []).ToList();
         }
 
         // ---- event main tasks (ActivityMainTaskData, counter system 43) ----
@@ -421,6 +424,8 @@ namespace Griffin.GameServer.Services
 
         public List<uint> Claim(uint uid, CommonQuestCounters.Types.Type type, IEnumerable<uint> ids, List<IMessage> messages)
         {
+            if (type == CommonQuestCounters.Types.Type.FitnessGame)
+                return fitness?.Claim(uid, ids, messages) ?? [];
             if (type == CommonQuestCounters.Types.Type.Motorcycle)
                 return ClaimMoto(uid, ids, messages);
             if (type == CommonQuestCounters.Types.Type.ActivityMainTask)

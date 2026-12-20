@@ -39,6 +39,7 @@ namespace Griffin.GameServer
             services.AddScoped<IRawPacketHandler, Services.ChatNodeRawHandler>();
             services.AddScoped<IRawPacketHandler, Services.LobbyHallRawHandler>();
             services.AddScoped<IRawPacketHandler, Services.LobbyOuterInterRawHandler>();
+            services.AddScoped<IRawPacketHandler, Services.LobbyGameClientDataRawHandler>();
             services.AddScoped<IFallbackResponder, Services.PreferenceResponder>();
             services.AddScoped<IFallbackResponder, Services.QueryResponder>();
             services.AddScoped<IFallbackResponder, Services.EchoResponder>();

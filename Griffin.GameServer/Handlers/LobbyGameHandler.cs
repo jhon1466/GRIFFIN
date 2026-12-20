@@ -15,10 +15,11 @@ namespace Griffin.GameServer.Handlers
     /// <c>SC_LobbyGameInfo {1: type, 2: {1: map&lt;game, {1: map&lt;stage, {1: won}&gt;, 2: claimed, 3: map&lt;witness stage, {1: won}&gt;}&gt;}}</c>. The start, finish and claim answers
     /// repeat the request (the client reads the result and the stage back from them). Rewards of the games are not granted.
     /// </summary>
-    public sealed class LobbyGameHandler(IAccountStateService accountState, ITableService tableService) : LobbyGameHandlerBase
+    public sealed class LobbyGameHandler(IAccountStateService accountState, ITableService tableService, IFitnessGameService fitness) : LobbyGameHandlerBase
     {
         private const string StateKey = "lobby.buttgame.v1";
         private const int ButtGameType = 1;
+        private const int FitnessType = 2;
 
         private sealed class GameRecord
         {
@@ -33,6 +34,13 @@ namespace Griffin.GameServer.Handlers
 
         public override void HandleLobbyGameInfo(CS_LobbyGameInfo request, Connection connection)
         {
+            if ((int)request.Type == FitnessType && connection.Account is not null)
+            {
+                // 燃力运动 (R-100): the state of each open activity in field 3, like the official server
+                connection.Send(new SC_LobbyGameInfo { Type = request.Type, LobbyFitnessInfo = ByteString.CopyFrom(fitness.Info(connection.Account.Uid)) });
+                return;
+            }
+
             using MemoryStream bytes = new();
             using (CodedOutputStream output = new(bytes, leaveOpen: true))
             {
@@ -98,12 +106,28 @@ namespace Griffin.GameServer.Handlers
         public override void HandleLobbyGameStart(CS_LobbyGameStart request, Connection connection)
         {
             Log.Information("Lobby game start: type {Type}, game {Game}, stage {Stage}.", request.Type, request.LobbyButtGameStart?.LAOKONCHCHL, request.LobbyButtGameStart?.StageId);
+            if (request.OLLMDFLKENGCase == CS_LobbyGameStart.OLLMDFLKENGOneofCase.LobbyFitnessStart && connection.Account is not null)
+            {
+                fitness.OnStart(connection.Account.Uid, request.LobbyFitnessStart.ToByteArray());
+                connection.Send(new SC_LobbyGameStart { Type = request.Type, LobbyFitnessStart = request.LobbyFitnessStart });
+                return;
+            }
+
             connection.Send(new SC_LobbyGameStart { Type = request.Type, LobbyButtGameStart = request.LobbyButtGameStart?.Clone() });
         }
 
         [PacketHandler(MsgId.MsgCsLobbyGameFinish, MsgId.MsgScLobbyGameFinish)]
         public void HandleLobbyGameFinish(CS_LobbyGameFinish request, Connection connection)
         {
+            if (request.MGGGCFDCCNECase == CS_LobbyGameFinish.MGGGCFDCCNEOneofCase.LobbyFitnessFinish && connection.Account is not null)
+            {
+                List<(ushort, byte[])> raw = [];
+                List<IMessage> updates = fitness.OnFinish(connection.Account.Uid, request.LobbyFitnessFinish.ToByteArray(), raw);
+                connection.Send(new SC_LobbyGameFinish { Type = request.Type, LobbyFitnessFinish = request.LobbyFitnessFinish });
+                connection.SendRawPacketsWith(raw, updates.ToArray());
+                return;
+            }
+
             SC_LobbyGameFinish reply = new() { Type = request.Type, LobbyButtGameFinish = request.LobbyButtGameFinish?.Clone() };
             if (connection.Account is not null && request.LobbyButtGameFinish is { } finish && finish.Result == FPDDLCKDDNE.LobbyGameWin && finish.JOOPJGIOLIE is { } start)
             {

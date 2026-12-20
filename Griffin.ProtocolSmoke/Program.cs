@@ -3342,6 +3342,29 @@ if (scenario is "all" or "achievements")
     }
     Check("R-98: a claimed one-day sign-in reads done with 1 day", one is null || (one.CheckinDone && one.CheckinDay == 1) || (!one.CheckinDone && one.CheckinDay <= 1),
         $"done={one?.CheckinDone} day={one?.CheckinDay}");
+    // R-100: 燃力运动 (lobby game type 2) like the official capture of 2026-12-19: info in field 3, start/finish echoed, a won challenge 20101
+    // moves its attempt and win tasks (counter system 99) and the attempt task 20101 is claimable once (common quest type FitnessGame 82)
+    main.Send(new CS_LobbyGameInfo { Type = (GGIHCININON)2 });
+    var fitInfo = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_LobbyGameInfo>().FirstOrDefault();
+    Check("R-100: the 燃力运动 info lists activity 201", fitInfo is not null && fitInfo.LobbyFitnessInfo.Length > 0 && fitInfo.LobbyFitnessInfo.ToByteArray().AsSpan().IndexOf(new byte[] { 0x08, 0xC9, 0x01 }) >= 0,
+        $"len={fitInfo?.LobbyFitnessInfo.Length}");
+    byte[] fitStart = Convert.FromHexString("08c90110859d0118032a020801");
+    main.Send(new CS_LobbyGameStart { Type = (GGIHCININON)2, LobbyFitnessStart = Google.Protobuf.ByteString.CopyFrom(fitStart) });
+    var fitStarted = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_LobbyGameStart>().FirstOrDefault();
+    Check("R-100: the 燃力运动 start is echoed", fitStarted?.LobbyFitnessStart.ToByteArray().SequenceEqual(fitStart) == true);
+    byte[] fitFinish = Convert.FromHexString("0a0d" + "08c90110859d0118032a020801" + "320508f50f1001");
+    main.Send(new CS_LobbyGameFinish { Type = (GGIHCININON)2, LobbyFitnessFinish = Google.Protobuf.ByteString.CopyFrom(fitFinish) });
+    var fitDone = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).ToList();
+    bool fitTask = fitDone.OfType<SC_PlayerStatusCounterSync>().Any(c => c.Num >= 1 && c.Watchers.Any(w => w.SystemId == 99 && w.UniqueId == 20101));
+    bool fitClaimable = fitDone.OfType<SC_CommonQuestCountUpdate>().Any(u => (int)u.Counters.Type == 82 && u.Counters.Rewards.ContainsKey(20101));
+    Check("R-100: finishing a 燃力运动 challenge is echoed and moves its task", fitDone.OfType<SC_LobbyGameFinish>().Any() && fitTask && fitClaimable,
+        $"finish={fitDone.OfType<SC_LobbyGameFinish>().Any()} task={fitTask} claimable={fitClaimable}");
+    main.Send(new CS_CommonQuestTakeReward { Type = (CommonQuestCounters.Types.Type)82, QuestId = { 20101 } });
+    var fitClaim = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).ToList();
+    Check("R-100: the 燃力运动 task pays its reward", fitClaim.OfType<SC_CommonQuestTakeReward>().Any(r => r.QuestId.Contains(20101)) && fitClaim.OfType<SC_DropCollect>().Any());
+    main.Send(new CS_CommonQuestTakeReward { Type = (CommonQuestCounters.Types.Type)82, QuestId = { 20101 } });
+    var fitAgain = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).ToList();
+    Check("R-100: the 燃力运动 task pays only once", !fitAgain.OfType<SC_CommonQuestTakeReward>().Any());
 }
 if (scenario is "all" or "achievements")
 {

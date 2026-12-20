@@ -1763,6 +1763,7 @@ message CS_LobbyGameStart {
   GGIHCININON type = 1;
   oneof OLLMDFLKENG {
     FJKDCILGCKA lobby_butt_game_start = 2;
+    bytes lobby_fitness_start = 3;
   }
 }
 
@@ -4735,7 +4736,12 @@ message CommonQuestCounters {
     BattlepassCommonDaily = 79;
     BattlepassCommonWeekly = 80;
     BattlepassCommonSeason = 81;
-    Max = 82;
+    FitnessGame = 82;
+    DarkovEndGame = 83;
+    DarkovUnlock = 84;
+    AnniversaryCake = 85;
+    GuildWarDistrictTask = 86;
+    Max = 87;
   }
 
 }
@@ -16216,6 +16222,7 @@ message SC_LobbyGameStart {
   GGIHCININON type = 1;
   oneof FDENBPCPKEO {
     FJKDCILGCKA lobby_butt_game_start = 2;
+    bytes lobby_fitness_start = 3;
   }
 }
 
@@ -18715,6 +18722,7 @@ message CS_LobbyGameFinish {
   GGIHCININON type = 1;
   oneof MGGGCFDCCNE {
     EAAIAKKEEMB lobby_butt_game_finish = 2;
+    bytes lobby_fitness_finish = 3;
   }
 }
 
@@ -28831,6 +28839,7 @@ message SC_LobbyGameFinish {
   GGIHCININON type = 1;
   oneof EPIMLNKNJHH {
     EAAIAKKEEMB lobby_butt_game_finish = 2;
+    bytes lobby_fitness_finish = 3;
   }
 }
 
@@ -30208,6 +30217,7 @@ message SC_LobbyGameInfo {
   GGIHCININON type = 1;
   oneof BMAMNIIDFCL {
     KFOJNMFIIEB lobby_butt_game_info = 2;
+    bytes lobby_fitness_info = 3;
   }
 }
 
@@ -30536,7 +30546,12 @@ enum PlayerCounterSystem {
    CounterSystemBattlepassCommonDaily = 95;
    CounterSystemBattlepassCommonWeekly = 96;
    CounterSystemBattlepassCommonSeason = 97;
-   CounterSystemMax = 98;
+   CounterSystemFitnessGame = 99;
+   CounterSystemDarkovEndGame = 101;
+   CounterSystemDarkovUnlock = 102;
+   CounterSystemAnniversaryCake = 103;
+   CounterSystemGuildWarDistrictTask = 104;
+   CounterSystemMax = 105;
 }
 
 message CS_DarkZoneGetWeapons {
