@@ -75,6 +75,10 @@ namespace Griffin.GameServer.Services
         public HashSet<uint> Done { get; set; } = [];
         public string DailyKey { get; set; } = string.Empty;
         public string WeeklyKey { get; set; } = string.Empty;
+        /// <summary>The season this state belongs to; a new season starts the pass again (R-101).</summary>
+        public uint SeasonId { get; set; }
+        /// <summary>The pass experience item count when the season started: the season's experience is the count above it.</summary>
+        public uint ExpBase { get; set; }
     }
 
     public sealed class BattlepassService(
@@ -174,7 +178,20 @@ namespace Griffin.GameServer.Services
         private const int WeeklyCount = 9;
         private const int SeasonTaskCount = 6;
 
-        public uint SeasonId => 30034;
+        /// <summary>
+        /// The current season (R-101): the newest BpSeasonData row that has tasks and level rewards in the loaded tables, like the official server
+        /// (season 30044 in the capture of 2026-12-19). It was fixed to 30034, so the pass showed an old season's tasks and rewards.
+        /// </summary>
+        public uint SeasonId
+        {
+            get
+            {
+                HashSet<uint> withTasks = tableService.GetTable<BpTaskData>().Select(t => TableFields.U(t, 12)).ToHashSet();
+                HashSet<uint> withRewards = tableService.GetTable<BpRewardDescData>().Select(r => TableFields.U(r, 3)).ToHashSet();
+                return tableService.GetTable<BpSeasonData>().Select(s => s.Id).Where(id => withTasks.Contains(id) && withRewards.Contains(id))
+                    .DefaultIfEmpty(30034u).Max();
+            }
+        }
 
         /// <summary>
         /// Task rules (<c>BpTaskData</c>: 5 = condition class, 6 = amount, 7 = reward item -> amount, 8 = link). The counted classes are the ones
@@ -183,7 +200,8 @@ namespace Griffin.GameServer.Services
         /// task's own table reward. Without this the pass had no source of experience at all.
         /// </summary>
         private static bool Observable(IMessage row) =>
-            TableFields.U(row, 5) is 400 or 750 || (TableFields.U(row, 5) == 2 && TableFields.S(row, 8) == "1000");
+            TableFields.U(row, 5) is 400 or 750 || (TableFields.U(row, 5) == 2 && TableFields.S(row, 8) == "1000")
+            || (TableFields.U(row, 5) is 1002 or 1115 && TableFields.S(row, 8) == "7001");
 
         /// <summary>Resets the tasks of a finished period, then completes the unobservable ones. Returns the state (saved when changed).</summary>
         private BattlepassState Sync(uint uid)
@@ -381,8 +399,15 @@ namespace Griffin.GameServer.Services
 
         private uint PerLevel() => Season() is { } season ? Math.Max(1u, TableFields.U(season, 7)) : 100;
 
-        private uint Exp(uint uid) =>
+        private uint RawExp(uint uid) =>
             (uint)Math.Max(0, itemService.GetPlayerItems(uid).FirstOrDefault(i => i.ItemId == ExpItem)?.Count ?? 0);
+
+        private uint Exp(uint uid)
+        {
+            uint raw = RawExp(uid);
+            uint start = Load(uid).ExpBase;
+            return raw > start ? raw - start : 0;
+        }
 
         private uint Level(uint uid) => Math.Min(MaxLevel(), Exp(uid) / PerLevel());
 
@@ -413,6 +438,15 @@ namespace Griffin.GameServer.Services
         {
             BattlepassState state = accountState.Get<BattlepassState>(uid, StateKey) ?? new BattlepassState();
             bool changed = false;
+            uint season = SeasonId;
+            if (state.SeasonId != season)
+            {
+                // a new season: the pass starts again from level 0 (the experience item keeps counting; the season uses what is gained from now)
+                bool fresh = state.SeasonId == 0 && state.Daily.Count == 0 && state.Claimed.Count == 0;
+                state = new BattlepassState { SeasonId = season, ExpBase = fresh ? 0 : RawExp(uid) };
+                changed = true;
+                Log.Information("Battle pass of account {Uid} moved to season {Season}.", uid, season);
+            }
             changed |= Fill(state.Daily, 1, DailyCount);
             changed |= Fill(state.Weekly, 2, WeeklyCount);
             changed |= Fill(state.Season, 5, SeasonTaskCount);

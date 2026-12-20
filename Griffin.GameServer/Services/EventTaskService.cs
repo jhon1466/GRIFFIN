@@ -74,7 +74,7 @@ namespace Griffin.GameServer.Services
         private static readonly (uint Class, string Link)[] Fed =
         [
             (400, ""), (750, ""), (2, "1000"), (201, "3800"), (201, "21001"), (209, "1098"), (1303, "4015"), (1504, "41001"),
-            (3621, "32007"), (4110, "32017"),
+            (3621, "32007"), (4110, "32017"), (1002, "7001"), (1115, "7001"),
         ];
 
         private static bool Observable(uint conditionClass, string link) =>

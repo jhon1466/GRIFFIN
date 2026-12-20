@@ -239,6 +239,17 @@ namespace Griffin.GameServer.Handlers
                     QuestId = { granted },
                 });
                 connection.SendAutoEncrypted(messages.ToArray());
+
+                // R-101: like the official counters, claiming daily quests counts for class 1002 (orders claimed) and 1115 (daily points
+                // gained), link 7001, which the battle pass daily and season tasks ask for; sent after the reply
+                if (granted.Count > 0)
+                {
+                    questProgress.AddCondition(uid, conditionClass: 1002, link: "7001", amount: (uint)granted.Count);
+                    uint points = (uint)granted.Sum(id => tableService.GetTable<DailyQuestData>().First(q => q.Id == id).RewardList
+                        .Where(r => r.Key == DailyPointsItem).Sum(r => (long)r.Value));
+                    if (points > 0)
+                        questProgress.AddCondition(uid, conditionClass: 1115, link: "7001", amount: points);
+                }
             }
         }
 

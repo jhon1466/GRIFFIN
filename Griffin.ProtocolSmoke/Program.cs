@@ -3365,6 +3365,19 @@ if (scenario is "all" or "achievements")
     main.Send(new CS_CommonQuestTakeReward { Type = (CommonQuestCounters.Types.Type)82, QuestId = { 20101 } });
     var fitAgain = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).ToList();
     Check("R-100: the 燃力运动 task pays only once", !fitAgain.OfType<SC_CommonQuestTakeReward>().Any());
+    // R-101: the battle pass is the newest season of the tables (30044 in the official capture of 2026-12-19), not the fixed 30034
+    main.Send(new CS_GetBattlepassInfo());
+    var bpInfo = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_GetBattlepassInfo>().FirstOrDefault();
+    Check("R-101: the battle pass is the current season", bpInfo?.Battlepass?.CurrId >= 30044, $"season={bpInfo?.Battlepass?.CurrId}");
+    // R-102: red dot clicks are echoed and popup reads answered {1: kind, 2: {1: ids}}, like the official capture
+    main.SendRaw(12657, Convert.FromHexString("08c4f6031a050a03b2ea01"));
+    var dotReply = main.ReadFor(TimeSpan.FromSeconds(2)).FirstOrDefault(p => p.RawMsgId == 12658);
+    main.SendRaw(29932, Convert.FromHexString("0801120501020304 05".Replace(" ", "")));
+    var popReply = main.ReadFor(TimeSpan.FromSeconds(2)).FirstOrDefault(p => p.RawMsgId == 29933);
+    Check("R-102: red dot click and popup read are answered like the official server",
+        dotReply is not null && Convert.ToHexString(dotReply.RawIMessageData) == "08C4F6031A050A03B2EA01"
+        && popReply is not null && Convert.ToHexString(popReply.RawIMessageData) == "080112070A050102030405",
+        $"dot={(dotReply is null ? "-" : Convert.ToHexString(dotReply.RawIMessageData))} pop={(popReply is null ? "-" : Convert.ToHexString(popReply.RawIMessageData))}");
 }
 if (scenario is "all" or "achievements")
 {
