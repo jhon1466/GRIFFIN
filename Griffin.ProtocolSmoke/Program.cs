@@ -3576,7 +3576,7 @@ if (scenario is "all" or "achievements")
         var r113After = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_GetBattlepassInfo>().FirstOrDefault()?.Battlepass;
         uint r113Total = (uint)r113Before.Reward.Count * 100 + r113Before.Exp + 250;
         Check("R-113: 250 pass experience reads as levels (entries of reward) and the experience inside the level",
-            r113After is not null && r113After.Exp < 100 && (uint)r113After.Reward.Count * 100 + r113After.Exp == r113Total,
+            r113After is not null && r113After.Exp < 100 && (r113Before.MaxLevelReward || (uint)r113After.Reward.Count * 100 + r113After.Exp == r113Total),
             $"before={r113Before.Reward.Count}/{r113Before.Exp} after={r113After?.Reward.Count}/{r113After?.Exp}");
     }
     // R-109 (2026-12-20, official capture): a level whose reward is a selection box (season 30044 level 6 = box 110114) is paid with the item the
@@ -3610,6 +3610,30 @@ if (scenario is "all" or "achievements")
         uint r114Top = r114Info?.Reward.Where(r => r.Value != 0).Select(r => r.Key).DefaultIfEmpty(0u).Max() ?? 0;
         Check("R-114: the pass 一键领取 answers the highest level claimed", r114Reply.RewardLevel > 0 && r114Reply.RewardLevel == r114Top,
             $"reply={r114Reply.RewardLevel} top={r114Top}");
+    }
+    // R-115 (2026-12-20, players): a claim is answered like the official one: the window (drops with the claim source, 123 for pass levels)
+    // before the answer, the item updates after; and a bought pass level (item 403 "BP等级", store goods 7003) is a whole level
+    {
+        int r115Drop = r114Claim.FindIndex(m => m is SC_DropCollect), r115Reply = r114Claim.FindIndex(m => m is SC_GetBattlepassReward);
+        int r115Update = r114Claim.FindIndex(m => m is SC_UpdateItem or SC_Items or SC_ResourceUpdate);
+        bool r115Source = r114Claim.OfType<SC_DropCollect>().SelectMany(d => d.Drops).All(d => (int)d.CIPFHAHNMBM == 123);
+        Check("R-115: the pass level claim sends the window (source 123) before its answer and the item updates after",
+            r115Drop >= 0 && r115Drop < r115Reply && (r115Update < 0 || r115Update > r115Reply) && r115Source,
+            $"drop={r115Drop} reply={r115Reply} update={r115Update} source={r115Source}");
+        if (Environment.GetEnvironmentVariable("GRIFFIN_GM_TOKEN") is { Length: > 0 } && System.Text.RegularExpressions.Regex.Match(
+                await httpClient.GetStringAsync($"{http}/api/gm/accounts?q={Uri.EscapeDataString(email)}"), @"""uid""\s*:\s*(\d+)") is { Success: true } r115Uid)
+        {
+            main.Send(new CS_GetBattlepassInfo());
+            var r115Before = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_GetBattlepassInfo>().FirstOrDefault()?.Battlepass;
+            await httpClient.PostAsync($"{http}/api/gm/accounts/{r115Uid.Groups[1].Value}/items",
+                new StringContent("{\"itemId\":403,\"count\":1}", System.Text.Encoding.UTF8, "application/json"));
+            main.ReadFor(TimeSpan.FromSeconds(2));
+            main.Send(new CS_GetBattlepassInfo());
+            var r115After = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_GetBattlepassInfo>().FirstOrDefault()?.Battlepass;
+            Check("R-115: a bought pass level (item 403) raises the pass one level", r115Before is not null && r115After is not null
+                && (r115After.Reward.Count == r115Before.Reward.Count + 1 || r115After.MaxLevelReward) && r115After.Exp == r115Before.Exp,
+                $"before={r115Before?.Reward.Count}/{r115Before?.Exp} after={r115After?.Reward.Count}/{r115After?.Exp}");
+        }
     }
     main.Send(new CS_Mails());
     var r109Mails = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_Mails>().FirstOrDefault();

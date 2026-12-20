@@ -196,6 +196,9 @@ namespace Griffin.GameServer.Services
             return claimed;
         }
         public const uint ExpItem = 601;
+
+        /// <summary>One level of the pass ("BP等级"), what the store sells.</summary>
+        public const uint LevelItem = 403;
         private const string StateKey = "battlepass";
         private const int DailyCount = 4;
         private const int WeeklyCount = 9;
@@ -296,18 +299,20 @@ namespace Griffin.GameServer.Services
         public Battlepass Build(uint uid)
         {
             BattlepassState state = Sync(uid);
+            uint exp = Exp(uid), per = PerLevel(), max = MaxLevel();
+            uint reached = Math.Min(max, exp / per);
             Battlepass pass = new()
             {
                 Status = (BattlepassType)state.Status,
-                Exp = Exp(uid) % PerLevel(),
+                Exp = exp % per,
                 CurrId = SeasonId,
-                LeftRewardNum = LeftNum(uid, state),
-                MaxLevelReward = Level(uid) >= MaxLevel(),
+                LeftRewardNum = LeftNum(uid, state, reached, max),
+                MaxLevelReward = reached >= max,
             };
             // The client takes the level from the number of entries of reward (0 = reached, not claimed) and exp as the experience inside the
             // level (official capture 2026-12-19: 5 levels and exp 25; +120 at 7 levels reads level 8, exp 20). Only the claimed levels were
             // sent with the whole experience, so the pass read Lv.0 whatever was gained (R-113).
-            for (uint level = 1; level <= Level(uid); level++)
+            for (uint level = 1; level <= reached; level++)
                 pass.Reward[level] = state.Claimed.GetValueOrDefault(level);
             foreach ((uint level, uint mask) in state.Claimed)
                 pass.Reward[level] = mask;
@@ -424,10 +429,9 @@ namespace Griffin.GameServer.Services
         /// left_reward_num: below the maximum level the official server sends the levels reached and not claimed (capture: absent with every
         /// level claimed, 1 then 2 on reaching levels 7 and 8); at the maximum level the extra rewards still to earn.
         /// </summary>
-        private uint LeftNum(uint uid, BattlepassState state)
+        private uint LeftNum(uint uid, BattlepassState state, uint level, uint max)
         {
-            uint level = Level(uid);
-            if (level >= MaxLevel())
+            if (level >= max)
                 return LeftRewards(uid);
             uint left = 0;
             for (uint l = 1; l <= level; l++)
@@ -441,7 +445,7 @@ namespace Griffin.GameServer.Services
             uint now = Level(uid);
             if (now <= levelBefore)
                 return;
-            SC_BattlepassLvUp up = new() { Exp = Exp(uid) % PerLevel(), LeftRewardNum = LeftNum(uid, Load(uid)) };
+            SC_BattlepassLvUp up = new() { Exp = Exp(uid) % PerLevel(), LeftRewardNum = LeftNum(uid, Load(uid), now, MaxLevel()) };
             for (uint level = levelBefore + 1; level <= now; level++)
                 up.NewLv.Add(level);
             messages.Add(up);
@@ -458,8 +462,15 @@ namespace Griffin.GameServer.Services
 
         private uint PerLevel() => Season() is { } season ? Math.Max(1u, TableFields.U(season, 7)) : 100;
 
-        private uint RawExp(uint uid) =>
-            (uint)Math.Max(0, itemService.GetPlayerItems(uid).FirstOrDefault(i => i.ItemId == ExpItem)?.Count ?? 0);
+        // The pass levels bought in the store (goods 7003) are the item 403 "BP等级": each one is a whole level of experience. They were kept
+        // as items and the level did not move (R-115).
+        private uint RawExp(uint uid)
+        {
+            var items = itemService.GetPlayerItems(uid);
+            long exp = Math.Max(0, items.FirstOrDefault(i => i.ItemId == ExpItem)?.Count ?? 0)
+                + (long)Math.Max(0, items.FirstOrDefault(i => i.ItemId == LevelItem)?.Count ?? 0) * PerLevel();
+            return (uint)Math.Min(uint.MaxValue, exp);
+        }
 
         private uint Exp(uint uid)
         {

@@ -92,7 +92,7 @@ namespace Griffin.GameServer.Handlers
                 LeftRewardNum = battlepass.Build(uid).LeftRewardNum,
                 RewardType = request.RewardType,
             });
-            connection.SendAutoEncrypted(messages.ToArray());
+            connection.SendAutoEncrypted(ClaimBatch.Order(messages, FMMNODBGEJC.BattlepassReward, m => m is SC_GetBattlepassReward));
         }
 
         // Adjutant reward pick: the server keeps no adjutant reward pool, so the pick is confirmed and nothing is granted.

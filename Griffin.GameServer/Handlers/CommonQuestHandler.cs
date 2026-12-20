@@ -60,7 +60,7 @@ namespace Griffin.GameServer.Handlers
 
                 drops.Finish(achievementMessages);
                 achievementMessages.Add(new SC_CommonQuestTakeReward { Type = request.Type, QuestId = { taken } });
-                connection.SendAutoEncrypted(achievementMessages.ToArray());
+                connection.SendAutoEncrypted(OfficialOrder(achievementMessages, request.Type));
                 return;
             }
 
@@ -78,7 +78,7 @@ namespace Griffin.GameServer.Handlers
                 drops.Finish(guideMessages);
                 guideMessages.Add(new SC_CommonQuestTakeReward { Type = request.Type, QuestId = { takenGuide } });
                 guideMessages.Add(new SC_CommonQuestCountUpdate { Counters = guideQuests.Counters(connection.Account.Uid) });
-                connection.SendAutoEncrypted(guideMessages.ToArray());
+                connection.SendAutoEncrypted(OfficialOrder(guideMessages, request.Type));
                 return;
             }
 
@@ -97,7 +97,7 @@ namespace Griffin.GameServer.Handlers
                 drops.Finish(newbeeMessages);
                 newbeeMessages.Add(new SC_CommonQuestTakeReward { Type = request.Type, QuestId = { takenNewbee } });
                 newbeeMessages.Add(new SC_CommonQuestCountUpdate { Counters = newbee.Counters(connection.Account.Uid, now) });
-                connection.SendAutoEncrypted(newbeeMessages.ToArray());
+                connection.SendAutoEncrypted(OfficialOrder(newbeeMessages, request.Type));
                 return;
             }
 
@@ -116,7 +116,7 @@ namespace Griffin.GameServer.Handlers
                 drops.Finish(levelMessages);
                 levelMessages.Add(new SC_CommonQuestTakeReward { Type = request.Type, QuestId = { takenLevel } });
                 levelMessages.Add(new SC_CommonQuestCountUpdate { Counters = beginnerLevel.Counters(connection.Account.Uid, level) });
-                connection.SendAutoEncrypted(levelMessages.ToArray());
+                connection.SendAutoEncrypted(OfficialOrder(levelMessages, request.Type));
                 return;
             }
 
@@ -135,7 +135,7 @@ namespace Griffin.GameServer.Handlers
                 gameMessages.Add(new SC_CommonQuestTakeReward { Type = request.Type, QuestId = { takenGame } });
                 // the client only marks the taken ids in its phase-reward map: the counters follow so its reward map says "taken" too (otherwise the red dot of the button stays lit)
                 gameMessages.Add(new SC_CommonQuestCountUpdate { Counters = miniGames.Counters(connection.Account.Uid) });
-                connection.SendAutoEncrypted(gameMessages.ToArray());
+                connection.SendAutoEncrypted(OfficialOrder(gameMessages, request.Type));
                 return;
             }
 
@@ -152,7 +152,7 @@ namespace Griffin.GameServer.Handlers
 
                 drops.Finish(weekMessages);
                 weekMessages.Add(new SC_CommonQuestTakeReward { Type = request.Type, QuestId = { takenWeek } });
-                connection.SendAutoEncrypted(weekMessages.ToArray());
+                connection.SendAutoEncrypted(OfficialOrder(weekMessages, request.Type));
                 return;
             }
 
@@ -169,7 +169,7 @@ namespace Griffin.GameServer.Handlers
 
                 drops.Finish(eventMessages);
                 eventMessages.Add(new SC_CommonQuestTakeReward { Type = request.Type, QuestId = { takenEvent } });
-                connection.SendAutoEncrypted(eventMessages.ToArray());
+                connection.SendAutoEncrypted(OfficialOrder(eventMessages, request.Type));
                 return;
             }
 
@@ -186,7 +186,7 @@ namespace Griffin.GameServer.Handlers
 
                 drops.Finish(bpMessages);
                 bpMessages.Add(new SC_CommonQuestTakeReward { Type = request.Type, QuestId = { takenBp } });
-                connection.SendAutoEncrypted(bpMessages.ToArray());
+                connection.SendAutoEncrypted(OfficialOrder(bpMessages, request.Type));
                 return;
             }
 
@@ -239,7 +239,7 @@ namespace Griffin.GameServer.Handlers
                     Type = request.Type,
                     QuestId = { granted },
                 });
-                connection.SendAutoEncrypted(messages.ToArray());
+                connection.SendAutoEncrypted(OfficialOrder(messages, request.Type));
 
                 // R-101: like the official counters, claiming daily quests counts for class 1002 (orders claimed) and 1115 (daily points
                 // gained), link 7001, which the battle pass daily and season tasks ask for; sent after the reply
@@ -252,6 +252,24 @@ namespace Griffin.GameServer.Handlers
                         questProgress.AddCondition(uid, conditionClass: 1115, link: "7001", amount: points);
                 }
             }
+        }
+
+        /// <summary>
+        /// The order and drop source of the official claim of a quest (capture 2026-12-19): the "obtained" window (SC_DropCollect, its drops with
+        /// the source of the quest: daily 127, battle pass 124, achievement 126) and the progress pushes, then the claim answer, then the item
+        /// and resource updates. Griffin sent the updates first and no source, and the daily and pass claims showed no reward window (R-115).
+        /// </summary>
+        internal static IMessage[] OfficialOrder(List<IMessage> messages, CommonQuestCounters.Types.Type type)
+        {
+            FMMNODBGEJC source = type switch
+            {
+                CommonQuestCounters.Types.Type.Daily => FMMNODBGEJC.DailyQuestReward,
+                CommonQuestCounters.Types.Type.BattlepassDaily or CommonQuestCounters.Types.Type.BattlepassWeekly
+                    or CommonQuestCounters.Types.Type.BattlepassSeason => FMMNODBGEJC.BattlepassQuest,
+                CommonQuestCounters.Types.Type.Achievement => FMMNODBGEJC.AchievementQuestReward,
+                _ => FMMNODBGEJC.NoneNull,
+            };
+            return ClaimBatch.Order(messages, source, m => m is SC_CommonQuestTakeReward or SC_CommonQuestTakePhaseReward);
         }
 
         public override void HandleCommonQuestTakePhaseReward(CS_CommonQuestTakePhaseReward request, Connection connection)
@@ -274,7 +292,7 @@ namespace Griffin.GameServer.Handlers
                 guideDrops.Finish(phaseMessages);
                 phaseMessages.Add(new SC_CommonQuestTakePhaseReward { Type = request.Type, PhaseId = { phases } });
                 phaseMessages.Add(new SC_CommonQuestCountUpdate { Counters = guideQuests.Counters(connection.Account.Uid) });
-                connection.SendAutoEncrypted(phaseMessages.ToArray());
+                connection.SendAutoEncrypted(OfficialOrder(phaseMessages, request.Type));
                 return;
             }
 
@@ -306,7 +324,7 @@ namespace Griffin.GameServer.Handlers
                         rewardService.Grant(connection.Account.Uid, item, count, pvpMessages);
                     pvpDrops.Finish(pvpMessages);
                 }
-                connection.SendAutoEncrypted(pvpMessages.ToArray());
+                connection.SendAutoEncrypted(OfficialOrder(pvpMessages, request.Type));
                 return;
             }
             if (request.Type != CommonQuestCounters.Types.Type.Daily)
@@ -366,7 +384,7 @@ namespace Griffin.GameServer.Handlers
                     Type = request.Type,
                     PhaseId = { granted },
                 });
-                connection.SendAutoEncrypted(messages.ToArray());
+                connection.SendAutoEncrypted(OfficialOrder(messages, request.Type));
             }
         }
 
