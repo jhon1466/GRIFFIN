@@ -3508,6 +3508,25 @@ if (scenario is "all" or "achievements")
     }
     Check("R-98: a claimed one-day sign-in reads done with 1 day", one is null || (one.CheckinDone && one.CheckinDay == 1) || (!one.CheckinDone && one.CheckinDay <= 1),
         $"done={one?.CheckinDone} day={one?.CheckinDay}");
+    // R-112 (2026-12-20, 霁色协约 64310): field 4 of the sign-in pass claim is the client's 一键领取 (every day reached, both rows), not the
+    // advanced row of day 0: the claim answered without items. Claimed, the days read 3 and a second 一键领取 gives nothing.
+    main.Send(new CS_EventGetEventSigninBpInfo { IKDMNOBMIFE = 64310 });
+    var bpSign = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_EventGetEventSigninBpInfo>().FirstOrDefault();
+    if (bpSign?.BNLAGAGNIEA is { } bpSignInfo && bpSignInfo.Rewards.Count > 0)
+    {
+        main.Send(new CS_EventSigninBpGetReward { IKDMNOBMIFE = 64310, KEDKPPDFAHD = true });
+        var bpAll = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).ToList();
+        main.Send(new CS_EventGetEventSigninBpInfo { IKDMNOBMIFE = 64310 });
+        var bpAfter = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_EventGetEventSigninBpInfo>().FirstOrDefault()?.BNLAGAGNIEA;
+        bool hadUnclaimed = bpSignInfo.Rewards.Any(d => d != 3);
+        Check("R-112: 一键领取 of a sign-in pass gives the items of every day reached and marks them claimed",
+            (!hadUnclaimed || bpAll.OfType<SC_DropCollect>().Any()) && bpAfter is not null && bpAfter.Rewards.All(d => d == 3),
+            $"before=[{string.Join(",", bpSignInfo.Rewards)}] drop={bpAll.OfType<SC_DropCollect>().Any()} after=[{string.Join(",", bpAfter?.Rewards ?? new Google.Protobuf.Collections.RepeatedField<uint>())}]");
+        main.Send(new CS_EventSigninBpGetReward { IKDMNOBMIFE = 64310, KEDKPPDFAHD = true });
+        Check("R-112: a second 一键领取 gives nothing", !main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_DropCollect>().Any());
+    }
+    else
+        Check("R-112: the sign-in pass 64310 is in the tables", false, "no info");
     // R-100: 燃力运动 (lobby game type 2) like the official capture of 2026-12-19: info in field 3, start/finish echoed, a won challenge 20101
     // moves its attempt and win tasks (counter system 99) and the attempt task 20101 is claimable once (common quest type FitnessGame 82)
     main.Send(new CS_LobbyGameInfo { Type = (GGIHCININON)2 });

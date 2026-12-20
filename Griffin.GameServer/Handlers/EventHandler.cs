@@ -70,14 +70,16 @@ namespace Griffin.GameServer.Handlers
             {
                 EventHandler.SigninBpState state = Shared.SigninBp(uid, request.IKDMNOBMIFE);
                 List<ActivitySigninBpData> rows = tableService.GetTable<ActivitySigninBpData>().Where(r => r.ActivityId == request.IKDMNOBMIFE).OrderBy(r => r.IFOLEGDHKNN).ToList();
-                // idx >= 1000 asks for every day reached
-                IEnumerable<int> days = request.Idx >= 1000 ? Enumerable.Range(0, state.Days.Count) : [(int)request.Idx];
+                // Field 4 (KEDKPPDFAHD) is the client's 一键领取: every day reached, free and advanced row (the client marks them all 1|2, the
+                // advanced row being unlocked here). Otherwise field 2 is the day and field 3 (MPNGHAKGLDM) picks the advanced row (R-112).
+                bool all = request.KEDKPPDFAHD || request.Idx >= 1000;
+                IEnumerable<int> days = all ? Enumerable.Range(0, state.Days.Count) : [(int)request.Idx];
                 foreach (int day in days)
                 {
                     if (day < 0 || day >= state.Days.Count || day >= rows.Count)
                         continue;
-                    bool free = request.MPNGHAKGLDM || request.Idx >= 1000;
-                    bool premium = request.KEDKPPDFAHD || request.Idx >= 1000;
+                    bool free = all || !request.MPNGHAKGLDM;
+                    bool premium = all || request.MPNGHAKGLDM;
                     if (free && (state.Days[day] & 1) == 0)
                     {
                         foreach ((uint item, uint count) in rows[day].Rewards)
