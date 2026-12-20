@@ -31,7 +31,8 @@ namespace Griffin.GameServer.Handlers
         INewbeeQuestService newbee,
         IGuideQuestService guideQuests,
         IGuildService guilds,
-        INrtPvpService nrtPvp) : CommonQuestHandlerBase
+        INrtPvpService nrtPvp,
+        IItemService itemService) : CommonQuestHandlerBase
     {
         /// <summary>The daily activity points (DailyQuestData rewards 8000:20/8000:10): the client fills the chest bar from this balance.</summary>
         internal const uint DailyPointsItem = 8000;
@@ -328,7 +329,7 @@ namespace Griffin.GameServer.Handlers
                     .ToDictionary(row => row!.Id, row => row!.Value);
                 List<uint> accepted = request.PhaseId
                     .Where(id => configuredPhases.TryGetValue(id, out uint threshold)
-                        && Math.Max(questProgress.GetPoints(uid), resourceService.GetBalance(uid, DailyPointsItem)) >= threshold
+                        && Math.Max(questProgress.GetPoints(uid), itemService.GetPlayerItems(uid).FirstOrDefault(i => i.ItemId == DailyPointsItem)?.Count ?? 0) >= threshold
                         && !state.ClaimedPhases.Contains(id))
                     .Distinct()
                     .ToList();

@@ -14,20 +14,25 @@ namespace Griffin.GameServer.Handlers
         ILobbyMiniGameService miniGames,
         IResourceService resourceService,
         IBattlepassService battlepass,
-        IEventTaskService eventTasks) : QuestCountHandlerBase
+        IEventTaskService eventTasks,
+        IItemService itemService) : QuestCountHandlerBase
     {
         private const string PointsDayKey = "quest.daily.points-day";
 
         /// <summary>The daily activity points start again at 0 every game day, as in the official game (A-206).</summary>
-        private void ResetDailyPoints(uint uid)
+        // 8000 is an item, not a resource (type 1): read through the resources it was always 0, so it was never reset and the chest bar kept
+        // yesterday's points (R-114)
+        private SC_Items? ResetDailyPoints(uint uid)
         {
             string today = GameDay.Key();
             if (accountState.Get<string>(uid, PointsDayKey) == today)
-                return;
-            int balance = resourceService.GetBalance(uid, CommonQuestHandler.DailyPointsItem);
-            if (balance > 0)
-                resourceService.TrySpend(uid, new Dictionary<uint, int> { [CommonQuestHandler.DailyPointsItem] = balance }, out _);
+                return null;
+            int balance = itemService.GetPlayerItems(uid).FirstOrDefault(i => i.ItemId == CommonQuestHandler.DailyPointsItem)?.Count ?? 0;
+            SC_Items? update = null;
+            if (balance > 0 && itemService.TrySpend(uid, new Dictionary<uint, int> { [CommonQuestHandler.DailyPointsItem] = balance }, out SC_Items spent))
+                update = spent;
             accountState.Set(uid, PointsDayKey, today);
+            return update;
         }
 
         public override void HandleQuestCount(CS_QuestCount request, Connection connection)
@@ -43,7 +48,8 @@ namespace Griffin.GameServer.Handlers
 
             if (connection.Account is not null)
             {
-                ResetDailyPoints(connection.Account.Uid);
+                if (ResetDailyPoints(connection.Account.Uid) is { } pointsReset)
+                    connection.SendAutoEncrypted(pointsReset);
                 DailyQuestClaimState state = accountState.Get<DailyQuestClaimState>(connection.Account.Uid, "quest.daily.claims")
                     ?? new DailyQuestClaimState();
                 if (!string.Equals(state.Day, CommonQuestHandler.ChinaDateKey(), StringComparison.Ordinal))

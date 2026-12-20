@@ -3599,6 +3599,18 @@ if (scenario is "all" or "achievements")
             r109Claim.OfType<SC_GetBattlepassReward>().Any() && r109Drops.Any(d => d.ItemId == 8329 && d.ItemNum == 3) && r109Drops.All(d => d.ItemId != 110114),
             $"reply={r109Claim.OfType<SC_GetBattlepassReward>().Any()} drops={string.Join(",", r109Drops.Select(d => $"{d.ItemId}x{d.ItemNum}"))}");
     }
+    // R-114 (2026-12-20, players): the 一键领取 of the pass levels answers the highest level claimed, as the official server (capture: 6, then 8);
+    // with 0 the client kept every level red and the next try read "奖励已领取"
+    main.Send(new CS_GetBattlepassReward { Type = BattlepassType.Base, RewardType = BpRewardGetType.GetTypeAll });
+    var r114Claim = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).ToList();
+    if (r114Claim.OfType<SC_GetBattlepassReward>().FirstOrDefault() is { } r114Reply)
+    {
+        main.Send(new CS_GetBattlepassInfo());
+        var r114Info = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_GetBattlepassInfo>().FirstOrDefault()?.Battlepass;
+        uint r114Top = r114Info?.Reward.Where(r => r.Value != 0).Select(r => r.Key).DefaultIfEmpty(0u).Max() ?? 0;
+        Check("R-114: the pass 一键领取 answers the highest level claimed", r114Reply.RewardLevel > 0 && r114Reply.RewardLevel == r114Top,
+            $"reply={r114Reply.RewardLevel} top={r114Top}");
+    }
     main.Send(new CS_Mails());
     var r109Mails = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_Mails>().FirstOrDefault();
     Check("regress R-109: every mail lists its attachments (24) and their number (16); a mail without attachments has 0",

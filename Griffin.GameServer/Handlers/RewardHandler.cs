@@ -70,9 +70,10 @@ namespace Griffin.GameServer.Handlers
             uint uid = connection.Account.Uid;
             List<IMessage> messages = [];
             using RewardDrops drops = RewardDrops.Begin();
+            uint claimedLevel = request.RewardLevel;
             bool granted = request.RewardType == BpRewardGetType.GetTypeExtra
                 ? battlepass.ClaimExtra(uid, messages) > 0
-                : battlepass.Claim(uid, request.RewardLevel, request.Type, messages, out _,
+                : battlepass.Claim(uid, request.RewardLevel, request.Type, messages, out claimedLevel,
                     request.OOHCIIFGABF.ToDictionary(p => p.Key, p => (IReadOnlyList<uint>)p.Value.LFBPBCHGCIH.ToList()),
                     request.EDKCBGOCEGB.ToDictionary(p => p.Key, p => (IReadOnlyList<uint>)p.Value.LFBPBCHGCIH.ToList()));
             if (!granted)
@@ -85,8 +86,10 @@ namespace Griffin.GameServer.Handlers
             messages.Add(new SC_GetBattlepassReward
             {
                 Type = request.Type,
-                RewardLevel = request.RewardLevel,
-                LeftRewardNum = battlepass.LeftRewards(uid),
+                // the official reply carries the highest level claimed (capture: 一键领取 answered reward_level 6, then 8); with 0 the client
+                // marked nothing and kept every level red, "奖励已领取" on the next try (R-114)
+                RewardLevel = request.RewardType == BpRewardGetType.GetTypeExtra ? request.RewardLevel : claimedLevel,
+                LeftRewardNum = battlepass.Build(uid).LeftRewardNum,
                 RewardType = request.RewardType,
             });
             connection.SendAutoEncrypted(messages.ToArray());
