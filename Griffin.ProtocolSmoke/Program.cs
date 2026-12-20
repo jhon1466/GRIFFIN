@@ -437,6 +437,30 @@ if (scenario is "all" or "gachaselect")
     }
 
     Check("gacha select: the first 5-star was the chosen unit", firstFive == 1043, $"pulls={pulled}, first guaranteed unit={firstFive}");
+
+    // R-104: the "0/260" of the standard banner 1001 (GachaOptional): every pull reply carries the standard pull count in field 7,
+    // the elite doll is refused before 260 pulls, given once at 260
+    main.Send(new CS_GetGachaOptionalReward { Id = 1013 });
+    var r104Early = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_GetGachaOptionalReward>().Any();
+    uint r104Count = 0, r104Prev = 0;
+    bool r104Grows = true;
+    for (int round = 0; round < 30 && r104Count < 260; round++)
+    {
+        main.Send(new CS_GachaTentimes { GachaId = 1001 });
+        var batch = main.ReadFor(TimeSpan.FromSeconds(6)).Select(p => p.Message).OfType<SC_GachaAcquirement>().FirstOrDefault();
+        if (batch is null)
+            break;
+        r104Count = batch.OBJIBOMKEKD;
+        r104Grows &= r104Count == r104Prev + 10 || r104Prev == 0;
+        r104Prev = r104Count;
+    }
+    main.Send(new CS_GetGachaOptionalReward { Id = 1013 });
+    var r104Claim = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).ToList();
+    main.Send(new CS_GetGachaOptionalReward { Id = 1015 });
+    var r104Again = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_GetGachaOptionalReward>().Any();
+    Check("R-104: standard banner 0/260 counts pulls, picks one elite doll at 260 and only once",
+        !r104Early && r104Grows && r104Count >= 260 && r104Claim.OfType<SC_GetGachaOptionalReward>().Any(m => m.Id == 1013) && !r104Again,
+        $"early={r104Early} grows={r104Grows} count={r104Count} claimed={r104Claim.OfType<SC_GetGachaOptionalReward>().Any()} again={r104Again}");
 }
 
 if (scenario is "all" or "unite")

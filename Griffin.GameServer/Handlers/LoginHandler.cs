@@ -1017,6 +1017,12 @@ namespace Griffin.GameServer.Handlers
                     scRecord.Guarantee[banner.Id] = (uint)Math.Max(0, (int)banner.SsrTimes - (pity?.SinceSsr ?? 0));
             }
 
+            // the "0/260" of the standard banner and whether its doll was already picked (GachaOptional)
+            scRecord.OBJIBOMKEKD = GachaOptional.StandardPulls(accountState, tableService, account.Uid);
+            while (scRecord.Exp.Count < 6)
+                scRecord.Exp.Add(true);
+            scRecord.Exp[5] = GachaOptional.Claimed(accountState, account.Uid);
+
             connection.Send(scRecordStatisticUpdate);
 
             //01 00 00 6A 09 

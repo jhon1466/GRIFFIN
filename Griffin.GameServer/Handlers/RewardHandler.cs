@@ -23,10 +23,23 @@ namespace Griffin.GameServer.Handlers
         public override void HandleTakeBingoExtraReward(CS_TakeBingoExtraReward request, Connection connection) =>
             Bingo.TakeExtraReward(request, connection, tableService, eventOverrides, accountState, rewardService);
 
-        // The optional reward of a banner needs a counter this server does not keep (GetGachaCounter is announced empty),
-        // so it can never be claimed.
-        public override void HandleGetGachaOptionalReward(CS_GetGachaOptionalReward request, Connection connection) =>
-            connection.Refuse(MsgId.MsgCsGetGachaOptionalReward, HNINDAOJCKP.GachaOptionCannotGet);
+        // The elite doll picked after 260 standard pulls (GachaOptional), once per account.
+        public override void HandleGetGachaOptionalReward(CS_GetGachaOptionalReward request, Connection connection)
+        {
+            if (connection.Account is null)
+                return;
+            uint uid = connection.Account.Uid;
+            if (GachaOptional.Claimed(accountState, uid) || !GachaOptional.IsSelectable(tableService, request.Id)
+                || GachaOptional.StandardPulls(accountState, tableService, uid) < GachaOptional.PullsNeeded)
+            {
+                connection.Refuse(MsgId.MsgCsGetGachaOptionalReward, HNINDAOJCKP.GachaOptionCannotGet);
+                return;
+            }
+            accountState.Set(uid, GachaOptional.ClaimedKey, true);
+            List<IMessage> bundle = [];
+            rewardService.Grant(uid, request.Id, 1, bundle);
+            connection.SendAutoEncrypted([new SC_GetGachaOptionalReward { Id = request.Id }, .. bundle]);
+        }
 
         /// <summary>Picks the reward of an EX combat theme (see <see cref="ExHandler"/>), once per theme.</summary>
         public override void HandleExPickThemeReward(CS_ExPickThemeReward request, Connection connection)

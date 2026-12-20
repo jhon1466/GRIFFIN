@@ -88,6 +88,8 @@ namespace Griffin.GameServer.Handlers
             }
 
             acquirement.Guarantee[gachaId] = (uint)Math.Max(0, banner.SsrPity - pity.SinceSsr);
+            // the client overwrites its standard-banner count with every pull reply (GachaOptional)
+            acquirement.OBJIBOMKEKD = GachaOptional.StandardPulls(accountState, tableService, uid);
 
             List<IMessage> message = [new SC_RecordStatisticUpdate { CHEOLEADCCB = 1, MDAIIFCGJMO = 1 }];
             message.AddRange(bundle);
@@ -630,7 +632,7 @@ namespace Griffin.GameServer.Handlers
                     { 24001, 70 },
                     { 169001, 70 },
                 },
-                OBJIBOMKEKD = 1,
+                OBJIBOMKEKD = connection.Account is null ? 0 : GachaOptional.StandardPulls(accountState, tableService, connection.Account.Uid),
                 LNMCMKNNILF = false,
                 CCEDHLMCBID = null,
             };
@@ -886,7 +888,7 @@ namespace Griffin.GameServer.Handlers
                     { 238001, 73 },
                     { 239001, 66 },
                 },
-                OBJIBOMKEKD = 722,
+                OBJIBOMKEKD = connection.Account is null ? 0 : GachaOptional.StandardPulls(accountState, tableService, connection.Account.Uid),
                 LNMCMKNNILF = false,
                 CCEDHLMCBID = null,
             };
