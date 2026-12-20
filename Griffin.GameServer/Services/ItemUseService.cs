@@ -30,6 +30,9 @@ namespace Griffin.GameServer.Services
         /// <c>N;id:count,...;</c>); the player chooses up to N of the offered items and each is granted with its payload count.</summary>
         HNINDAOJCKP UseGiftPick(uint uid, uint itemId, IReadOnlyList<uint> selected, uint amount, List<IMessage> messages);
 
+        /// <summary>The items a selection box (type 8, <c>N;id:count,...;</c>) offers and how many of them may be picked; null for another item.</summary>
+        (uint Allowed, IReadOnlyDictionary<uint, uint> Offered)? SelectionOffers(uint itemId);
+
         /// <summary>One weighted pick of a <c>DropPackageData</c> package (<c>item:count:weight</c> entries); empty when it drops nothing (count 0).</summary>
         IReadOnlyList<(uint Item, int Count)> RollPackage(uint packageId);
 
@@ -146,6 +149,23 @@ namespace Griffin.GameServer.Services
             foreach ((uint item, int count) in contents)
                 rewardService.Grant(uid, item, count, messages);
             return HNINDAOJCKP.None;
+        }
+
+        public (uint Allowed, IReadOnlyDictionary<uint, uint> Offered)? SelectionOffers(uint itemId)
+        {
+            if (Find(itemId) is not { Type: SelectionBoxType } row)
+                return null;
+            string[] segments = TableFields.S(row, 18).Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (segments.Length < 2 || !uint.TryParse(segments[0], out uint allowed) || allowed == 0)
+                return null;
+            Dictionary<uint, uint> offered = [];
+            foreach (string part in segments[1].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                string[] pair = part.Split(':', StringSplitOptions.TrimEntries);
+                if (pair.Length == 2 && uint.TryParse(pair[0], out uint id) && uint.TryParse(pair[1], out uint count) && id != 0 && count > 0)
+                    offered[id] = count;
+            }
+            return offered.Count == 0 ? null : (allowed, offered);
         }
 
         public HNINDAOJCKP UseGiftPick(uint uid, uint itemId, IReadOnlyList<uint> selected, uint amount, List<IMessage> messages)

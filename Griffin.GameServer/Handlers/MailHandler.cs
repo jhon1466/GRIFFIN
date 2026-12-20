@@ -229,13 +229,16 @@ namespace Griffin.GameServer.Handlers
                 Attached = mail.Attached,
                 ReceiveTime = mail.ReceiveTime,
                 ExpireTime = mail.ExpireTime,
-                // every official mail names its sender (16 = a MailAddresserData row, 1..3); without it the mail list shows no sender. A-202:
-                // the server's own mails come from the first sender
-                HEJAAMLHNHH = 1,
+                // as in the capture: the attachments go as a list (24 = {id, num}) and 16 is how many kinds there are (the client keeps the larger of
+                // 16 and the list's length and, when it is not 0, shows the mail as pending until its attachment is taken). R-109
+                HEJAAMLHNHH = (uint)mail.Items.Count,
             };
 
             foreach ((uint itemId, uint count) in mail.Items)
+            {
                 proto.AttachmentItems[itemId] = count;
+                proto.FGKHFCFBHMG.Add(new Item { Id = itemId, Num = count });
+            }
 
             return proto;
         }

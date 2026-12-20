@@ -30,7 +30,8 @@ namespace Griffin.GameServer.Services
         Battlepass Build(uint uid);
 
         /// <summary>Claims the rewards of a level (0 = every claimable level). Returns the reward messages and the claimed levels.</summary>
-        bool Claim(uint uid, uint level, BattlepassType type, List<IMessage> messages, out uint claimedLevel);
+        bool Claim(uint uid, uint level, BattlepassType type, List<IMessage> messages, out uint claimedLevel,
+            IReadOnlyDictionary<uint, IReadOnlyList<uint>>? baseChoices = null, IReadOnlyDictionary<uint, IReadOnlyList<uint>>? advancedChoices = null);
 
         /// <summary>Claims the extra rewards earned beyond the maximum level; returns the amount of extra rewards granted.</summary>
         int ClaimExtra(uint uid, List<IMessage> messages);
@@ -86,7 +87,8 @@ namespace Griffin.GameServer.Services
         IAccountStateService accountState,
         IItemService itemService,
         IRewardService rewardService,
-        ConnectionManager? connections = null) : IBattlepassService
+        ConnectionManager? connections = null,
+        IItemUseService? itemUse = null) : IBattlepassService
     {
         /// <summary>
         /// The pass tasks are quests of their own type: the client reads their progress from the player counters that SC_QuestCount maps to
@@ -289,7 +291,8 @@ namespace Griffin.GameServer.Services
             return pass;
         }
 
-        public bool Claim(uint uid, uint level, BattlepassType type, List<IMessage> messages, out uint claimedLevel)
+        public bool Claim(uint uid, uint level, BattlepassType type, List<IMessage> messages, out uint claimedLevel,
+            IReadOnlyDictionary<uint, IReadOnlyList<uint>>? baseChoices = null, IReadOnlyDictionary<uint, IReadOnlyList<uint>>? advancedChoices = null)
         {
             claimedLevel = 0;
             BattlepassState state = Load(uid);
@@ -307,13 +310,13 @@ namespace Griffin.GameServer.Services
                 uint before = mask;
                 if ((mask & 1) == 0 && type != BattlepassType.AdvanceOne && type != BattlepassType.AdvanceTwo)
                 {
-                    Grant(uid, TableFields.Map(row, 5), messages);
+                    Grant(uid, TableFields.Map(row, 5), messages, baseChoices?.GetValueOrDefault(rowLevel));
                     mask |= 1;
                 }
 
                 if ((mask & 2) == 0 && advanced && type != BattlepassType.Base)
                 {
-                    Grant(uid, TableFields.Map(row, 6), messages);
+                    Grant(uid, TableFields.Map(row, 6), messages, advancedChoices?.GetValueOrDefault(rowLevel));
                     mask |= 2;
                 }
 
@@ -429,10 +432,23 @@ namespace Griffin.GameServer.Services
                 .Select(t => TableFields.U(t, 1))
                 .OrderBy(id => id);
 
-        private void Grant(uint uid, IReadOnlyList<(uint Key, uint Value)> reward, List<IMessage> messages)
+        /// <summary>
+        /// Pays a level's reward. A selection box of the reward is opened with the player's choice for that level, as the official server does
+        /// (capture: level 6 gives box 110114, the client chooses 8329 and receives 8329 x3, not the box); without a valid choice the box itself is given.
+        /// </summary>
+        private void Grant(uint uid, IReadOnlyList<(uint Key, uint Value)> reward, List<IMessage> messages, IReadOnlyList<uint>? choice = null)
         {
             foreach ((uint item, uint count) in reward)
+            {
+                if (choice is { Count: > 0 } && itemUse?.SelectionOffers(item) is { } box
+                    && choice.Distinct().Count() <= box.Allowed && choice.All(box.Offered.ContainsKey))
+                {
+                    foreach (uint pick in choice.Distinct())
+                        rewardService.Grant(uid, pick, (int)(box.Offered[pick] * count), messages);
+                    continue;
+                }
                 rewardService.Grant(uid, item, (int)count, messages);
+            }
         }
 
         private BattlepassState Load(uint uid)

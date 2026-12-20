@@ -37,8 +37,22 @@ namespace Griffin.GameServer.Handlers
             connection.Send(new SC_SimCombatUniteEnter { MNIFLHHOPHK = { OpenMissions(connection) } });
         }
 
-        public override void HandleSimCombatUniteGetHistory(CS_SimCombatUniteGetHistory request, Connection connection) =>
-            connection.Send(new SC_SimCombatUniteGetHistory());
+        /// <summary>
+        /// The past rotations of 联合作战: one entry per mission the player has stars in ({1: stars, 3: mission}), oldest first, as in the capture
+        /// (R-110). It was always answered empty, so the history screen showed nothing.
+        /// </summary>
+        public override void HandleSimCombatUniteGetHistory(CS_SimCombatUniteGetHistory request, Connection connection)
+        {
+            SC_SimCombatUniteGetHistory reply = new();
+            if (connection.Account is not null)
+                foreach (UniteRotateMissionData mission in tables.GetTable<UniteRotateMissionData>().OrderBy(r => TableFields.U(r, 1)))
+                {
+                    int stars = StarsOf(connection.Account.Uid, mission);
+                    if (stars > 0)
+                        reply.Info.Add(new CEFDMDOEHEK { OKHFDOIHKEK = (uint)stars, OHPHNKCEGCM = TableFields.U(mission, 1) });
+                }
+            connection.Send(reply);
+        }
 
         public override void HandleSimCombatUniteClaimReward(CS_SimCombatUniteClaimReward request, Connection connection)
         {

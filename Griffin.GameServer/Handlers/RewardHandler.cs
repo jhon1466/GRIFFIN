@@ -72,7 +72,9 @@ namespace Griffin.GameServer.Handlers
             using RewardDrops drops = RewardDrops.Begin();
             bool granted = request.RewardType == BpRewardGetType.GetTypeExtra
                 ? battlepass.ClaimExtra(uid, messages) > 0
-                : battlepass.Claim(uid, request.RewardLevel, request.Type, messages, out _);
+                : battlepass.Claim(uid, request.RewardLevel, request.Type, messages, out _,
+                    request.OOHCIIFGABF.ToDictionary(p => p.Key, p => (IReadOnlyList<uint>)p.Value.LFBPBCHGCIH.ToList()),
+                    request.EDKCBGOCEGB.ToDictionary(p => p.Key, p => (IReadOnlyList<uint>)p.Value.LFBPBCHGCIH.ToList()));
             if (!granted)
             {
                 connection.Refuse(MsgId.MsgCsGetBattlepassReward, request.RewardType == BpRewardGetType.GetTypeExtra ? HNINDAOJCKP.BattlepassAllGeted : HNINDAOJCKP.BattlepassGeted);

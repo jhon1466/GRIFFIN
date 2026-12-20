@@ -468,6 +468,10 @@ if (scenario is "all" or "unite")
     // Expanded drill (SimCombatUnite): open mission state, history, and star rewards that stay locked without stars (A-156).
     main.Send(new CS_SimCombatUniteEnter());
     var uniteEnter = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_SimCombatUniteEnter>().FirstOrDefault();
+    // R-110 (official capture): each open mission says it is open, its star programme (UniteRotateMissionData col 3) and its stages (col 4)
+    Check("regress R-110: 联合作战 missions are open with their star programme and their stages",
+        uniteEnter is not null && uniteEnter.MNIFLHHOPHK.All(m => m.IDMDHJOAAMP && m.IODHOGMMKKN != 0 && m.HKNKLFBMPND.Count > 0),
+        $"missions={uniteEnter?.MNIFLHHOPHK.Count} {string.Join(",", uniteEnter?.MNIFLHHOPHK.Select(m => $"{m.OHPHNKCEGCM}:{m.IODHOGMMKKN}/{m.HKNKLFBMPND.Count}") ?? [])}");
     // the open mission rotates with the date (PlanData type 9: 90077/1173 until 2026-11-02, then 90078/1174...): check that one is open,
     // not a fixed id (the old fixed 1173 failed once its plan ended although the server was right)
     Check("unite: Enter answers the mission open today", uniteEnter is not null && uniteEnter.MNIFLHHOPHK.Count == 1
@@ -3508,6 +3512,31 @@ if (scenario is "all" or "achievements")
     main.Send(new CS_GetBattlepassInfo());
     var bpInfo = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_GetBattlepassInfo>().FirstOrDefault();
     Check("R-101: the battle pass is the current season", bpInfo?.Battlepass?.CurrId >= 30044, $"season={bpInfo?.Battlepass?.CurrId}");
+    // R-109 (2026-12-20, official capture): a level whose reward is a selection box (season 30044 level 6 = box 110114) is paid with the item the
+    // player chose for that level (8329 x3), not the box; and mails carry their attachments as a list (24) with their number (16)
+    if (Environment.GetEnvironmentVariable("GRIFFIN_GM_TOKEN") is { Length: > 0 } r109Token)
+    {
+        httpClient.DefaultRequestHeaders.Remove("X-GM-Token");
+        httpClient.DefaultRequestHeaders.Add("X-GM-Token", r109Token);
+        string r109Acc = await httpClient.GetStringAsync($"{http}/api/gm/accounts?q={Uri.EscapeDataString(email)}");
+        var r109Uid = System.Text.RegularExpressions.Regex.Match(r109Acc, @"""uid""\s*:\s*(\d+)");
+        if (r109Uid.Success)
+            await httpClient.PostAsync($"{http}/api/gm/accounts/{r109Uid.Groups[1].Value}/items",
+                new StringContent("{\"itemId\":601,\"count\":700}", System.Text.Encoding.UTF8, "application/json"));
+        main.ReadFor(TimeSpan.FromSeconds(2));
+        main.Send(new CS_GetBattlepassReward { Type = BattlepassType.Base, RewardLevel = 6, RewardType = BpRewardGetType.GetTypeAll,
+            OOHCIIFGABF = { [6] = new JMAEFBJLBAC { LFBPBCHGCIH = { 8329 } } } });
+        var r109Claim = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).ToList();
+        var r109Drops = r109Claim.OfType<SC_DropCollect>().SelectMany(d => d.Drops).ToList();
+        Check("regress R-109: a battle pass level with a selection box pays the chosen item (8329 x3), not the box",
+            r109Claim.OfType<SC_GetBattlepassReward>().Any() && r109Drops.Any(d => d.ItemId == 8329 && d.ItemNum == 3) && r109Drops.All(d => d.ItemId != 110114),
+            $"reply={r109Claim.OfType<SC_GetBattlepassReward>().Any()} drops={string.Join(",", r109Drops.Select(d => $"{d.ItemId}x{d.ItemNum}"))}");
+    }
+    main.Send(new CS_Mails());
+    var r109Mails = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_Mails>().FirstOrDefault();
+    Check("regress R-109: every mail lists its attachments (24) and their number (16); a mail without attachments has 0",
+        r109Mails is not null && r109Mails.TotalMails.All(m => m.HEJAAMLHNHH == m.AttachmentItems.Count && m.FGKHFCFBHMG.Count == m.AttachmentItems.Count),
+        $"mails={r109Mails?.TotalMails.Count} {string.Join(",", r109Mails?.TotalMails.Select(m => $"{m.HEJAAMLHNHH}/{m.FGKHFCFBHMG.Count}/{m.AttachmentItems.Count}") ?? [])}");
     // R-102: red dot clicks are echoed and popup reads answered {1: kind, 2: {1: ids}}, like the official capture
     main.SendRaw(12657, Convert.FromHexString("08c4f6031a050a03b2ea01"));
     var dotReply = main.ReadFor(TimeSpan.FromSeconds(2)).FirstOrDefault(p => p.RawMsgId == 12658);
