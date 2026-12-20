@@ -201,7 +201,8 @@ namespace Griffin.GameServer.Services
         /// </summary>
         private static bool Observable(IMessage row) =>
             TableFields.U(row, 5) is 400 or 750 || (TableFields.U(row, 5) == 2 && TableFields.S(row, 8) == "1000")
-            || (TableFields.U(row, 5) is 1002 or 1115 && TableFields.S(row, 8) == "7001");
+            || (TableFields.U(row, 5) is 1002 or 1115 && TableFields.S(row, 8) == "7001")
+            || (TableFields.U(row, 5) == 2 && TableFields.S(row, 8) == "4002") || (TableFields.U(row, 5) == 301 && TableFields.S(row, 8) == "3014");
 
         /// <summary>Resets the tasks of a finished period, then completes the unobservable ones. Returns the state (saved when changed).</summary>
         private BattlepassState Sync(uint uid)

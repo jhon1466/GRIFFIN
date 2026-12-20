@@ -31,7 +31,7 @@ namespace Griffin.GameServer.Services
         SC_ResourceUpdate Add(uint accountUid, IReadOnlyDictionary<uint, int> gains);
     }
 
-    public sealed class ResourceService(IItemRepository itemRepository, IAccountService accountService) : IResourceService
+    public sealed class ResourceService(IItemRepository itemRepository, IAccountService accountService, IServiceProvider? services = null) : IResourceService
     {
         public const int ResourceItemType = 1;
 
@@ -133,6 +133,9 @@ namespace Griffin.GameServer.Services
             }
 
             itemRepository.SaveChanges();
+            // R-103: gold (萨狄斯金, item 2) spent is condition class 2 link 4002, which battle pass and event tasks ask for
+            if (services is not null && cost.GetValueOrDefault(2u) is > 0 and int gold)
+                DeferredConditions.Add(services, accountUid, 2, "4002", (uint)gold);
             return true;
         }
 

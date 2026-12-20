@@ -12,7 +12,7 @@ namespace Griffin.GameServer.Services
     /// from its own table by <c>dummy_id</c>). The battle itself waits for a capture of the official server: the defence of a real opponent
     /// travels as client battle data the tables do not describe.
     /// </summary>
-    public sealed class NrtPvpService(ITableService tables, IAccountStateService accountState, IGuildService guilds, IServerStateStore store) : INrtPvpService
+    public sealed class NrtPvpService(ITableService tables, IAccountStateService accountState, IGuildService guilds, IServerStateStore store, IServiceProvider? services = null) : INrtPvpService
     {
         private const string Key = "pvp.nrt.v1";
         private static readonly object Gate = new();
@@ -207,6 +207,9 @@ namespace Griffin.GameServer.Services
         /// </summary>
         public (NrtPvpRank Rank, int OldPoints, List<(uint Item, int Count)> Rewards) Resolve(uint uid, long opponentId, bool won)
         {
+            // R-103: an arena fight is condition class 301 link 3014 (实兵演习 tasks of the battle pass and events), like the official counter [301]
+            if (services is not null)
+                DeferredConditions.Add(services, uid, 301, "3014");
             State state = Load(uid);
             int old = state.Points;
             List<(uint Item, int Count)> rewards = [];

@@ -3095,7 +3095,8 @@ if (scenario is "all" or "guild" or "achievements")
         r83Result.AddRange(main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message));
     var r83Rank = r83Result.OfType<SC_NrtPvpRank>().FirstOrDefault();
     main.Send(new CS_NrtPvpHistory());
-    var r83History = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_NrtPvpHistory>().FirstOrDefault();
+    var r83HistoryAll = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).ToList();
+    var r83History = r83HistoryAll.OfType<SC_NrtPvpHistory>().FirstOrDefault();
     playerB.Send(new CS_NrtPvpHistory());
     var r83BHistory = playerB.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_NrtPvpHistory>().FirstOrDefault();
     Check("regress R-83: a PvP attack fields the opponent's defence, a win adds points (rank + old points) and both sides keep a history line",
@@ -3104,6 +3105,14 @@ if (scenario is "all" or "guild" or "achievements")
             && r83History?.Histories.Any(h => h.Positive && h.Result && h.ChangePoint > 0) == true
             && r83BHistory?.Histories.Any(h => !h.Positive && !h.Result) == true,
         $"stage={r83Start?.Stage?.StcStageId} enemyBytes={r83Enemy} rank={r83Rank?.OldPoints}->{r83Rank?.Rank.Points} hist={r83History?.Histories.Count}/{r83BHistory?.Histories.Count}");
+
+    // R-103: the arena fight counts for the 实兵演习 task of the battle pass (class 301 link 3014), pushed just after the reply
+    var r103Pushed = r83Result.Concat(r83HistoryAll).OfType<SC_PlayerStatusCounterSync>()
+        .Any(c => c.Num >= 1 && c.Watchers.Any(w => w.UniqueId == 44014));
+    main.Send(new CS_GetBattlepassInfo());
+    var r103Pass = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_GetBattlepassInfo>().FirstOrDefault();
+    bool r103InWeek = r103Pass?.Battlepass?.WeeklyTask.Contains(44014u) == true;
+    Check("R-103: an arena fight moves the battle pass 实兵演习 task", !r103InWeek || r103Pushed, $"inWeek={r103InWeek} pushed={r103Pushed}");
 
     // R-84 (official capture): another player's profile, the friend settings (10650 -> {1: 1}), and the moments of a friend's rank-5 pulls
     main.Send(new CS_OtherUserDisplayBoard { Uid = bUid });
