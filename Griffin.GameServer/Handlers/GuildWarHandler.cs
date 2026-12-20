@@ -24,8 +24,30 @@ namespace Griffin.GameServer.Handlers
             public HashSet<uint> Infos { get; set; } = [];
         }
 
-        public override void HandleGuildWarBaseListV2(CS_GuildWarBaseListV2 request, Connection connection) =>
-            connection.Send(new SC_GuildWarBaseListV2());
+        /// <summary>
+        /// The bases of the guild by season, as in the capture: season → {area the guild explored → the force it fought for that season}
+        /// ({10003: {30001: 30001, 30002: 30001}}).
+        /// </summary>
+        public override void HandleGuildWarBaseListV2(CS_GuildWarBaseListV2 request, Connection connection)
+        {
+            SC_GuildWarBaseListV2 reply = new();
+            uint uid = connection.Account?.Uid ?? 0;
+            if (uid != 0)
+            {
+                Guild? guild = guilds.Of(uid);
+                IEnumerable<uint> members = guild is not null ? guild.Members.Keys.Select(m => (uint)m) : [uid];
+                foreach (var record in members.SelectMany(m => explore.History(m)).Where(r => r.Season != 0))
+                {
+                    uint force = guild is not null && guild.WarForce.TryGetValue(record.Season, out WarChoice? choice) ? choice.Force : 0;
+                    if (force == 0)
+                        continue;
+                    if (!reply.JGKNEHFJAAA.TryGetValue(record.Season, out var bases))
+                        reply.JGKNEHFJAAA[record.Season] = bases = new SC_GuildWarBaseListV2.Types.DarkZoneMonthlyInfo();
+                    bases.LFNJGAMFKKD[record.Area] = force;
+                }
+            }
+            connection.Send(reply);
+        }
 
         public override void HandleGuildWarInformationV2(CS_GuildWarInformationV2 request, Connection connection)
         {
@@ -33,8 +55,9 @@ namespace Griffin.GameServer.Handlers
             SC_GuildWarInformationV2 reply = new() { EPCCANNLACO = plan };
             if (connection.Account is not null)
                 reply.MIFEJHLBDHA.AddRange(Story(connection.Account.Uid).Infos);
-            foreach ((uint force, DECPDDBMLKB count) in war.ForceCounts(plan))
-                reply.MPBPMJOCFFM[force] = count;
+            if (connection.Account is not null)
+                foreach ((uint item, DECPDDBMLKB find) in war.Finds(connection.Account.Uid))
+                    reply.MPBPMJOCFFM[item] = find;
             connection.Send(reply);
         }
 
@@ -89,8 +112,32 @@ namespace Griffin.GameServer.Handlers
                 connection.Send(message);
         }
 
-        public override void HandleGetGuildWarExploreRecordV2(CS_GetGuildWarExploreRecordV2 request, Connection connection) =>
-            connection.Send(explore.Records(connection.Account?.Uid ?? 0, request.EPCCANNLACO, request.ELEJLKDILCB, request.AreaId));
+        /// <summary>
+        /// The exploration records: with ELEJLKDILCB the official answer is only the echo; without it, the finished explorations of the guild's members
+        /// (LILCNBCBJNO = their card and {id, end, uid, area, points, start}), newest first, as in the capture.
+        /// </summary>
+        public override void HandleGetGuildWarExploreRecordV2(CS_GetGuildWarExploreRecordV2 request, Connection connection)
+        {
+            uint uid = connection.Account?.Uid ?? 0;
+            SC_GetGuildWarExploreRecordV2 reply = explore.Records(uid, request.EPCCANNLACO, request.ELEJLKDILCB, request.AreaId);
+            if (!request.ELEJLKDILCB && uid != 0)
+            {
+                IEnumerable<uint> members = guilds.Of(uid) is { } guild ? guild.Members.Keys.Select(m => (uint)m) : [uid];
+                var all = members.SelectMany(m => explore.History(m).Select(r => (Uid: m, Record: r)))
+                    .Where(x => request.AreaId == 0 || x.Record.Area == request.AreaId)
+                    .OrderByDescending(x => x.Record.Time).Take(50);
+                foreach (var (member, record) in all)
+                {
+                    ClientData data = new() { Id = record.Id, NNLFNANMFLF = record.Time, Uid = member, AreaId = record.Area, StartTime = record.Start };
+                    foreach ((uint k, uint v) in record.Points.Where(p => p.Value > 0))
+                        data.OONJAFKILOI[k] = v;
+                    foreach ((uint k, uint v) in record.Rewards)
+                        data.Rewards[k] = v;
+                    reply.GHMFCOBBGCF.Add(new LILCNBCBJNO { PBJAABKNKAP = guilds.Binary(member), Records = data });
+                }
+            }
+            connection.Send(reply);
+        }
 
         /// <summary>The guilds of the server ranked by the exploration points of their members (the official answer: a page of AHAMDEKFMFE and the own guild apart).</summary>
         public override void HandleGetGuildWarPointRankV2(CS_GetGuildWarPointRankV2 request, Connection connection)

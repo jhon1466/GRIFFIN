@@ -229,6 +229,9 @@ namespace Griffin.GameServer.Handlers
                 Attached = mail.Attached,
                 ReceiveTime = mail.ReceiveTime,
                 ExpireTime = mail.ExpireTime,
+                // every official mail names its sender (16 = a MailAddresserData row, 1..3); without it the mail list shows no sender. A-202:
+                // the server's own mails come from the first sender
+                HEJAAMLHNHH = 1,
             };
 
             foreach ((uint itemId, uint count) in mail.Items)

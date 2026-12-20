@@ -14664,6 +14664,7 @@ message LHNILJKKHHK {
   uint32 EIKPBJNMNAF = 11;
   uint32 PDLDPKJJEND = 12;
   map<uint32, InheritProperty> NJENFLBJMOG = 13;
+  uint32 spawn_event_id = 15;
 }
 
 message CS_DarkZoneEquip {
@@ -14869,6 +14870,7 @@ message StageBattle {
   bool is_pass = 24;
   bool killed_chest_monster = 25;
   ViceBattleInfo vice_battle_info_ = 26;
+  int64 start_time = 27;
   message SLGAddtionalEvent {
     int32 priority = 1;
     uint32 trigger_stage_side = 2;
@@ -15639,6 +15641,8 @@ message KMHDELMMPNA {
   uint32 MLGFMIEMOID = 20;
   repeated JHIKBHEDKHA JJHLEBLEEJF = 21;
   map<uint32, uint32> FFOGDMJONDD = 22;
+  uint32 field23 = 23;
+  ONALPHHMGOG field24 = 24;
 }
 
 message BFABAJKFMKN {
@@ -28554,6 +28558,7 @@ message HBDFMLJCDCE {
     CIFLHCDMCKB take_back_preview = 16;
     DMGKNKDNKGG take_back_list = 17;
     OPFIOFBICBJ up_investigation_point = 18;
+    HBDFMLJCDCE.ReinforceEventUpdate up_reinforce_event = 20;
   }
   enum LJPDGAGOLOB {
     Normal = 0;
@@ -28642,6 +28647,12 @@ message HBDFMLJCDCE {
   message KLEFJOMBKHC {
     bool FIFLONOADAI = 1;
     uint32 KKPHFEFDKLF = 2;
+    uint32 phase = 3;
+  }
+
+  message ReinforceEventUpdate {
+    repeated uint32 event_ids = 1;
+    repeated IMPGNGOBADK events = 2;
   }
 
   message LKKFPIPIAEN {

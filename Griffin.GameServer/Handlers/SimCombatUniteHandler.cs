@@ -110,7 +110,10 @@ namespace Griffin.GameServer.Handlers
                 if (MissionRow(missionId) is null)
                     continue;
 
-                var mission = new FILNFOFMAJN { OHPHNKCEGCM = missionId, PlanId = TableFields.U(plan, 1) };
+                // as in the capture: open (4), the star reward programme (6 = UniteRotateMissionData col 3) and the mission's stages (7 = col 4)
+                UniteRotateMissionData row = MissionRow(missionId)!;
+                var mission = new FILNFOFMAJN { OHPHNKCEGCM = missionId, PlanId = TableFields.U(plan, 1), IDMDHJOAAMP = true, IODHOGMMKKN = TableFields.U(row, 3) };
+                mission.HKNKLFBMPND.AddRange(TableFields.List(row, 4));
                 if (Claimed(connection.Account!.Uid).GetValueOrDefault(missionId.ToString()) is { } claimed)
                     mission.LDOMDNMPOKP.AddRange(claimed);
                 open.Add(mission);

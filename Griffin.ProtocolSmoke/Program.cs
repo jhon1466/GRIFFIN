@@ -3067,7 +3067,7 @@ if (scenario is "all" or "guild" or "achievements")
     // R-81: the guild war 拓界征途 (V2): the running season and phase, and the force the leader picks in the 邀约期 (phase x0001), refused later
     main.Send(new CS_GuildWarChooseInfoV2());
     var r81Info = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_GuildWarChooseInfoV2>().FirstOrDefault();
-    uint r81Force = r81Info?.MPBPMJOCFFM.Keys.OrderBy(k => k).FirstOrDefault() ?? 0;
+    uint r81Force = r81Info?.PCDNOLBEHOM.Keys.OrderBy(k => k).FirstOrDefault() ?? 0;
     main.Send(new CS_GuildWarChooseUpdateV2 { EPCCANNLACO = r81Info?.EPCCANNLACO ?? 0, AELCJIDJPCB = r81Force });
     var r81Choose = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).ToList();
     var r81BPush = playerB.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_GuildWarChooseUpdateV2>().FirstOrDefault();
@@ -3078,9 +3078,9 @@ if (scenario is "all" or "guild" or "achievements")
         r81Info?.EPCCANNLACO > 0 && r81Info.PhaseId > 0 && r81Force != 0
             && (r81Invite
                 ? r81Choose.OfType<SC_GuildWarChooseUpdateV2>().Any(u => u.AELCJIDJPCB == r81Force) && r81BPush?.AELCJIDJPCB == r81Force
-                    && r81After?.AELCJIDJPCB == r81Force && r81After.MPBPMJOCFFM[r81Force].Num == 1
+                    && r81After?.AELCJIDJPCB == r81Force && r81After.PCDNOLBEHOM[r81Force] == 1
                 : !r81Choose.OfType<SC_GuildWarChooseUpdateV2>().Any() && r81After?.AELCJIDJPCB == 0),
-        $"plan={r81Info?.EPCCANNLACO} phase={r81Info?.PhaseId} forces={r81Info?.MPBPMJOCFFM.Count} chose={r81After?.AELCJIDJPCB} got={string.Join(',', r81Choose.Select(m => m.GetType().Name))}");
+        $"plan={r81Info?.EPCCANNLACO} phase={r81Info?.PhaseId} forces={r81Info?.PCDNOLBEHOM.Count} chose={r81After?.AELCJIDJPCB} got={string.Join(',', r81Choose.Select(m => m.GetType().Name))}");
     main.Send(new CS_GuildWarReadStoryV2 { LGNOAHMHJHH = { 7 } });
     main.ReadFor(TimeSpan.FromSeconds(2));
     main.Send(new CS_GuildWarStoryV2());
@@ -3265,6 +3265,21 @@ if (scenario is "all" or "guild" or "achievements")
         var after = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_GuildWarExploreInfoV2>().FirstOrDefault();
         main.Send(new CS_GetGuildWarPointRankV2 { CLKNBKDMMNL = 1, Num = 30 });
         var rank = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_GetGuildWarPointRankV2>().FirstOrDefault();
+        var startReply = r105Start.OfType<SC_GuildWarExploreStartV2>().FirstOrDefault();
+        var startUps = r105Start.OfType<SC_GuildWarExploreOpV2>().SelectMany(m => m.ODHHLKDKIPH).ToList();
+        var endUps = endTurn.SelectMany(m => m.ODHHLKDKIPH).ToList();
+        main.Send(new CS_GetGuildWarExploreRecordV2());
+        var records108 = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_GetGuildWarExploreRecordV2>().FirstOrDefault();
+        main.Send(new CS_GuildWarChooseInfoV2());
+        var choose108 = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_GuildWarChooseInfoV2>().FirstOrDefault();
+        // R-108 (2026-12-20, official capture) the start says it is ready (3 = true) and sends the reinforcement events (update 20); the end of the turn
+        // has the enemy phase (upTurn 3 = 2) and the new player phase (3 = 1); the records list the finished explorations; the choice screen keeps
+        // the multipliers of the four point kinds
+        Check("regress R-108: exploration as in the capture: ready flag, reinforcement events, turn phases, records after settling, point multipliers",
+            startReply?.CILFANIMAPD == true && startUps.Any(u => u.UpReinforceEvent is not null)
+                && endUps.Any(u => u.UpTurn is { Phase: 2 }) && endUps.Any(u => u.UpTurn is { Phase: 1, FIFLONOADAI: true })
+                && records108?.GHMFCOBBGCF.Count > 0 && choose108?.LHCJFEJKJHN.Count == 4,
+            $"ready={startReply?.CILFANIMAPD} events={startUps.Count(u => u.UpReinforceEvent is not null)} phases={string.Join(",", endUps.Where(u => u.UpTurn is not null).Select(u => u.UpTurn.Phase))} records={records108?.GHMFCOBBGCF.Count} mult={choose108?.LHCJFEJKJHN.Count}");
         Check("regress R-105: guild war exploration V2: board with nodes and enemies, spawn on the command post, enemy prediction, end of turn to turn 2, settle and rank",
             board is { Map.LGNOAHMHJHH.Count: > 10 } && board.EJEPBFCGNLB.Count > 5 && post != 0 && squad is not null
                 && predict.SelectMany(m => m.ODHHLKDKIPH).Any(u => u.EnemyNextPosition is not null)

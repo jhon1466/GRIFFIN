@@ -25,7 +25,8 @@ namespace Griffin.GameServer.Handlers
         ISimCombatWeekService week,
         StageResultHandler results,
         IGuildBattleService guildBattle,
-        INrtPvpService nrtPvp) : StageHandlerBase
+        INrtPvpService nrtPvp,
+        IGuildWarExploreService guildWarExplore) : StageHandlerBase
     {
         public override void HandleStageUsableGuns(CS_StageUsableGuns request, Connection connection)
         {
@@ -38,7 +39,19 @@ namespace Griffin.GameServer.Handlers
             // The deployment screen preselects `lineup` (field 2, one gun id per slot, 0 = empty) and orders the turns by `sequence` (field 4): the team the
             // player took into their last battle, remembered from CS_StageInto (A-90). Characters the account no longer owns are left out.
             // The battle of the weekly mode 要塞伯爵 deploys the squad chosen for it: the deployment screen takes its limit and its characters from this reply (A-132)
-            if (connection.Account is not null && week.SquadFor(connection.Account.Uid, request.StageId) is { Count: > 0 } weekSquad)
+            if (connection.Account is not null && guildWarExplore.SquadForStage(connection.Account.Uid, request.StageId) is { } search)
+            {
+                // the elite of the guild-war board is fought by the squad that reached it (R-108): like the official answer, its dolls with their
+                // data, their order and the limit 6
+                Dictionary<uint, GunEntity> owned = gunService.GetPlayerGuns(connection.Account.Uid).GroupBy(g => g.GunId).ToDictionary(g => g.Key, g => g.First());
+                response.Lineup.AddRange(search.Guns);
+                response.Sequence.AddRange(search.Sequence.Count > 0 ? search.Sequence : search.Guns);
+                foreach (uint id in search.Guns)
+                    if (owned.TryGetValue(id, out GunEntity? gun))
+                        response.LineupGuns[id] = gun.ToProtoGunCharacter();
+                response.BEKFFNBBCCM = 6;
+            }
+            else if (connection.Account is not null && week.SquadFor(connection.Account.Uid, request.StageId) is { Count: > 0 } weekSquad)
             {
                 response.Lineup.AddRange(weekSquad);
                 response.Sequence.AddRange(weekSquad);
@@ -286,6 +299,8 @@ namespace Griffin.GameServer.Handlers
                 heroOther = null;
 
             StageBattle battle = CreateBattle(stage, request.IsAuto, heroLevel: heroOther?.MIELBFDOBBE ?? 0);
+            // the official start names the player's side too (userSides {uid: Player1}), as the entry does
+            battle.UserSides[connection.Account.Uid] = BattleUnitBuilder.PlayerSide;
             accountState.Set(connection.Account.Uid, "stage.pending",
                 new PendingStage(stage.Id, request.IsAuto, battle.Id, battle.RandomSeed, request.Other?.Together?.GunId ?? 0, request.Other?.Together?.KFIAKLNJHMB ?? 0,
                     rougeOther?.PlanId ?? 0, rougeOther?.PMFFONMEDCP ?? 0, weeklyOther is not null, weeklyOther?.Id ?? 0, weeklyOther?.Status == SimCombatWeekly.Types.Status.Final ? weeklyOther.KNPHEBDLFFP : 0,
@@ -333,6 +348,8 @@ namespace Griffin.GameServer.Handlers
             StageBattle battle = CreateBattle(stage, pending!.IsAuto, request.Guns, connection,
                 pending.BattleId, pending.RandomSeed, pending.TogetherGun, pending.RougePlan, request.KOJIOLCLCPO, heroLevel: pending.HeroLevel,
                 enemyUnits: pending.PvpOpponent != 0 ? PvpEnemyUnits(connection.Account.Uid, stage, pending.PvpOpponent) : null);
+            // as in the capture, the entry closes the deployment (16 = true) and carries the battle's start time (27)
+            battle.PredeploymentComplated = true;
             if (pending.BattleId == 0 || pending.RandomSeed == 0)
             {
                 // Migrate an in-flight battle created by an older server build without
@@ -380,6 +397,7 @@ namespace Griffin.GameServer.Handlers
                 BattleLevel = battleLevel,
                 Auto = isAuto,
                 Side = BattleUnitBuilder.PlayerSide,
+                StartTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
                 FormationId = 0,
             };
 
