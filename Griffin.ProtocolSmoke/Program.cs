@@ -3554,6 +3554,31 @@ if (scenario is "all" or "achievements")
     main.Send(new CS_GetBattlepassInfo());
     var bpInfo = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_GetBattlepassInfo>().FirstOrDefault();
     Check("R-101: the battle pass is the current season", bpInfo?.Battlepass?.CurrId >= 30044, $"season={bpInfo?.Battlepass?.CurrId}");
+    // R-113 (2026-12-20, players): the client takes the pass level from the number of entries of Battlepass.reward and exp as the experience
+    // inside the level; only the claimed levels and the whole experience were sent, so the pass read Lv.0. Pass tasks are in the quest rewards
+    // only once completed, or the client offered 领取 on unfinished ones (2/45) and showed the refusal as "客户端时间不符".
+    main.Send(new CS_QuestCount());
+    var r113Quests = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_QuestCount>().FirstOrDefault();
+    var r113Open = r113Quests?.Quest.Counters.Where(c => c.Type is CommonQuestCounters.Types.Type.BattlepassDaily or CommonQuestCounters.Types.Type.BattlepassWeekly
+        or CommonQuestCounters.Types.Type.BattlepassSeason).SelectMany(c => c.Rewards.Where(r => !r.Value && c.JGOJBNHMJJH.GetValueOrDefault(r.Key) == 0).Select(r => r.Key)).ToList();
+    Check("R-113: no unfinished pass task is offered to claim", r113Quests is not null && r113Open!.Count == 0, $"open={string.Join(",", r113Open ?? [])}");
+    if (Environment.GetEnvironmentVariable("GRIFFIN_GM_TOKEN") is { Length: > 0 } r113Token && bpInfo?.Battlepass is { } r113Before)
+    {
+        httpClient.DefaultRequestHeaders.Remove("X-GM-Token");
+        httpClient.DefaultRequestHeaders.Add("X-GM-Token", r113Token);
+        string r113Acc = await httpClient.GetStringAsync($"{http}/api/gm/accounts?q={Uri.EscapeDataString(email)}");
+        var r113Uid = System.Text.RegularExpressions.Regex.Match(r113Acc, @"""uid""\s*:\s*(\d+)");
+        if (r113Uid.Success)
+            await httpClient.PostAsync($"{http}/api/gm/accounts/{r113Uid.Groups[1].Value}/items",
+                new StringContent("{\"itemId\":601,\"count\":250}", System.Text.Encoding.UTF8, "application/json"));
+        main.ReadFor(TimeSpan.FromSeconds(2));
+        main.Send(new CS_GetBattlepassInfo());
+        var r113After = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_GetBattlepassInfo>().FirstOrDefault()?.Battlepass;
+        uint r113Total = (uint)r113Before.Reward.Count * 100 + r113Before.Exp + 250;
+        Check("R-113: 250 pass experience reads as levels (entries of reward) and the experience inside the level",
+            r113After is not null && r113After.Exp < 100 && (uint)r113After.Reward.Count * 100 + r113After.Exp == r113Total,
+            $"before={r113Before.Reward.Count}/{r113Before.Exp} after={r113After?.Reward.Count}/{r113After?.Exp}");
+    }
     // R-109 (2026-12-20, official capture): a level whose reward is a selection box (season 30044 level 6 = box 110114) is paid with the item the
     // player chose for that level (8329 x3), not the box; and mails carry their attachments as a list (24) with their number (16)
     if (Environment.GetEnvironmentVariable("GRIFFIN_GM_TOKEN") is { Length: > 0 } r109Token)

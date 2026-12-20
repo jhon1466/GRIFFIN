@@ -44,6 +44,12 @@ namespace Griffin.GameServer.Services
 
         uint LeftRewards(uint uid);
 
+        /// <summary>The level reached (the client's level is the number of entries of <c>Battlepass.reward</c>).</summary>
+        uint CurrentLevel(uint uid);
+
+        /// <summary>After experience was granted: the official SC_BattlepassLvUp (new levels, experience inside the level) when a level was reached (R-113).</summary>
+        void AddLevelUp(uint uid, uint levelBefore, List<IMessage> messages);
+
         /// <summary>Counts a game event on the battle pass tasks (same condition classes as the daily quests); a finished task waits to be claimed.</summary>
         void OnCondition(uint uid, uint conditionClass, string? link, uint amount);
 
@@ -119,7 +125,10 @@ namespace Griffin.GameServer.Services
                 CommonQuestCounters counters = new() { Type = type };
                 foreach (uint id in TasksOf(state, kind))
                 {
-                    counters.Rewards[id] = state.Done.Contains(id);
+                    // As the official server: a task is in rewards only once completed (false = to claim, true = claimed). Every task was
+                    // listed, so the client offered 领取 on unfinished ones (2/45) and the refusal read "客户端时间不符" (R-113).
+                    if (state.Done.Contains(id) || Complete(state, id))
+                        counters.Rewards[id] = state.Done.Contains(id);
                     counters.JGOJBNHMJJH[id] = state.Progress.GetValueOrDefault(id);
                 }
                 all.Add(counters);
@@ -144,11 +153,23 @@ namespace Griffin.GameServer.Services
             return syncs;
         }
 
+        private bool Complete(BattlepassState state, uint id) => TaskRow(id) is { } row && state.Progress.GetValueOrDefault(id) >= Need(row);
+
         private void Push(uint uid, BattlepassState state, HashSet<uint> changed)
         {
             if (connections is null || changed.Count == 0)
                 return;
-            IMessage[] syncs = Syncs(state, changed).Cast<IMessage>().ToArray();
+            List<IMessage> list = [.. Syncs(state, changed)];
+            // a task that became complete enters rewards (false) like the official SC_CommonQuestCountUpdate (capture: type 6, 44012 false)
+            foreach ((uint kind, CommonQuestCounters.Types.Type type, _) in Kinds)
+            {
+                CommonQuestCounters done = new() { Type = type };
+                foreach (uint id in TasksOf(state, kind).Where(id => changed.Contains(id) && !state.Done.Contains(id) && Complete(state, id)))
+                    done.Rewards[id] = false;
+                if (done.Rewards.Count > 0)
+                    list.Add(new SC_CommonQuestCountUpdate { Counters = done });
+            }
+            IMessage[] syncs = list.ToArray();
             foreach (Connection connection in connections.Connections.Where(c => c.Account?.Uid == uid))
                 connection.SendAutoEncrypted(syncs);
         }
@@ -278,11 +299,16 @@ namespace Griffin.GameServer.Services
             Battlepass pass = new()
             {
                 Status = (BattlepassType)state.Status,
-                Exp = Exp(uid),
+                Exp = Exp(uid) % PerLevel(),
                 CurrId = SeasonId,
-                LeftRewardNum = LeftRewards(uid),
+                LeftRewardNum = LeftNum(uid, state),
                 MaxLevelReward = Level(uid) >= MaxLevel(),
             };
+            // The client takes the level from the number of entries of reward (0 = reached, not claimed) and exp as the experience inside the
+            // level (official capture 2026-12-19: 5 levels and exp 25; +120 at 7 levels reads level 8, exp 20). Only the claimed levels were
+            // sent with the whole experience, so the pass read Lv.0 whatever was gained (R-113).
+            for (uint level = 1; level <= Level(uid); level++)
+                pass.Reward[level] = state.Claimed.GetValueOrDefault(level);
             foreach ((uint level, uint mask) in state.Claimed)
                 pass.Reward[level] = mask;
             pass.DailyTask.AddRange(state.Daily);
@@ -390,6 +416,35 @@ namespace Griffin.GameServer.Services
             if (advanced)
                 state.Status = 1;
             Save(uid, state);
+        }
+
+        public uint CurrentLevel(uint uid) => Level(uid);
+
+        /// <summary>
+        /// left_reward_num: below the maximum level the official server sends the levels reached and not claimed (capture: absent with every
+        /// level claimed, 1 then 2 on reaching levels 7 and 8); at the maximum level the extra rewards still to earn.
+        /// </summary>
+        private uint LeftNum(uint uid, BattlepassState state)
+        {
+            uint level = Level(uid);
+            if (level >= MaxLevel())
+                return LeftRewards(uid);
+            uint left = 0;
+            for (uint l = 1; l <= level; l++)
+                if (state.Claimed.GetValueOrDefault(l) == 0)
+                    left++;
+            return left;
+        }
+
+        public void AddLevelUp(uint uid, uint levelBefore, List<IMessage> messages)
+        {
+            uint now = Level(uid);
+            if (now <= levelBefore)
+                return;
+            SC_BattlepassLvUp up = new() { Exp = Exp(uid) % PerLevel(), LeftRewardNum = LeftNum(uid, Load(uid)) };
+            for (uint level = levelBefore + 1; level <= now; level++)
+                up.NewLv.Add(level);
+            messages.Add(up);
         }
 
         public uint LeftRewards(uint uid)

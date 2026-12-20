@@ -54,7 +54,11 @@ namespace Griffin.GameServer.Services
             RewardDrops.depth++;
             try
             {
+                IBattlepassService? pass = itemId == BattlepassService.ExpItem ? services.GetService(typeof(IBattlepassService)) as IBattlepassService : null;
+                uint passLevel = pass?.CurrentLevel(accountUid) ?? 0;
                 GrantResult result = GrantCore(accountUid, itemId, count, messages);
+                if (result.Granted)
+                    pass?.AddLevelUp(accountUid, passLevel, messages);
                 if (result.Granted && RewardDrops.depth == 1)
                     RewardDrops.current?.Add((itemId, count));
                 return result;
