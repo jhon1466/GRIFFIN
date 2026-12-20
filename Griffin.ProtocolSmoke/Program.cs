@@ -1113,6 +1113,29 @@ if (scenario is "all" or "regress")
             r70Detail = $"veteran set={(int)r70Set.StatusCode} level={r70After}";
         }
         Check("regress R-70: GM commander level and EXP apply in the account's mode", r70Ok, r70Detail);
+
+        // R-111 (2026-12-20, players) a level-60 account had no Commissions (任务, unlock 24000: clear 2-1) nor Voyage (远航巡录, 29101: clear 2-2)
+        // buttons in the lobby. Own account: clearing every stage of the main one would change what the later checks expect.
+        {
+            static string Has(SC_SystemUnlocks? m) =>
+                m?.SystemLock is null ? "none" : $"24000={m.SystemLock.Unlocks.ContainsKey(24000)} 29101={m.SystemLock.Unlocks.ContainsKey(29101)}";
+            string r111Email = $"smoke-unlock-{Guid.NewGuid():N}@local.test";
+            using var r111Http = await httpClient.PostAsJsonAsync($"{http}/email/login", new { email = r111Email, passwd = password });
+            using var r111Doc = JsonDocument.Parse(await r111Http.Content.ReadAsStringAsync());
+            string r111Token = r111Doc.RootElement.GetProperty("data").GetProperty("access_token").GetString()!;
+            using var r111Client = new GameClient(host, port);
+            r111Client.Send(new CS_Login { Token = r111Token, OpenId = "smoke-unlock", StcVersion = "0", Platform = 1 });
+            uint r111Uid = (uint)(r111Client.ReadFor(TimeSpan.FromSeconds(20)).Select(p => p.Message).OfType<SC_Login>().FirstOrDefault()?.User?.Uid ?? 0);
+            r111Client.Send(new CS_SystemUnlocks());
+            var r111Before = r111Client.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_SystemUnlocks>().FirstOrDefault();
+            var r111Clear = await httpClient.PostAsync($"{http}/api/gm/accounts/{r111Uid}/full-clear", new StringContent("{}", System.Text.Encoding.UTF8, "application/json"));
+            r111Client.ReadFor(TimeSpan.FromSeconds(2));
+            r111Client.Send(new CS_SystemUnlocks());
+            var r111After = r111Client.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_SystemUnlocks>().FirstOrDefault();
+            Check("regress R-111: with 2-1 and 2-2 cleared the lobby Commissions (24000) and Voyage (29101) are open",
+                r111After?.SystemLock is not null && r111After.SystemLock.Unlocks.ContainsKey(24000) && r111After.SystemLock.Unlocks.ContainsKey(29101),
+                $"fresh={r70Fresh} before[{Has(r111Before)}] clear={(int)r111Clear.StatusCode} after[{Has(r111After)}]");
+        }
     }
 
     // R-43 (2026-12-04, players) opening the selection box 996001 (至臻成长箱) choosing growth data 995106 x10 left the reward screen stuck on a
