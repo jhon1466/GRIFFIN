@@ -3131,10 +3131,12 @@ if (scenario is "all" or "guild" or "achievements")
         $"stage={r83Start?.Stage?.StcStageId} enemyBytes={r83Enemy} rank={r83Rank?.OldPoints}->{r83Rank?.Rank.Points} hist={r83History?.Histories.Count}/{r83BHistory?.Histories.Count}");
 
     // R-103: the arena fight counts for the 实兵演习 task of the battle pass (class 301 link 3014), pushed just after the reply
-    var r103Pushed = r83Result.Concat(r83HistoryAll).OfType<SC_PlayerStatusCounterSync>()
-        .Any(c => c.Num >= 1 && c.Watchers.Any(w => w.UniqueId == 44014));
     main.Send(new CS_GetBattlepassInfo());
-    var r103Pass = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_GetBattlepassInfo>().FirstOrDefault();
+    var r103PassAll = main.ReadFor(TimeSpan.FromSeconds(4)).Select(p => p.Message).ToList();
+    var r103Pass = r103PassAll.OfType<SC_GetBattlepassInfo>().FirstOrDefault();
+    // the counter push is deferred until after the reply and can arrive a moment later, with the next reads
+    var r103Pushed = r83Result.Concat(r83HistoryAll).Concat(r103PassAll).OfType<SC_PlayerStatusCounterSync>()
+        .Any(c => c.Num >= 1 && c.Watchers.Any(w => w.UniqueId == 44014));
     bool r103InWeek = r103Pass?.Battlepass?.WeeklyTask.Contains(44014u) == true;
     Check("R-103: an arena fight moves the battle pass 实兵演习 task", !r103InWeek || r103Pushed, $"inWeek={r103InWeek} pushed={r103Pushed}");
 
@@ -3232,6 +3234,95 @@ if (scenario is "all" or "guild" or "achievements")
             bots.Count > 0 && bots.All(b => b.Base is { Data.Length: > 0 } && b.DefendGuns.Any(d => d.DefendGuns.Avatars.Count > 0))
                 && r93Early is null && r93Chest?.PhaseId.Contains(1u) == true,
             $"bots={bots.Count} early={r93Early is not null} chest={r93Chest?.PhaseId.Count}");
+    }
+
+    // R-105 (2026-12-19, official capture) the exploration of the guild war (拓界征途 V2) had no handler: start, spawn, predict, move, fight, end turn, settle
+    {
+        List<SC_GuildWarExploreOpV2> Op105(COCFIHHCPFM op)
+        {
+            main.Send(new CS_GuildWarExploreOpV2 { Op = op });
+            return main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_GuildWarExploreOpV2>().ToList();
+        }
+        main.Send(new CS_GuildWarExploreStartV2 { AreaId = 30002 });
+        var r105Start = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).ToList();
+        var board = r105Start.OfType<SC_GuildWarExploreStartV2>().FirstOrDefault()?.KCFKDMINJKI;
+        uint post = board?.Map.LGNOAHMHJHH.Values.FirstOrDefault(n => n.Type == 30)?.Id ?? 0;
+        var spawn = Op105(new COCFIHHCPFM { SpawnGunGroup = new COCFIHHCPFM.Types.MPLOAOCINJM { JBEONCNOEEA = post, Guns = { 1015, 1021, 1025, 1027, 1029 } } });
+        var squad = spawn.SelectMany(m => m.ODHHLKDKIPH).FirstOrDefault(u => u.UpGunGroup is not null)?.UpGunGroup.NEDOIDBGNLM.FirstOrDefault();
+        // walk toward the nearest enemy one node at a time and fight it
+        var enemy = board?.EJEPBFCGNLB.Values.OrderBy(e => e.Id).FirstOrDefault(e => e.PDLDPKJJEND == 0);
+        var predict = Op105(new COCFIHHCPFM { PredictEnemyNextPosition = new COCFIHHCPFM.Types.CLCLDBGIBOO { HDLCONKPONP = enemy?.Id ?? 0 } });
+        var next = board?.Map.LGNOAHMHJHH.Values.FirstOrDefault(n => n.Id != post)?.Id ?? 0;
+        var links = board is null ? new List<uint>() : board.Map.LGNOAHMHJHH.Keys.ToList();
+        var moved = Op105(new COCFIHHCPFM { MoveGunGroup = new COCFIHHCPFM.Types.CFALLJFCKAE { BHMNCEGODIO = squad?.Id ?? 0, NICBDHKJACO = { next } } });
+        var endTurn = Op105(new COCFIHHCPFM { EndPlayerTurn = new COCFIHHCPFM.Types.LGBHAMGLGEI() });
+        var turnUps = endTurn.SelectMany(m => m.ODHHLKDKIPH).Where(u => u.UpTurn is not null).Select(u => u.UpTurn).ToList();
+        main.Send(new CS_GuildWarExploreInfoV2());
+        var info = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_GuildWarExploreInfoV2>().FirstOrDefault();
+        main.Send(new CS_GuildWarExploreSettleV2 { BPNFDHPFKHB = true });
+        var settle = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_GuildWarExploreSettleV2>().FirstOrDefault();
+        main.Send(new CS_GuildWarExploreInfoV2());
+        var after = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_GuildWarExploreInfoV2>().FirstOrDefault();
+        main.Send(new CS_GetGuildWarPointRankV2 { CLKNBKDMMNL = 1, Num = 30 });
+        var rank = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_GetGuildWarPointRankV2>().FirstOrDefault();
+        Check("regress R-105: guild war exploration V2: board with nodes and enemies, spawn on the command post, enemy prediction, end of turn to turn 2, settle and rank",
+            board is { Map.LGNOAHMHJHH.Count: > 10 } && board.EJEPBFCGNLB.Count > 5 && post != 0 && squad is not null
+                && predict.SelectMany(m => m.ODHHLKDKIPH).Any(u => u.EnemyNextPosition is not null)
+                && turnUps.Any(t => !t.FIFLONOADAI) && turnUps.Any(t => t.FIFLONOADAI && t.KKPHFEFDKLF == 2)
+                && info?.CKHBBAMNGDF == true && settle is not null && after?.CKHBBAMNGDF == false && rank is not null,
+            $"nodes={board?.Map.LGNOAHMHJHH.Count} enemies={board?.EJEPBFCGNLB.Count} post={post} squad={squad?.Id} predict={predict.Count} moved={moved.Count} turns={string.Join(",", turnUps.Select(t => $"{t.FIFLONOADAI}:{t.KKPHFEFDKLF}"))} info={info?.CKHBBAMNGDF} settle={settle is not null} after={after?.CKHBBAMNGDF} rank={rank?.ODBPJJNLGCH.Count}");
+    }
+
+    // R-106 (2026-12-19, official capture) the anniversary cake (activity 67010) was answered empty or dropped: info, lobby cakes, giving cakes, rank
+    {
+        static List<(int F, ulong V, byte[]? B)> Pb106(byte[] data)
+        {
+            var list = new List<(int, ulong, byte[]?)>();
+            var input = new Google.Protobuf.CodedInputStream(data);
+            uint tag;
+            while ((tag = input.ReadTag()) != 0)
+            {
+                int f = (int)(tag >> 3);
+                if ((tag & 7) == 0) list.Add((f, input.ReadUInt64(), null));
+                else if ((tag & 7) == 2) list.Add((f, 0, input.ReadBytes().ToByteArray()));
+                else input.SkipLastField();
+            }
+            return list;
+        }
+        byte[] W106(params (int F, ulong V)[] fields)
+        {
+            var ms = new MemoryStream(); var o = new Google.Protobuf.CodedOutputStream(ms);
+            foreach (var (f, v) in fields) { o.WriteTag(f, Google.Protobuf.WireFormat.WireType.Varint); o.WriteUInt64(v); }
+            o.Flush(); return ms.ToArray();
+        }
+        main.SendRaw(12664, W106((1, 67010)));
+        var info106 = main.ReadFor(TimeSpan.FromSeconds(2)).FirstOrDefault(p => p.RawMsgId == 12665);
+        var inner106 = info106 is null ? [] : Pb106(Pb106(info106.RawIMessageData).FirstOrDefault(x => x.F == 1).B ?? []);
+        var lobby106 = Pb106(inner106.FirstOrDefault(x => x.F == 4).B ?? []).Where(x => x.F == 1).Select(x => Pb106(x.B!).First(y => y.F == 1).V).ToList();
+        main.SendRaw(12668, W106((1, 67010), (2, lobby106.FirstOrDefault())));
+        var found106 = main.ReadFor(TimeSpan.FromSeconds(2)).ToList();
+        main.SendRaw(12666, W106((1, 67010), (2, 1090), (3, 10)));
+        var give106 = main.ReadFor(TimeSpan.FromSeconds(2)).ToList();
+        var giveReply = give106.FirstOrDefault(p => p.RawMsgId == 12667);
+        ulong favour106 = giveReply is null ? 0 : Pb106(giveReply.RawIMessageData).FirstOrDefault(x => x.F == 4).V;
+        var rank106 = give106.FirstOrDefault(p => p.RawMsgId == 12676);
+        main.SendRaw(12673, W106((1, 67010), (2, 1090)));
+        var board106 = main.ReadFor(TimeSpan.FromSeconds(2)).FirstOrDefault(p => p.RawMsgId == 12674);
+        Check("regress R-106: anniversary cake: info with today's three lobby cakes, a lobby cake gives 10 cakes, 10 cakes give 200 favour to Lisbeth, rank answered",
+            lobby106.Count == 3 && found106.Any(p => p.RawMsgId == 12669) && found106.Any(p => p.Message is SC_DropCollect)
+                && favour106 == 200 && rank106 is not null && board106 is not null,
+            $"lobby={string.Join(",", lobby106)} found={found106.Count} favour={favour106} rank={rank106 is not null} board={board106?.RawIMessageData.Length}");
+    }
+
+    // R-107 (2026-12-19, official capture) the districts of the guild war (22149) were answered empty and the target reward (22153) was dropped
+    {
+        main.SendRaw(22149, new byte[] { 0x08, 0x93, 0x4E });
+        var get107 = main.ReadFor(TimeSpan.FromSeconds(2)).FirstOrDefault(p => p.RawMsgId == 22150);
+        main.SendRaw(22153, new byte[] { 0x08, 0x93, 0x4E, 0x10, 0xB2, 0xEA, 0x01, 0x1A, 0x02, 0x01, 0x02 });
+        var claim107 = main.ReadFor(TimeSpan.FromSeconds(2)).FirstOrDefault(p => p.RawMsgId == 22154);
+        Check("regress R-107: guild war districts answer with the season and the target claim answers with the area mask",
+            get107 is not null && get107.RawIMessageData.Take(3).SequenceEqual(new byte[] { 0x08, 0x93, 0x4E }) && claim107 is not null && claim107.RawIMessageData.Length > 0,
+            $"get={get107?.RawIMessageData.Length} claim={claim107?.RawIMessageData.Length}");
     }
 
     // R-79: the leadership goes to a manager (CS_ChangeLeader) and back; the activity log names the players

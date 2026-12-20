@@ -41,6 +41,8 @@ namespace Griffin.GameServer
             services.AddScoped<IRawPacketHandler, Services.LobbyOuterInterRawHandler>();
             services.AddScoped<IRawPacketHandler, Services.LobbyGameClientDataRawHandler>();
             services.AddScoped<IRawPacketHandler, Services.ActivityPopupRawHandler>();
+            services.AddScoped<IRawPacketHandler, Services.AnniversaryCakeRawHandler>();
+            services.AddScoped<IRawPacketHandler, Services.GuildWarDistrictRawHandler>();
             services.AddScoped<IFallbackResponder, Services.PreferenceResponder>();
             services.AddScoped<IFallbackResponder, Services.QueryResponder>();
             services.AddScoped<IFallbackResponder, Services.EchoResponder>();

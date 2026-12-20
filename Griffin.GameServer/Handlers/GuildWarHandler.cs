@@ -14,7 +14,7 @@ namespace Griffin.GameServer.Handlers
     /// 3 休整期, 4 征讨期, 5 公示期), the forces of the season (<c>GuildwarForceData</c> column 2 = the group) and the guild's choice of a force,
     /// made by its leader or a manager during the 邀约期. The story read marks are kept per account.
     /// </summary>
-    public sealed class GuildWarHandler(IGuildWarService war, IGuildService guilds, IAccountStateService accountState) : GuildWarHandlerBase
+    public sealed class GuildWarHandler(IGuildWarService war, IGuildService guilds, IAccountStateService accountState, IGuildWarExploreService explore, IRewardService rewards) : GuildWarHandlerBase
     {
         private const string StoryKey = "guildwar.story.v2";
 
@@ -67,6 +67,55 @@ namespace Griffin.GameServer.Handlers
         /// <summary>The world quests of the season (phase 3 of the plan): official answer before the exploration = the plan and an empty progress block.</summary>
         public override void HandleGuildWarWorldQuestV2(CS_GuildWarWorldQuestV2 request, Connection connection) =>
             connection.Send(new SC_GuildWarWorldQuestV2 { EPCCANNLACO = request.EPCCANNLACO != 0 ? request.EPCCANNLACO : war.Plan()?.Id ?? 0, CLPKCCMNKDI = new OGGODLNBKLN() });
+
+        /// <summary>The end of an exploration (R-105): its points and the resources it gathered go to the player.</summary>
+        public override void HandleGuildWarExploreSettleV2(CS_GuildWarExploreSettleV2 request, Connection connection)
+        {
+            if (connection.Account is null)
+                return;
+            uint uid = connection.Account.Uid;
+            uint season = request.EPCCANNLACO != 0 ? request.EPCCANNLACO : war.Plan()?.Id ?? 0;
+            SC_GuildWarExploreSettleV2 reply = explore.Settle(uid, season, request.BPNFDHPFKHB);
+            var push = new List<Google.Protobuf.IMessage>();
+            using (RewardDrops drops = RewardDrops.Begin())
+            {
+                foreach ((uint item, uint count) in reply.Rewards)
+                    if (count > 0)
+                        rewards.Grant(uid, item, (int)count, push);
+                drops.Finish(push);
+            }
+            connection.Send(reply);
+            foreach (Google.Protobuf.IMessage message in push)
+                connection.Send(message);
+        }
+
+        public override void HandleGetGuildWarExploreRecordV2(CS_GetGuildWarExploreRecordV2 request, Connection connection) =>
+            connection.Send(explore.Records(connection.Account?.Uid ?? 0, request.EPCCANNLACO, request.ELEJLKDILCB, request.AreaId));
+
+        /// <summary>The guilds of the server ranked by the exploration points of their members (the official answer: a page of AHAMDEKFMFE and the own guild apart).</summary>
+        public override void HandleGetGuildWarPointRankV2(CS_GetGuildWarPointRankV2 request, Connection connection)
+        {
+            uint uid = connection.Account?.Uid ?? 0;
+            uint season = request.EPCCANNLACO != 0 ? request.EPCCANNLACO : war.Plan()?.Id ?? 0;
+            var ranked = guilds.All()
+                .Select(g => (Guild: g, Points: g.Members.Keys.Sum(m => (long)explore.TotalPoints((uint)m, season))))
+                .OrderByDescending(x => x.Points).ThenBy(x => x.Guild.CreatedAt).ToList();
+            AHAMDEKFMFE Row(int i) => new()
+            {
+                Id = ranked[i].Guild.Id, Name = ranked[i].Guild.Name, Level = ranked[i].Guild.Level, CPAHOGDFLFH = ranked[i].Guild.FlagBg,
+                NDIFIFKGALK = ranked[i].Guild.FlagMark, Point = (ulong)ranked[i].Points, Rank = (uint)i + 1,
+                PBJAABKNKAP = ranked[i].Guild.Leader == 0 ? new BinaryUser() : guilds.Binary(ranked[i].Guild.Leader), OALPNKOAGHO = ranked[i].Guild.Members.ContainsKey(uid),
+            };
+            int start = (int)Math.Max(0, request.CLKNBKDMMNL > 0 ? request.CLKNBKDMMNL - 1 : 0);
+            int count = request.Num == 0 ? 30 : (int)Math.Min(request.Num, 100u);
+            SC_GetGuildWarPointRankV2 reply = new() { EPCCANNLACO = season };
+            for (int i = start; i < Math.Min(ranked.Count, start + count); i++)
+                reply.ODBPJJNLGCH.Add(Row(i));
+            int mine = ranked.FindIndex(x => x.Guild.Members.ContainsKey(uid));
+            if (mine >= 0)
+                reply.LNJJNHKMCAE = Row(mine);
+            connection.Send(reply);
+        }
 
         private StoryState Story(uint uid) => accountState.Get<StoryState>(uid, StoryKey) ?? new StoryState();
     }

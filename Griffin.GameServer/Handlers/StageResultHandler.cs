@@ -28,7 +28,8 @@ namespace Griffin.GameServer.Handlers
         INewbeeQuestService newbee,
         ISystemUnlockService systemUnlocks,
         IGuildBattleService guildBattle,
-        INrtPvpService nrtPvp) : StageResultHandlerBase
+        INrtPvpService nrtPvp,
+        IGuildWarExploreService guildWarExplore) : StageResultHandlerBase
     {
         /// <summary>
         /// Winning the together-battle of an affection event (<c>LoveEventData</c> type 2, levels 5 to 7) completes it: the level rises and the
@@ -193,6 +194,17 @@ namespace Griffin.GameServer.Handlers
             if (pending is { PvpOpponent: not 0 })
             {
                 ResolveNrtPvp(connection, uid, pending, stage, battleResult);
+                return;
+            }
+
+            if (pending?.StartOther is { Length: > 0 } searchOther
+                && TryParseOther(searchOther)?.GuildwarSearch is { HDLCONKPONP: not 0 } search)
+            {
+                // a fight started from the exploration board (R-105): the board update comes before the result, as on the official server
+                foreach (SC_GuildWarExploreOpV2 update in guildWarExplore.ManualResult(uid, search.EPCCANNLACO, search.BHMNCEGODIO, search.HDLCONKPONP, battleResult == BattleResult.Win))
+                    connection.Send(update);
+                connection.Send(new SC_StageResult { StageId = stage.Id, BattleResult = battleResult, StageOther = new StageOther { GuildwarSearch = search } });
+                accountState.Set<StageHandler.PendingStage?>(uid, "stage.pending", null);
                 return;
             }
 
@@ -458,6 +470,12 @@ namespace Griffin.GameServer.Handlers
         }
 
         /// <summary>The end of a guild-battle mission (R-80): its score goes to the member and the guild; the result screen reads it from StageOther.guild.</summary>
+        private static StageOther? TryParseOther(string base64)
+        {
+            try { return StageOther.Parser.ParseFrom(Convert.FromBase64String(base64)); }
+            catch (Exception e) when (e is FormatException or Google.Protobuf.InvalidProtocolBufferException) { return null; }
+        }
+
         private void ResolveGuildBattle(Connection connection, uint uid, StageHandler.PendingStage pending, StageData stage, BattleResult battleResult, StageProgress? stageProgress)
         {
             Loot? start = null;
