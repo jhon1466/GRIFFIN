@@ -736,6 +736,9 @@ if (scenario is "all" or "weapon")
         Check("weapon: level-up to 10 answered", wUp is not null && wUp.Level == 10 && wUp.Id == w0.Id, $"level={wUp?.Level}");
         Check("weapon: analysis blueprints (8301) were charged", wItems is not null && wItems.Items.ContainsKey(8301u) && wItems.Items[8301u] < blueprintsBefore,
             $"before={blueprintsBefore} left={wItems?.Items.GetValueOrDefault(8301u)}");
+        // R-120 (2026-12-20, players) only the experience item is charged: the client shows no gold cost, and charging it refused level-ups
+        Check("weapon R-120: the level-up charges no gold", !wl.Select(p => p.Message).OfType<SC_ResourceUpdate>().Any(),
+            string.Join(",", wl.Select(p => p.Message.GetType().Name)));
 
         main.Send(new CS_GunWeaponLockUnlock { Id = w0.Id });
         var lk = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_GunWeaponLockUnlock>().FirstOrDefault();
@@ -5709,6 +5712,11 @@ if (scenario == "all")
     Check("reconnect: the pulls made on the skin banner survive the next login (Record.Limit)",
         relogin.Select(p => p.Message).OfType<SC_Record>().FirstOrDefault() is { } reloginRecord && reloginRecord.Limit.TryGetValue(221001u, out uint pulls221) && pulls221 >= 10,
         $"limit={string.Join(",", relogin.Select(p => p.Message).OfType<SC_Record>().FirstOrDefault()?.Limit.Select(kv => kv.Key + ":" + kv.Value) ?? [])}");
+if (scenario is "all" or "gachaselect")
+    // R-119 (2026-12-20, players) the rate-up picked on the standard banner comes back at login (Record field 8, banner -> {item, true})
+    Check("reconnect R-119: the unit picked on banner 1001 survives the next login",
+        relogin.Select(p => p.Message).OfType<SC_Record>().FirstOrDefault()?.NJHKLBALAJA.GetValueOrDefault(1001u) is { DetailIdx: 1043, State: true },
+        $"picked={relogin.Select(p => p.Message).OfType<SC_Record>().FirstOrDefault()?.NJHKLBALAJA.GetValueOrDefault(1001u)}");
 var (gunsRe, weaponsRe) = CountOwned(again);
 Console.WriteLine($"       inventory after reconnect: guns {gunsRe}, weapons {weaponsRe}");
 if (scenario is "all" or "dorm")

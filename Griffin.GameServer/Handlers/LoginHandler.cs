@@ -1015,6 +1015,11 @@ namespace Griffin.GameServer.Handlers
                     scRecord.Limit[banner.Id] = (uint)pity.Total;
                 if (banner.SsrTimes > 0)
                     scRecord.Guarantee[banner.Id] = (uint)Math.Max(0, (int)banner.SsrTimes - (pity?.SinceSsr ?? 0));
+                // the rate-up the player picked (CS_GachaSelectUp) travels in Record field 8, banner -> {item, true}, as the official sends it
+                // (capture: 1001 -> 10493): it was saved but never sent, so after a restart the banner showed its default pick again (R-119)
+                uint picked = accountState.Get<uint>(account.Uid, $"gacha.select.{banner.Id}");
+                if (picked != 0)
+                    scRecord.NJHKLBALAJA[banner.Id] = new RecordRoomDetail { DetailIdx = picked, State = true };
             }
 
             // the "0/260" of the standard banner and whether its doll was already picked (GachaOptional)

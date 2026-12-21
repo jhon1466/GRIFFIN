@@ -76,7 +76,9 @@ namespace Griffin.GameServer.Services
 
             rows.TryGetValue((uint)weapon.Level * 100 + rank, out GunWeaponExpData? from);
             long exp = Math.Max(0, (long)TableFields.U(to, 7) - (from is null ? 0 : TableFields.U(from, 7)) - weapon.CurExp);
-            long gold = Math.Max(0, (long)TableFields.U(to, 8) - (from is null ? 0 : TableFields.U(from, 8)));
+            // Only the experience item is charged: the client's level-up screen shows that cost alone (435710/5760) and no gold, so charging the
+            // gold of column 8 refused the level-up with a cost the player could not see (R-120)
+            long gold = 0;
             uint expItem = TableFields.U(to, 10);
 
             Dictionary<uint, int> itemCost = exp > 0 && expItem != 0 ? new() { [expItem] = (int)Math.Min(exp, int.MaxValue) } : new();
