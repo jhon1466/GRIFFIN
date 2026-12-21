@@ -805,7 +805,10 @@ namespace Griffin.GameServer.Handlers
                     // Weapon-specific skins name their weapon; generic ones (e.g. 4133135, 4133235) have no weapon_id and the client
                     // offers them for every weapon of their category. Requiring an exact weapon refused them: the skin looked equipped
                     // in the menu but was never saved.
-                    .FirstOrDefault(candidate => candidate.Id == request.GunId && (candidate.WeaponId == weapon.WeaponId || candidate.WeaponId == 0));
+                    // A skin also fits every weapon of its type (field 12 = GunWeaponData.type): the client offers the DSR-50 skin 3114995
+                    // (type 3) for a VSK-94, and refusing it left the menu showing it equipped while nothing was kept (R-118).
+                    .FirstOrDefault(candidate => candidate.Id == request.GunId
+                        && (candidate.WeaponId == weapon.WeaponId || candidate.WeaponId == 0 || candidate.Type == WeaponType(weapon.WeaponId)));
                 if (skin is null)
                 {
                     connection.Refuse(MsgId.MsgCsReplaceGunWeaponSkin, HNINDAOJCKP.GunConfigNotExist);
@@ -829,6 +832,9 @@ namespace Griffin.GameServer.Handlers
                 connection.Send(new SC_UpdateGunWeaponSkinItem { PGMKLGCFAOF = { [request.GunId] = 1 } });
             }
         }
+
+        private uint WeaponType(uint weaponId) =>
+            tableService.GetTable<GunWeaponData>().FirstOrDefault(row => row.Id == weaponId)?.Type ?? uint.MaxValue;
 
         private void EnsureEquippedWeaponSkinsOwned(uint uid)
         {

@@ -4498,11 +4498,11 @@ if (scenario == "equip")
     Check("equip: a weapon starts without a skin", equipWeapon is not null && equipWeapon.GunId == 0, $"skin={equipWeapon?.GunId}");
     if (equipWeapon is not null)
     {
-        main.Send(new CS_ReplaceGunWeaponSkin { Id = equipWeapon.Id, GunId = 3111593 });
-        Check("equip: replacing the skin is answered with weapon and skin", main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_ReplaceGunWeaponSkin>().Any(r => r.Id == equipWeapon.Id && r.GunId == 3111593));
+        main.Send(new CS_ReplaceGunWeaponSkin { Id = equipWeapon.Id, GunId = 3114444 });
+        Check("equip: replacing the skin is answered with weapon and skin", main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_ReplaceGunWeaponSkin>().Any(r => r.Id == equipWeapon.Id && r.GunId == 3114444));
         main.Send(new CS_GunWeapons());
         var skinned = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_GunWeapons>().SelectMany(m => m.Weapons).FirstOrDefault(w => w.Id == equipWeapon.Id);
-        Check("equip: the chosen skin is kept in the weapon list", skinned?.GunId == 3111593, $"skin={skinned?.GunId}");
+        Check("equip: the chosen skin is kept in the weapon list", skinned?.GunId == 3114444, $"skin={skinned?.GunId}");
         // A-89: the accessory skin of a slot travels in field 2 of the positional mod entries
         main.Send(new CS_ReplaceGunWeaponModSkin { Id = equipWeapon.Id, GunId = 3211001, DPMKGPOCIOK = 2 });
         Check("equip: replacing an accessory skin is answered", main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_ReplaceGunWeaponModSkin>().Any(r => r.Id == equipWeapon.Id && r.GunId == 3211001 && r.DPMKGPOCIOK == 2));
@@ -4511,6 +4511,15 @@ if (scenario == "equip")
         Check("equip: the accessory skin is kept in slot 2 of the weapon", modSkinned is not null && modSkinned.WeaponMods.Count >= 2 && modSkinned.WeaponMods[1].GunId == 3211001, $"mods={modSkinned?.WeaponMods.Count}");
         main.Send(new CS_ReplaceGunWeaponModSkin { Id = equipWeapon.Id, GunId = 0, DPMKGPOCIOK = 2 });
         main.ReadFor(TimeSpan.FromSeconds(1));
+        // R-118 (2026-12-20, players) a skin of another weapon of the same type (3114935 belongs to weapon 10513, type 4 like 1017's OTs-14 11023)
+        // is offered by the client and must be kept; it was refused with GunConfigNotExist and the menu showed it equipped
+        main.Send(new CS_ReplaceGunWeaponSkin { Id = equipWeapon.Id, GunId = 3114935 });
+        var r118 = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).ToList();
+        main.Send(new CS_GunWeapons());
+        var r118Kept = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_GunWeapons>().SelectMany(m => m.Weapons).FirstOrDefault(w => w.Id == equipWeapon.Id);
+        Check("equip R-118: a skin of another weapon of the same type is accepted and kept",
+            r118.OfType<SC_ReplaceGunWeaponSkin>().Any(r => r.GunId == 3114935) && !r118.OfType<SC_ReportError>().Any() && r118Kept?.GunId == 3114935,
+            $"{string.Join(",", r118.Select(m => m is SC_ReportError e ? $"error {e.ErrorNo}" : m.GetType().Name))} kept={r118Kept?.GunId}");
         main.Send(new CS_ReplaceGunWeaponSkin { Id = equipWeapon.Id, GunId = 0 });
         main.ReadFor(TimeSpan.FromSeconds(1));
     }
