@@ -335,16 +335,9 @@ public static class GmAdminExtensions
             if (existing is null)
             {
                 GunEntity gun = GunService.CreateDefault(definition, request.Level, grade: (uint)Math.Clamp(request.Segment ?? 0, 0, 6));
-                guns.AddGun(uid, gun);
-                uint defaultWeaponId = GunService.GetDefaultWeaponId(definition);
-                WeaponEntity? weapon = null;
-                if (defaultWeaponId != 0)
-                {
-                    weapon = GunService.CreateDefaultWeapon(defaultWeaponId, request.GunId);
-                    inventory.Add(uid, weapon);
-                    gun.WeaponId = weapon.Id;
-                    guns.Save();
-                }
+                guns.AddGun(uid, gun); // creates the doll's own weapon too; making another here left two weapons owned by the doll
+                WeaponEntity? weapon = gun.WeaponId == 0 ? null
+                    : inventory.GetPlayerInventory<WeaponEntity>(uid).FirstOrDefault(w => w.Id == gun.WeaponId && w.WeaponId != 0);
 
                 // Same announcements as RewardService.GrantGun: the client must learn the character's own weapon (and its collection
                 // indices) before the character, otherwise the barracks screen looks up a weapon it never received and freezes (A-147).
@@ -580,13 +573,7 @@ public static class GmAdminExtensions
                     foreach (GunData data in tables.GetTable<GunData>().Where(d => d.Id != 0 && !owned.Contains(d.Id)))
                     {
                         GunEntity gun = GunService.CreateDefault(data, request.Maxed ? 60 : 1, grade: request.Maxed ? 6u : 0u);
-                        guns.AddGun(uid, gun);
-                        if (GunService.GetDefaultWeaponId(data) is uint weaponId and not 0)
-                        {
-                            WeaponEntity weapon = GunService.CreateDefaultWeapon(weaponId, data.Id);
-                            inventory.Add(uid, weapon);
-                            gun.WeaponId = weapon.Id;
-                        }
+                        guns.AddGun(uid, gun); // creates the doll's own weapon (a second one was made here before)
                         added++;
                     }
                     if (request.Maxed)

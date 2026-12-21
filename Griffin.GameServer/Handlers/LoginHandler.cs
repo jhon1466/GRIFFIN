@@ -85,6 +85,7 @@ namespace Griffin.GameServer.Handlers
                 }
             }
 
+            gunService.RepairWeaponOwners(account.Uid);
             bool fresh = FreshStartOptions.IsEnabled;
             if (fresh)
             {

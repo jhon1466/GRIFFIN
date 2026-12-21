@@ -62,11 +62,13 @@ namespace Griffin.GameServer.Services
 
             account.Guns.Add(gun);
 
-            uint defaultWeaponId = GetDefaultWeaponId(data);
-            WeaponEntity weapon = CreateDefaultWeapon(defaultWeaponId, gun.GunId);
-            
-            account.Weapons.Add(weapon);
+            uint defaultWeaponId = data is null ? 0 : GetDefaultWeaponId(data);
+            gunRepository.SaveChanges();
+            if (defaultWeaponId == 0)
+                return; // no own weapon in the tables: no empty weapon (id 0) is made for her
 
+            WeaponEntity weapon = CreateDefaultWeapon(defaultWeaponId, gun.GunId);
+            account.Weapons.Add(weapon);
             gunRepository.SaveChanges();
 
             gun.WeaponId = weapon.Id;
@@ -80,8 +82,43 @@ namespace Griffin.GameServer.Services
             if (!account.Guns.Remove(gun))
                 return false;
 
+            // The doll's weapons go back to the bag: left owned by a removed doll, adding the doll again made a second weapon
+            // with the same owner and the weapon list showed the doll on both.
+            foreach (WeaponEntity weapon in account.Weapons.Where(w => w.GunId == gun.GunId))
+                weapon.GunId = 0;
             gunRepository.SaveChanges();
             return true;
+        }
+
+        /// <summary>
+        /// A weapon belongs to a doll only if that doll is owned and carries it (GunEntity.WeaponId). Weapons left pointing to a doll that
+        /// carries another one (from removing and adding a doll again) go back to the bag; a doll's carried weapon is marked as hers.
+        /// </summary>
+        public bool RepairWeaponOwners(uint accountUid)
+        {
+            var account = accountService.GetByUid(accountUid);
+            if (account is null) return false;
+            Dictionary<uint, GunEntity> guns = account.Guns.GroupBy(g => g.GunId).ToDictionary(g => g.Key, g => g.First());
+            bool changed = false;
+            foreach (WeaponEntity weapon in account.Weapons)
+            {
+                if (weapon.GunId != 0 && (!guns.TryGetValue(weapon.GunId, out GunEntity? owner) || owner.WeaponId != weapon.Id))
+                {
+                    weapon.GunId = 0;
+                    changed = true;
+                }
+            }
+            foreach (GunEntity gun in account.Guns)
+            {
+                if (gun.WeaponId != 0 && account.Weapons.FirstOrDefault(w => w.Id == gun.WeaponId) is { } carried && carried.GunId != gun.GunId)
+                {
+                    carried.GunId = gun.GunId;
+                    changed = true;
+                }
+            }
+            if (changed)
+                gunRepository.SaveChanges();
+            return changed;
         }
 
         public static GunEntity CreateDefault(GunData data, int level, uint grade = 6)
@@ -148,6 +185,7 @@ namespace Griffin.GameServer.Services
         GunEntity[] GetPlayerGuns(uint accountUid);
         void AddGun(uint accountUid, GunEntity gun);
         bool RemoveGun(uint accountUid, GunEntity gun);
+        bool RepairWeaponOwners(uint accountUid);
         void AddAllGuns(uint accountUid);
 
         /// <summary>Persists changes made to the tracked <see cref="GunEntity"/> instances (level, class, grade...).</summary>

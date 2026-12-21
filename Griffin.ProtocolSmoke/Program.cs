@@ -2372,6 +2372,23 @@ if (scenario is "all" or "regress")
             $"5=[{string.Join(',', r52Five?.NNIHIEBCAGA ?? [])}] 6=[{string.Join(',', r52Six?.NNIHIEBCAGA ?? [])}]");
     }
 
+    // R-122: removing a doll and adding it again left her old weapon owned by her too, and the weapon list showed the doll on two weapons.
+    if (Environment.GetEnvironmentVariable("GRIFFIN_GM_TOKEN") is { Length: > 0 } r122Token)
+    {
+        httpClient.DefaultRequestHeaders.Remove("X-GM-Token");
+        httpClient.DefaultRequestHeaders.Add("X-GM-Token", r122Token);
+        string u = System.Text.RegularExpressions.Regex.Match(await httpClient.GetStringAsync($"{http}/api/gm/accounts?q={Uri.EscapeDataString(email)}"), @"""uid""\s*:\s*(\d+)").Groups[1].Value;
+        const uint r122Gun = 1017;
+        using var before = JsonDocument.Parse(await httpClient.GetStringAsync($"{http}/api/gm/accounts/{u}"));
+        string beforeList = string.Join(",", before.RootElement.GetProperty("inventory").GetProperty("weapons").EnumerateArray().Where(w => w.GetProperty("gunId").GetUInt32() == r122Gun).Select(w => w.GetProperty("id") + ":" + w.GetProperty("weaponId")));
+        var del = await httpClient.DeleteAsync($"{http}/api/gm/accounts/{u}/characters/{r122Gun}");
+        var add = await httpClient.PostAsJsonAsync($"{http}/api/gm/accounts/{u}/characters", new { gunId = r122Gun, level = 60 });
+        using var detail = JsonDocument.Parse(await httpClient.GetStringAsync($"{http}/api/gm/accounts/{u}"));
+        int owned = detail.RootElement.GetProperty("inventory").GetProperty("weapons").EnumerateArray().Count(w => w.GetProperty("gunId").GetUInt32() == r122Gun);
+        Check("regress R-122: a doll removed and added again carries exactly one weapon",
+            del.IsSuccessStatusCode && add.IsSuccessStatusCode && owned == 1, $"del={(int)del.StatusCode} add={(int)add.StatusCode} weaponsOwnedByDoll={owned} before=[{beforeList}] after=[{string.Join(",", detail.RootElement.GetProperty("inventory").GetProperty("weapons").EnumerateArray().Where(w => w.GetProperty("gunId").GetUInt32() == r122Gun).Select(w => w.GetProperty("id") + ":" + w.GetProperty("weaponId")))}]");
+    }
+
     // R-121: GM love-max lowering a doll from 9 to 8 undoes the vow (a vow mark left at level 8 kept it vowed). Last, since it raises every doll.
     if (Environment.GetEnvironmentVariable("GRIFFIN_GM_TOKEN") is { Length: > 0 } r121Token)
     {
