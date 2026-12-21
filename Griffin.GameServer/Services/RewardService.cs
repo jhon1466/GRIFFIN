@@ -59,6 +59,8 @@ namespace Griffin.GameServer.Services
                 GrantResult result = GrantCore(accountUid, itemId, count, messages);
                 if (result.Granted)
                     pass?.AddLevelUp(accountUid, passLevel, messages);
+                if (result.Granted && itemId is BattlepassService.PassItem68 or BattlepassService.PassItem128 or BattlepassService.RestartPassItem68)
+                    (services.GetService(typeof(IBattlepassService)) as IBattlepassService)?.Upgrade(accountUid, itemId, messages);
                 if (result.Granted && RewardDrops.depth == 1)
                     RewardDrops.current?.Add((itemId, count));
                 return result;

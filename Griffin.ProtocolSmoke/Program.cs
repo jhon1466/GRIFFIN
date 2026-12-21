@@ -2283,6 +2283,19 @@ if (scenario is "all" or "regress")
                 && r62Again.GetProperty("data").GetInt32() == 1 && !r62Push2.OfType<SC_StoreHistoryUp>().Any(),
             $"forged={r62Forged.GetProperty("code")} order={r62Order} confirm={r62Confirm} pushed={string.Join(",", r62Push.Select(m => m.GetType().Name).Distinct())} again={r62Again}");
 
+        // R-116 (2026-12-20, players) the advanced battle pass (航线解锁 ¥68, product diamond9 = goods 7001, item 401) is a real-money goods like
+        // the others: paid on confirm, it must turn the pass advanced (status AdvanceOne) with SC_BattlepassStatusChange; it stayed locked
+        var r116Order = await R62Post("/alipay/create_order_qr", new { product_id = "com.sunborn.SnqxExilium.cn.diamond9", amount = 6800 }, token);
+        string r116Id = r116Order.TryGetProperty("data", out var r116Data) && r116Data.ValueKind == JsonValueKind.Object ? r116Data.GetProperty("order_id").GetString() ?? "" : "";
+        await R62Post("/order/qr_confirm", new { order_id = r116Id }, token);
+        var r116Push = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).ToList();
+        main.Send(new CS_GetBattlepassInfo());
+        var r116Info = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_GetBattlepassInfo>().FirstOrDefault()?.Battlepass;
+        Check("regress R-116: paying the ¥68 battle pass makes it advanced (status change pushed, info AdvanceOne or more)",
+            r116Id.Length > 0 && r116Push.OfType<SC_BattlepassStatusChange>().Any(c => c.Status >= BattlepassType.AdvanceOne)
+                && r116Info?.Status >= BattlepassType.AdvanceOne && r116Push.OfType<SC_StoreBuy>().Any(b => b.GoodsId == 7001),
+            $"order={r116Id.Length > 0} pushed={string.Join(",", r116Push.Select(m => m.GetType().Name).Distinct())} status={r116Info?.Status}");
+
         // R-59 (2026-12-06) CS_SystemUnlockRead (the client marks a newly opened function as seen) had no handler: the fallback answered it
         // with the "system locked" error. It is acknowledged with SC_SystemUnlockRead; the veteran mode opens the guild (PvP 14000 too since R-89).
         main.Send(new CS_SystemUnlockRead { UnlockId = 11001 });

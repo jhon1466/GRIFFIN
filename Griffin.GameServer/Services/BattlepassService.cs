@@ -42,6 +42,9 @@ namespace Griffin.GameServer.Services
 
         void Activate(uint uid, bool advanced);
 
+        /// <summary>The advanced pass delivered by its real-money goods (items 401 / 402 / 405, R-116).</summary>
+        void Upgrade(uint uid, uint item, List<IMessage> messages);
+
         uint LeftRewards(uint uid);
 
         /// <summary>The level reached (the client's level is the number of entries of <c>Battlepass.reward</c>).</summary>
@@ -199,6 +202,8 @@ namespace Griffin.GameServer.Services
 
         /// <summary>One level of the pass ("BP等级"), what the store sells.</summary>
         public const uint LevelItem = 403;
+
+        public const uint PassItem68 = 401, PassItem128 = 402, RestartPassItem68 = 405;
         private const string StateKey = "battlepass";
         private const int DailyCount = 4;
         private const int WeeklyCount = 9;
@@ -303,7 +308,7 @@ namespace Griffin.GameServer.Services
             uint reached = Math.Min(max, exp / per);
             Battlepass pass = new()
             {
-                Status = (BattlepassType)state.Status,
+                Status = (BattlepassType)Math.Max(1u, state.Status),
                 Exp = exp % per,
                 CurrId = SeasonId,
                 LeftRewardNum = LeftNum(uid, state, reached, max),
@@ -328,7 +333,7 @@ namespace Griffin.GameServer.Services
             claimedLevel = 0;
             BattlepassState state = Load(uid);
             uint reached = Level(uid);
-            bool advanced = state.Status != 0;
+            bool advanced = state.Status >= (uint)BattlepassType.AdvanceOne;
             bool any = false;
 
             foreach (IMessage row in tableService.GetTable<BpRewardDescData>().Where(r => TableFields.U(r, 3) == SeasonId).OrderBy(r => TableFields.U(r, 2)))
@@ -373,7 +378,7 @@ namespace Griffin.GameServer.Services
                 return 0;
 
             IMessage? season = Season();
-            IReadOnlyList<(uint Key, uint Value)> reward = season is null ? [] : TableFields.Map(season, state.Status != 0 ? 10 : 9);
+            IReadOnlyList<(uint Key, uint Value)> reward = season is null ? [] : TableFields.Map(season, state.Status >= (uint)BattlepassType.AdvanceOne ? 10 : 9);
             foreach ((uint item, uint count) in reward)
                 rewardService.Grant(uid, item, (int)(count * pending), messages);
 
@@ -418,9 +423,29 @@ namespace Griffin.GameServer.Services
         {
             BattlepassState state = Load(uid);
             state.Started = true;
-            if (advanced)
-                state.Status = 1;
+            if (advanced && state.Status < (uint)BattlepassType.AdvanceOne)
+                state.Status = (uint)BattlepassType.AdvanceOne;
             Save(uid, state);
+        }
+
+        /// <summary>
+        /// The advanced pass bought with money (simulated like every real-money goods, <see cref="StorePayService"/>): the goods deliver the
+        /// item 401 "BP的普通档-68元" (goods 7001, AdvanceOne), 402 "128元" (7002/7005/7008/7009, AdvanceTwo, also the upgrade from 68) or 405
+        /// (the restarted pass, 7006, AdvanceOne). Nothing turned them into the pass, so its advanced row stayed locked (R-116).
+        /// </summary>
+        public void Upgrade(uint uid, uint item, List<IMessage> messages)
+        {
+            BattlepassType tier = item switch { PassItem68 or RestartPassItem68 => BattlepassType.AdvanceOne, PassItem128 => BattlepassType.AdvanceTwo, _ => BattlepassType.None };
+            if (tier == BattlepassType.None)
+                return;
+            BattlepassState state = Load(uid);
+            state.Started = true;
+            if (state.Status < (uint)tier)
+                state.Status = (uint)tier;
+            Save(uid, state);
+            uint reached = Level(uid), max = MaxLevel();
+            messages.Add(new SC_BattlepassStatusChange { Status = (BattlepassType)state.Status, LeftRewardNum = LeftNum(uid, state, reached, max) });
+            Log.Information("Battle pass of account {Uid} is now {Tier} (item {Item}).", uid, (BattlepassType)state.Status, item);
         }
 
         public uint CurrentLevel(uint uid) => Level(uid);
