@@ -907,27 +907,9 @@ namespace Griffin.GameServer.Handlers
                             PPKDIKDPBIG = { },
                             ThemeId = 0,
                             HOCKKBJALMM = { },
-                            JOCPKDIKBPF =
-                            {
-                                [1] = new OBLDJNGKIFA
-                                {
-                                    KHJPJMJHHCK = 0,
-                                    AABKAFBKBCF = { 660736 },
-                                    DLNCGLAONAH = { },
-                                },
-                                [2] = new OBLDJNGKIFA
-                                {
-                                    KHJPJMJHHCK = 1,
-                                    AABKAFBKBCF = { 809472, 1073152, 1452288, 929536 },
-                                    DLNCGLAONAH = { },
-                                },
-                                [3] = new OBLDJNGKIFA
-                                {
-                                    KHJPJMJHHCK = 0,
-                                    AABKAFBKBCF = { 2622906368, 2622658560, 2623308800 },
-                                    DLNCGLAONAH = { },
-                                },
-                            },
+                            // No stickers by default: the walls of the capture carried stickers of that account, which this one does not own, and
+                            // the client counts every placed sticker against the owned ones before saving any wall ("Insuficiente", R-123).
+                            JOCPKDIKBPF = { },
                         },
                         [102] = new AGGNMOGPNDI
                         {

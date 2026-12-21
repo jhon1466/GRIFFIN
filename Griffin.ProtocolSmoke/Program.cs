@@ -2932,7 +2932,11 @@ if (scenario is "all" or "heat")
     var scheme = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_LobbyGetSchemeV2>().FirstOrDefault();
     Check("lobby: the saved layout survives (edited costume + theme) next to the default rooms",
         scheme is not null && scheme.CNLAIIIHBIK.PKDLBOBNCBJ.TryGetValue(102, out var r102) && r102.PPKDIKDPBIG[10202] == 999999
-        && scheme.CNLAIIIHBIK.PKDLBOBNCBJ.TryGetValue(103, out var r103) && r103.ThemeId == 77 && scheme.CNLAIIIHBIK.PKDLBOBNCBJ[101].JOCPKDIKBPF.Count >= 3);
+        && scheme.CNLAIIIHBIK.PKDLBOBNCBJ.TryGetValue(103, out var r103) && r103.ThemeId == 77);
+    // R-123: the default walls carried stickers the account does not own, and the client refused saving any wall ("Insuficiente").
+    Check("regress R-123: the default lobby layout puts no stickers on the walls",
+        scheme is not null && scheme.CNLAIIIHBIK.PKDLBOBNCBJ.TryGetValue(101, out var r101) && r101.JOCPKDIKBPF.Values.All(w => w.AABKAFBKBCF.Count == 0 && w.DLNCGLAONAH.Count == 0),
+        scheme is null ? "no scheme" : $"walls={scheme.CNLAIIIHBIK.PKDLBOBNCBJ.GetValueOrDefault(101u)?.JOCPKDIKBPF.Count}");
 
     main.Send(new CS_DeleteTimeLimitItems { Items = { 176902u, 177603u } });
     var delTime = main.ReadFor(TimeSpan.FromSeconds(2));
