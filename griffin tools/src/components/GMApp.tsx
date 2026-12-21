@@ -116,6 +116,7 @@ export default function GMApp() {
   const [accountDetail, setAccountDetail] = createSignal<Record<string, unknown>>();
   const [commanderLevel, setCommanderLevel] = createSignal('60');
   const [bondLevel, setBondLevel] = createSignal('8');
+  const [coreLevel, setCoreLevel] = createSignal('60');
   const [commands, setCommands] = createSignal<GameCommand[]>([]);
   const [commandText, setCommandText] = createSignal('');
   const [commandResult, setCommandResult] = createSignal('');
@@ -139,7 +140,7 @@ export default function GMApp() {
   const [cleanUid, setCleanUid] = createSignal('');
   const [events, setEvents] = createSignal<GameEvent[]>([]);
   const [slotsUid, setSlotsUid] = createSignal('');
-  const [slotsCharacters, setSlotsCharacters] = createSignal<{ id: number; level: number }[]>([]);
+  const [slotsCharacters, setSlotsCharacters] = createSignal<{ id: number; level: number; coreLevel?: number }[]>([]);
   const [selectedCharacterId, setSelectedCharacterId] = createSignal(0);
   const [slotsLoading, setSlotsLoading] = createSignal(false);
   const [slotsData, setSlotsData] = createSignal<SlotData[]>([]);
@@ -396,13 +397,6 @@ export default function GMApp() {
     } catch (e) { notify(errorMessage(e), true); }
     finally { setBusy(false); }
   }
-  async function raiseBond(gunId?: number) {
-  const account = accountDetail()?.account as Record<string, unknown> | undefined;
-  const uid = Number(account?.uid);
-  if (!Number.isInteger(uid) || uid <= 0) return;
-  if (!window.confirm(t('bondConfirm'))) return;
-  await runAction(`accounts/${uid}/love-max`, { gunId, level: Number(bondLevel()) }, t('bondRaise'));
-}
 
   async function grantItem(event: SubmitEvent) {
     event.preventDefault();
@@ -454,6 +448,30 @@ export default function GMApp() {
     await runAction(`accounts/${uid}/give-all`, { kind, count: kind === 'items' || kind === 'weapons' ? count : undefined, maxed: kind === 'dolls' && giveMaxed() }, t('giveAllDone'));
   }
 
+  async function raiseBond(gunId?: number) {
+    const account = accountDetail()?.account as Record<string, unknown> | undefined;
+    const uid = Number(account?.uid);
+    if (!Number.isInteger(uid) || uid <= 0) return;
+    if (!window.confirm(t('bondConfirm'))) return;
+    await runAction(`accounts/${uid}/love-max`, { gunId, level: Number(bondLevel()) }, t('bondRaise'));
+  }
+
+  async function applyCoreLevel() {
+    const uid = Number(slotsUid());
+    const gunId = selectedCharacterId();
+    const level = Number(coreLevel());
+    if (!Number.isInteger(uid) || uid <= 0) return notify(t('uidInvalid'), true);
+    if (!Number.isInteger(gunId) || gunId <= 0) return notify(t('slotsSelectCharacter'), true);
+    if (!Number.isInteger(level) || level < 1 || level > 60) return notify(t('coreLevelRange'), true);
+    setBusy(true);
+    try {
+      await request('POST', `accounts/${uid}/remoulding/core-level`, { gunId, level });
+      setSlotsCharacters(slotsCharacters().map((c) => (c.id === gunId ? { ...c, coreLevel: level } : c)));
+      notify(t('coreLevelDone'));
+    } catch (e) { notify(errorMessage(e), true); }
+    finally { setBusy(false); }
+  }
+
   async function cleanInventory(event: SubmitEvent) {
     event.preventDefault();
     const uid = Number(cleanUid());
@@ -469,7 +487,7 @@ export default function GMApp() {
     setSlotsLoading(true);
     try {
       const [data, catalog] = await Promise.all([
-        request<{ uid?: number; characters?: { id: number; level: number; slots?: string[] }[] }>('GET', `accounts/${uid}/remoulding/characters`),
+        request<{ uid?: number; characters?: { id: number; level: number; coreLevel?: number; slots?: string[] }[] }>('GET', `accounts/${uid}/remoulding/characters`),
         request<TraitEntry[]>('GET', 'remoulding/traits-catalog').catch(() => slotsCatalog()),
       ]);
       if (Array.isArray(catalog) && catalog.length > 0) setSlotsCatalog(catalog);
@@ -490,8 +508,7 @@ export default function GMApp() {
     return rows.length ? Math.max(...rows.map((c) => c.level)) : 1;
   };
 
-  // static level text for a trait entry: "Lv.3 · 3%" — levels are not editable
-  // (changing one invalidates the core)
+  // static level text for a trait entry: "Lv.3 · 3%" — level comes from the id (group * 100 + level)
   const levelLabel = (t?: { id: number; level: number }): string => {
     if (!t?.id) return 'Lv.0';
     const lv = Math.max(t.level || 1, 1);
@@ -822,12 +839,13 @@ export default function GMApp() {
               <Field label={t('accountUid')}><input class="input-field" inputmode="numeric" placeholder="100001" value={slotsUid()} onInput={(e) => setSlotsUid(e.currentTarget.value)}/></Field>
               <button type="submit" class="primary-button mt-2 w-full" disabled={!connected() || busy() || slotsLoading()}>{slotsLoading() ? <LoaderCircle size={14}/> : <RefreshCw size={14}/>} {t('slotsLoadAccount')}</button>
               <Field label={t('slotsChooseCharacter')}>
-                <select class="input-field" value={selectedCharacterId()} onChange={(e) => setSelectedCharacterId(Number(e.currentTarget.value || '0'))} disabled={slotsCharacters().length === 0}>
+                <select class="input-field" value={selectedCharacterId()} onChange={(e) => { const id = Number(e.currentTarget.value || '0'); setSelectedCharacterId(id); setCoreLevel(String(slotsCharacters().find((c) => c.id === id)?.coreLevel ?? 1)); setSlotsData([]); }} disabled={slotsCharacters().length === 0}>
                   <option value="0">{slotsCharacters().length > 0 ? t('slotsSelectCharacter') : t('slotsNoCharacters')}</option>
                   <For each={slotsCharacters()}>{(c) => { const ch = localCatalog().characters.find((x) => x.id === c.id); return <option key={c.id} value={c.id}>{ch ? catalogName(ch, language()) : 'Character'} #{c.id} (Lv.{c.level})</option>; }}</For>
                 </select>
               </Field>
               <button type="button" class="primary-button mt-2 w-full" disabled={!connected() || busy() || slotsLoading() || selectedCharacterId() === 0} onClick={() => void loadCharacterSlots(Number(slotsUid()), selectedCharacterId())}><RefreshCw size={14}/> {t('slotsLoadChips')}</button>
+              <div class="mt-2 flex items-end gap-2"><Field label={t('coreLevel')}><input class="input-field w-24" type="number" min="1" max="60" value={coreLevel()} onInput={(e) => setCoreLevel(e.currentTarget.value)}/></Field><button type="button" class="primary-button" disabled={!connected() || busy() || selectedCharacterId() === 0} onClick={() => void applyCoreLevel()}>{t('coreLevelApply')}</button></div>
               <div class="mt-4">
                 <div class="mb-3 flex items-center justify-between">
                   <h3 class="card-title">{selectedCharacterId() > 0 ? t('slotsForCharacter', { id: selectedCharacterId() }) : t('slotsSection')}</h3>
@@ -884,6 +902,17 @@ export default function GMApp() {
                                 </div>
                                 <div class="trait-row">
                                   <span class="trait-level">{levelLabel(s.traits[j])}</span>
+                                  <Show when={s.traits[j]?.id}>
+                                    <select class="trait-select w-20" title={t('traitLevel')} disabled={!s.editable}
+                                      onChange={(e) => {
+                                        const id = Number(e.currentTarget.value);
+                                        setSlotsData(slotsData().map((slot) => slot.slot !== s.slot ? slot : { ...slot, traits: slot.traits.map((tr, k) => k === j ? { ...tr, id, level: id % 100 } : tr) }));
+                                      }}>
+                                      <For each={slotsCatalog().filter((c) => Math.floor(c.id / 100) === Math.floor(s.traits[j].id / 100)).sort((a, b) => a.id - b.id)}>{(c) => (
+                                        <option value={c.id} selected={c.id === s.traits[j].id}>{`Lv.${c.id % 100}`}</option>
+                                      )}</For>
+                                    </select>
+                                  </Show>
                                   <span class="trait-name">
                                     {s.traits[j]?.name || (s.traits[j]?.id ? mappedTrait(s.traits[j].id)?.name || `#${s.traits[j].id}` : '')}
                                   </span>
