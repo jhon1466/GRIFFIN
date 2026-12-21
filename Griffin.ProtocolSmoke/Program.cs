@@ -2372,6 +2372,22 @@ if (scenario is "all" or "regress")
             $"5=[{string.Join(',', r52Five?.NNIHIEBCAGA ?? [])}] 6=[{string.Join(',', r52Six?.NNIHIEBCAGA ?? [])}]");
     }
 
+    // R-121: GM love-max lowering a doll from 9 to 8 undoes the vow (a vow mark left at level 8 kept it vowed). Last, since it raises every doll.
+    if (Environment.GetEnvironmentVariable("GRIFFIN_GM_TOKEN") is { Length: > 0 } r121Token)
+    {
+        httpClient.DefaultRequestHeaders.Remove("X-GM-Token");
+        httpClient.DefaultRequestHeaders.Add("X-GM-Token", r121Token);
+        string u = System.Text.RegularExpressions.Regex.Match(await httpClient.GetStringAsync($"{http}/api/gm/accounts?q={Uri.EscapeDataString(email)}"), @"""uid""\s*:\s*(\d+)").Groups[1].Value;
+        var up = await httpClient.PostAsJsonAsync($"{http}/api/gm/accounts/{u}/love-max", new { level = 9 });
+        string afterUp = await httpClient.GetStringAsync($"{http}/api/gm/accounts/{u}");
+        var down = await httpClient.PostAsJsonAsync($"{http}/api/gm/accounts/{u}/love-max", new { level = 8 });
+        string afterDown = await httpClient.GetStringAsync($"{http}/api/gm/accounts/{u}");
+        bool vowedUp = afterUp.Contains("\"vowed\":true"), vowedDown = afterDown.Contains("\"vowed\":true");
+        Check("regress R-121: GM love-max to 9 vows the dolls and lowering to 8 undoes the vow",
+            up.IsSuccessStatusCode && down.IsSuccessStatusCode && vowedUp && !vowedDown && afterDown.Contains("\"loveLevel\":8"),
+            $"up={(int)up.StatusCode} down={(int)down.StatusCode} vowedUp={vowedUp} vowedDown={vowedDown}");
+    }
+
 }
 if (scenario is "all" or "formation")
 {

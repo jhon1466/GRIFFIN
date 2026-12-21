@@ -187,10 +187,11 @@ public static class GmAdminExtensions
             var items = await db.Items.AsNoTracking().Where(i => i.Account.Uid == uid)
                 .OrderBy(i => i.Type).ThenBy(i => i.ItemId)
                 .Select(i => new { i.ItemId, i.Type, i.Count }).ToListAsync();
-            var guns = await db.Guns.AsNoTracking().Where(g => g.Account.Uid == uid)
-                .OrderBy(g => g.GunId)
-                .Select(g => new { g.GunId, g.Level, g.GunClass, g.Energy, g.LoveLevel, g.LoveExp, g.WeaponId, g.CostumeId })
-                .ToListAsync();
+            var guns = (await db.Guns.AsNoTracking().Where(g => g.Account.Uid == uid)
+                .OrderBy(g => g.GunId).ToListAsync())
+                .Select(g => new { g.GunId, g.Level, g.GunClass, g.Energy, g.LoveLevel, g.LoveExp, g.WeaponId, g.CostumeId,
+                    Vowed = g.GunTalentConsume.GetValueOrDefault(LoveHandler.VowTimeKey) != 0 })
+                .ToList();
             var weapons = await db.Weapons.AsNoTracking().Where(w => w.Account.Uid == uid)
                 .OrderBy(w => w.Id).Select(w => new { w.Id, w.WeaponId, w.Level, w.GunId, w.EquippedSkinId })
                 .ToListAsync();
@@ -668,9 +669,12 @@ public static class GmAdminExtensions
                     gun.LoveExp = fullExp;
                     if (targetLevel >= LoveHandler.VowLevel && gun.GunTalentConsume.GetValueOrDefault(LoveHandler.VowTimeKey) == 0)
                         gun.GunTalentConsume[LoveHandler.VowTimeKey] = (uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                    if (targetLevel < LoveHandler.VowLevel)
+                        gun.GunTalentConsume.Remove(LoveHandler.VowTimeKey); // lowered below the vow: the vow is undone (the ring stays paid)
                     if (targetLevel >= LoveHandler.VowLevel)
                         gun.GunTalentConsume[LoveHandler.RingPaidKey] = 1;
-                    gun.GunTalentConsume[LoveService.LevelPaidKey] = levelPaid;
+                    // Levels already paid stay paid when lowering, so raising again by play does not pay them twice.
+                    gun.GunTalentConsume[LoveService.LevelPaidKey] = levelPaid | gun.GunTalentConsume.GetValueOrDefault(LoveService.LevelPaidKey);
                     gun.GunTalentConsume[LoveService.SpecPaidKey] = specPaid;
                     _ = loveBackfill.Claim(uid, gun.GunId); // marks the level-5 projection as served (nothing is granted here)
                 }
