@@ -2296,6 +2296,19 @@ if (scenario is "all" or "regress")
                 && r116Info?.Status >= BattlepassType.AdvanceOne && r116Push.OfType<SC_StoreBuy>().Any(b => b.GoodsId == 7001),
             $"order={r116Id.Length > 0} pushed={string.Join(",", r116Push.Select(m => m.GetType().Name).Distinct())} status={r116Info?.Status}");
 
+        // R-117 (2026-12-20, players) with the advanced pass, 一键领取 (sent as type Base) pays both rows and the levels left to claim count the
+        // advanced row: after buying the pass it read 0 and the client hid the button
+        main.Send(new CS_GetBattlepassInfo());
+        var r117Before = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_GetBattlepassInfo>().FirstOrDefault()?.Battlepass;
+        bool r117Open = r117Before is not null && r117Before.Reward.Any(r => (r.Value & 2) == 0);
+        main.Send(new CS_GetBattlepassReward { Type = BattlepassType.Base, RewardType = BpRewardGetType.GetTypeAll });
+        var r117Claim = main.ReadFor(TimeSpan.FromSeconds(4)).Select(p => p.Message).ToList();
+        var r117After = r117Claim.OfType<SC_GetBattlepassInfo>().LastOrDefault()?.Battlepass;
+        Check("regress R-117: with the advanced pass the levels left count its row and 一键领取 pays it",
+            r117Before is not null && (!r117Open || r117Before.LeftRewardNum > 0) && r117After is not null
+                && r117After.Reward.All(r => r.Value == 3) && (r117After.MaxLevelReward || r117After.LeftRewardNum == 0),
+            $"open={r117Open} leftBefore={r117Before?.LeftRewardNum} after=[{string.Join(",", r117After?.Reward.Values.Distinct() ?? [])}] left={r117After?.LeftRewardNum}");
+
         // R-59 (2026-12-06) CS_SystemUnlockRead (the client marks a newly opened function as seen) had no handler: the fallback answered it
         // with the "system locked" error. It is acknowledged with SC_SystemUnlockRead; the veteran mode opens the guild (PvP 14000 too since R-89).
         main.Send(new CS_SystemUnlockRead { UnlockId = 11001 });

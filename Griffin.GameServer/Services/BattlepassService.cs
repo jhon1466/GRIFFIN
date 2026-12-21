@@ -458,10 +458,16 @@ namespace Griffin.GameServer.Services
         {
             if (level >= max)
                 return LeftRewards(uid);
+            // a level counts while a row the player has is unclaimed: with the advanced pass the advanced row too (bit 2). Only fully unclaimed
+            // levels counted, so after buying the pass it read 0 and the client hid 一键领取 with the advanced rewards waiting (R-117)
+            bool advanced = state.Status >= (uint)BattlepassType.AdvanceOne;
             uint left = 0;
             for (uint l = 1; l <= level; l++)
-                if (state.Claimed.GetValueOrDefault(l) == 0)
+            {
+                uint mask = state.Claimed.GetValueOrDefault(l);
+                if ((mask & 1) == 0 || (advanced && (mask & 2) == 0))
                     left++;
+            }
             return left;
         }
 

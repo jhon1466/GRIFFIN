@@ -73,7 +73,10 @@ namespace Griffin.GameServer.Handlers
             uint claimedLevel = request.RewardLevel;
             bool granted = request.RewardType == BpRewardGetType.GetTypeExtra
                 ? battlepass.ClaimExtra(uid, messages) > 0
-                : battlepass.Claim(uid, request.RewardLevel, request.Type, messages, out claimedLevel,
+                : battlepass.Claim(uid, request.RewardLevel,
+                    // 一键领取 (GetTypeAll) takes both rows the player has; the client sends it as type Base even with the advanced pass, so only
+                    // the free row was paid (R-117)
+                    request.RewardType == BpRewardGetType.GetTypeAll ? BattlepassType.None : request.Type, messages, out claimedLevel,
                     request.OOHCIIFGABF.ToDictionary(p => p.Key, p => (IReadOnlyList<uint>)p.Value.LFBPBCHGCIH.ToList()),
                     request.EDKCBGOCEGB.ToDictionary(p => p.Key, p => (IReadOnlyList<uint>)p.Value.LFBPBCHGCIH.ToList()));
             if (!granted)
@@ -92,7 +95,9 @@ namespace Griffin.GameServer.Handlers
                 LeftRewardNum = battlepass.Build(uid).LeftRewardNum,
                 RewardType = request.RewardType,
             });
-            connection.SendAutoEncrypted(ClaimBatch.Order(messages, FMMNODBGEJC.BattlepassReward, m => m is SC_GetBattlepassReward));
+            // and the whole pass again, so the client marks both rows of every level paid whatever the type of the answer (R-117)
+            messages.Add(new SC_GetBattlepassInfo { Battlepass = battlepass.Build(uid) });
+            connection.SendAutoEncrypted(ClaimBatch.Order(messages, FMMNODBGEJC.BattlepassReward, m => m is SC_GetBattlepassReward or SC_GetBattlepassInfo));
         }
 
         // Adjutant reward pick: the server keeps no adjutant reward pool, so the pick is confirmed and nothing is granted.
