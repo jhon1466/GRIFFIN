@@ -977,8 +977,35 @@ namespace Griffin.GameServer.Handlers
             if (connection.Account is null || accountState.Get<string>(connection.Account.Uid, SchemeKey) is not { } saved)
                 return reply;
 
-            ApplyScheme(reply.CNLAIIIHBIK, AFHDBEJPOHJ.Parser.ParseFrom(Convert.FromBase64String(saved)));
+            AFHDBEJPOHJ stored = AFHDBEJPOHJ.Parser.ParseFrom(Convert.FromBase64String(saved));
+            if (RemoveCapturedStickers(stored))
+                accountState.Set(connection.Account.Uid, SchemeKey, Convert.ToBase64String(stored.ToByteArray()));
+            ApplyScheme(reply.CNLAIIIHBIK, stored);
             return reply;
+        }
+
+        /// <summary>
+        /// Stickers of the captured official account that the default scheme used to place on room 101's walls (R-123). The client sends back the
+        /// whole wall when the player edits the room, so accounts that saved before the fix kept them in their stored scheme and still saw them
+        /// placed. They are removed once from the stored scheme; the player's own stickers stay.
+        /// </summary>
+        private static readonly HashSet<uint> CapturedStickers = [660736, 809472, 1073152, 1452288, 929536, 2622906368, 2622658560, 2623308800];
+
+        private static bool RemoveCapturedStickers(AFHDBEJPOHJ scheme)
+        {
+            bool changed = false;
+            foreach (AGGNMOGPNDI room in scheme.PKDLBOBNCBJ.Values)
+                foreach (OBLDJNGKIFA wall in room.JOCPKDIKBPF.Values)
+                {
+                    List<uint> kept = wall.AABKAFBKBCF.Where(s => !CapturedStickers.Contains(s)).ToList();
+                    if (kept.Count == wall.AABKAFBKBCF.Count)
+                        continue;
+                    wall.AABKAFBKBCF.Clear();
+                    wall.AABKAFBKBCF.AddRange(kept);
+                    changed = true;
+                }
+
+            return changed;
         }
 
         private static void ApplyScheme(AFHDBEJPOHJ target, AFHDBEJPOHJ changes)

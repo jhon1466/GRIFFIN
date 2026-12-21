@@ -2937,6 +2937,16 @@ if (scenario is "all" or "heat")
     Check("regress R-123: the default lobby layout puts no stickers on the walls",
         scheme is not null && scheme.CNLAIIIHBIK.PKDLBOBNCBJ.TryGetValue(101, out var r101) && r101.JOCPKDIKBPF.Values.All(w => w.AABKAFBKBCF.Count == 0 && w.DLNCGLAONAH.Count == 0),
         scheme is null ? "no scheme" : $"walls={scheme.CNLAIIIHBIK.PKDLBOBNCBJ.GetValueOrDefault(101u)?.JOCPKDIKBPF.Count}");
+    // R-124: an account that saved the room before R-123 kept those stickers in its stored layout (the client sends the whole wall back).
+    var oldSave = new AFHDBEJPOHJ();
+    oldSave.PKDLBOBNCBJ[101] = new AGGNMOGPNDI { JOCPKDIKBPF = { [2u] = new OBLDJNGKIFA { KHJPJMJHHCK = 1, AABKAFBKBCF = { 809472u, 1073152u, 12345u } } } };
+    main.Send(new CS_LobbySetSchemeV2 { PNMFJCGGKNC = oldSave });
+    main.ReadFor(TimeSpan.FromSeconds(2));
+    main.Send(new CS_LobbyGetSchemeV2());
+    var cleaned = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_LobbyGetSchemeV2>().FirstOrDefault();
+    var wall2 = cleaned?.CNLAIIIHBIK.PKDLBOBNCBJ.GetValueOrDefault(101u)?.JOCPKDIKBPF.GetValueOrDefault(2u);
+    Check("regress R-124: a stored layout loses the captured account's stickers and keeps the player's own",
+        wall2 is not null && wall2.AABKAFBKBCF.SequenceEqual(new[] { 12345u }), wall2 is null ? "no wall" : string.Join(",", wall2.AABKAFBKBCF));
 
     main.Send(new CS_DeleteTimeLimitItems { Items = { 176902u, 177603u } });
     var delTime = main.ReadFor(TimeSpan.FromSeconds(2));
