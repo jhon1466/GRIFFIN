@@ -187,11 +187,10 @@ public static class GmAdminExtensions
             var items = await db.Items.AsNoTracking().Where(i => i.Account.Uid == uid)
                 .OrderBy(i => i.Type).ThenBy(i => i.ItemId)
                 .Select(i => new { i.ItemId, i.Type, i.Count }).ToListAsync();
-            var guns = (await db.Guns.AsNoTracking().Where(g => g.Account.Uid == uid)
-                .OrderBy(g => g.GunId).ToListAsync())
-                .Select(g => new { g.GunId, g.Level, g.GunClass, g.Energy, g.LoveLevel, g.LoveExp, g.WeaponId, g.CostumeId,
-                    Vowed = g.GunTalentConsume.GetValueOrDefault(LoveHandler.VowTimeKey) != 0 })
-                .ToList();
+            var guns = await db.Guns.AsNoTracking().Where(g => g.Account.Uid == uid)
+                .OrderBy(g => g.GunId)
+                .Select(g => new { g.GunId, g.Level, g.GunClass, g.Energy, g.LoveLevel, g.LoveExp, g.WeaponId, g.CostumeId })
+                .ToListAsync();
             var weapons = await db.Weapons.AsNoTracking().Where(w => w.Account.Uid == uid)
                 .OrderBy(w => w.Id).Select(w => new { w.Id, w.WeaponId, w.Level, w.GunId, w.EquippedSkinId })
                 .ToListAsync();
@@ -656,12 +655,9 @@ public static class GmAdminExtensions
                     gun.LoveExp = fullExp;
                     if (targetLevel >= LoveHandler.VowLevel && gun.GunTalentConsume.GetValueOrDefault(LoveHandler.VowTimeKey) == 0)
                         gun.GunTalentConsume[LoveHandler.VowTimeKey] = (uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-                    if (targetLevel < LoveHandler.VowLevel)
-                        gun.GunTalentConsume.Remove(LoveHandler.VowTimeKey); // lowered below the vow: the vow is undone (the ring stays paid)
                     if (targetLevel >= LoveHandler.VowLevel)
                         gun.GunTalentConsume[LoveHandler.RingPaidKey] = 1;
-                    // Levels already paid stay paid when lowering, so raising again by play does not pay them twice.
-                    gun.GunTalentConsume[LoveService.LevelPaidKey] = levelPaid | gun.GunTalentConsume.GetValueOrDefault(LoveService.LevelPaidKey);
+                    gun.GunTalentConsume[LoveService.LevelPaidKey] = levelPaid;
                     gun.GunTalentConsume[LoveService.SpecPaidKey] = specPaid;
                     _ = loveBackfill.Claim(uid, gun.GunId); // marks the level-5 projection as served (nothing is granted here)
                 }
@@ -838,6 +834,7 @@ public static class GmAdminExtensions
                 {
                     id = g.GunId,
                     level = g.Level,
+                    coreLevel = RemouldingCores.LevelOf(g),
                     slots = RemouldingPlugins.SlotsOf(accountState, uid, g.GunId).Select(s => s.ToString()).ToArray(),
                 });
             return Results.Ok(new { uid, characters });
@@ -897,6 +894,33 @@ public static class GmAdminExtensions
                 };
             });
             return Results.Ok(plugins);
+        });
+
+        api.MapPost("/accounts/{uid}/remoulding/core-level", async (uint uid, RemouldingCoreLevelRequest request, GriffinDbContext db,
+            IGunService guns, IGunListService gunList, ConnectionManager connections, ILoggerFactory loggerFactory) =>
+        {
+            if (!await db.Accounts.AnyAsync(a => a.Uid == uid)) return Results.NotFound(new { error = "No existe esa cuenta." });
+            if (request.Level < 1 || request.Level > RemouldingCores.MaxLevel)
+                return Results.BadRequest(new { error = $"El nivel debe estar entre 1 y {RemouldingCores.MaxLevel}." });
+
+            lock (AccountLock.For(uid))
+            {
+                var gun = guns.GetPlayerGuns(uid).FirstOrDefault(g => g.GunId == request.GunId);
+                if (gun is null || !RemouldingPlugins.HasCore(gun))
+                    return Results.NotFound(new { error = "Ese personaje no tiene núcleo." });
+                RemouldingCores.SetLevel(gun, request.Level);
+                guns.Save();
+            }
+
+            Connection? connection = connections.Connections.FirstOrDefault(c => c.Account?.Uid == uid);
+            if (connection is not null)
+            {
+                try { connection.SendAutoEncrypted(gunList.Build(uid)); }
+                catch (Exception ex) { loggerFactory.CreateLogger("GmAdmin").LogWarning(ex, "Could not push the core level to account {Uid}.", uid); }
+            }
+
+            await AuditAsync(app, uid, "remoulding.core_level", new { gunId = request.GunId, level = request.Level });
+            return Results.Ok(new { uid, gunId = request.GunId, coreLevel = request.Level });
         });
 
         api.MapPost("/accounts/{uid}/remoulding/traits", async (uint uid, RemouldingTraitsRequest request, GriffinDbContext db, ITableService tables, IAccountStateService accountState, ConnectionManager connections, ILoggerFactory loggerFactory) =>
@@ -1274,6 +1298,7 @@ public static class GmAdminExtensions
     public sealed record GrantItemRequest(uint ItemId, int Count);
     public sealed record ResetPasswordRequest(string? Password);
     public sealed record CharacterRequest(uint GunId, int Level = 1, int? Segment = null);
+    public sealed record RemouldingCoreLevelRequest(uint GunId, uint Level);
     public sealed record RemouldingTraitsRequest(string PluginId, List<uint> Traits);
     public sealed record GrantWeaponRequest(uint WeaponId, int Count = 1);
     public sealed record GrantCostumeRequest(uint CostumeId);
