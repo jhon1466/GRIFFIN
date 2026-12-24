@@ -291,22 +291,33 @@ namespace Griffin.GameServer.Handlers
             if (LimitOf(good) > 0 && bought + quantity > LimitOf(good))
                 return Reply(MANKAOBLPBJ.Types.Code.LimitAgain);
 
-            bool paidWithResource = good.PriceType != 0
-                && tableService.GetTable<ItemData>().Any(i => i.Id == good.PriceType && i.Type == ResourceService.ResourceItemType);
+            // A goods can have two prices and the player picks one: columns 4 and 5 (currency, amount) or columns 9 and 10 (R-126: the furniture and
+            // decoration of the crew deck cost 1610000 or credits, 280 goods; paying with the second one was always refused with PriceAgain).
+            // Do not silently charge a table-defined currency when the request names another one.
+            uint priceType = good.PriceType;
+            double price = good.Price;
+            if (request.PriceType != priceType)
+            {
+                uint secondType = TableFields.U(good, 9);
+                if (secondType == 0 || request.PriceType != secondType)
+                    return Reply(MANKAOBLPBJ.Types.Code.PriceAgain);
+                priceType = secondType;
+                price = TableFields.Double(good, 10);
+                if (price <= 0)
+                    return Reply(MANKAOBLPBJ.Types.Code.PriceAgain);
+            }
+
+            bool paidWithResource = priceType != 0
+                && tableService.GetTable<ItemData>().Any(i => i.Id == priceType && i.Type == ResourceService.ResourceItemType);
             // event shops price their goods in an ordinary item (the event currency, e.g. 179201) that the player holds in the bag
-            bool paidWithItem = !paidWithResource && good.PriceType != 0
-                && tableService.GetTable<ItemData>().Any(i => i.Id == good.PriceType);
+            bool paidWithItem = !paidWithResource && priceType != 0
+                && tableService.GetTable<ItemData>().Any(i => i.Id == priceType);
             if (!paidWithResource && !paidWithItem)
             {
                 Log.Warning("Store: goods {GoodsId} is paid with real money or an untracked currency (price type {PriceType}); not supported.",
-                    good.Id, good.PriceType);
+                    good.Id, priceType);
                 return Reply(MANKAOBLPBJ.Types.Code.CostError);
             }
-
-            // PriceType is sent back to the client and must agree with the catalog row.
-            // Do not silently charge a table-defined currency when the request names another one.
-            if (request.PriceType != good.PriceType)
-                return Reply(MANKAOBLPBJ.Types.Code.PriceAgain);
 
             string[] rewardParts = (good.Reward ?? string.Empty)
                 .Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
@@ -326,14 +337,14 @@ namespace Griffin.GameServer.Handlers
             }
 
             // the client sends the unit price it shows (field 7): a discounted goods costs that, never more than the catalog price
-            long unitPrice = (long)Math.Ceiling(good.Price);
+            long unitPrice = (long)Math.Ceiling(price);
             if (request.CBGAEKOCDOL > 0 && request.CBGAEKOCDOL < unitPrice)
                 unitPrice = request.CBGAEKOCDOL;
             long totalPrice = unitPrice * quantity;
             if (totalPrice > int.MaxValue)
                 return Reply(MANKAOBLPBJ.Types.Code.CostError);
             Dictionary<uint, int> cost;
-            if (good.PriceType == 11)
+            if (priceType == 11)
             {
                 // PriceType 11 (free Credit Token) accepts free (11) first and falls back to paid (10), matching the combined UI balance.
                 int useFree = Math.Min(resourceService.GetBalance(uid, 11), (int)totalPrice);
@@ -345,7 +356,7 @@ namespace Griffin.GameServer.Handlers
             }
             else
             {
-                cost = new() { [good.PriceType] = (int)totalPrice };
+                cost = new() { [priceType] = (int)totalPrice };
             }
             IMessage spent;
             if (paidWithItem)
@@ -367,7 +378,7 @@ namespace Griffin.GameServer.Handlers
             {
                 // nothing could be delivered: give the money back instead of charging for nothing
                 if (paidWithItem)
-                    rewardService.Grant(uid, good.PriceType, cost[good.PriceType], []);
+                    rewardService.Grant(uid, priceType, cost[priceType], []);
                 else
                     resourceService.Add(uid, cost);
                 Log.Warning("Store: goods {GoodsId} could not be delivered; refunded.", good.Id);

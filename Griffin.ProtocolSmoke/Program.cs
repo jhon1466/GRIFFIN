@@ -291,6 +291,14 @@ if (scenario is "all" or "store")
     Check("store: reward item 45 delivered (+1)", Latest(45) == bal45 + 1, $"item45 {bal45} -> {Latest(45)}");
     known45 = Latest(45);
 
+    // R-126 (2026-12-23, player): the crew deck furniture has a second price (columns 9 and 10: 280 credits instead of 700 of 1610000) and paying
+    // with it was refused with PriceAgain. The furniture stays in the bag, where the client looks for it.
+    main.Send(new CS_StoreBuy { GoodsId = 106103, Hope = 1, PriceType = 10, CBGAEKOCDOL = 280 });
+    var r126 = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).ToList();
+    Check("regress R-126: furniture is bought with its second price and delivered to the bag", r126.OfType<SC_StoreBuy>().FirstOrDefault() is { Code: 0 }
+        && r126.OfType<SC_ResourceUpdate>().Any(u => u.ResourceEx.ContainsKey(10)) && r126.OfType<SC_Items>().Any(i => i.Items.ContainsKey(1620115)),
+        $"code={r126.OfType<SC_StoreBuy>().FirstOrDefault()?.Code}");
+
     // Stamina purchase (the "+" of the top bar): goods 3006 pays gems and gives 101:60, which lives in its own stamina balance, not in resource_ex.
     int staminaBefore = loginResource is not null && loginResource.Res.StaminaTypeResource.TryGetValue(101, out var staminaLogin) ? staminaLogin.Value : -1;
     main.Send(new CS_StoreBuy { GoodsId = 3006, PriceType = 1 });
