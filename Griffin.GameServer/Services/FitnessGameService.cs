@@ -10,12 +10,16 @@ namespace Griffin.GameServer.Services
     /// <summary>
     /// 燃力运动 (lobby game type 2, client 4.0.5171), from the official capture of 2026-12-19 (R-100). The lobby game messages carry it in field 3
     /// (the protos of the server only knew the 擂台 field 2). Start, finish and client data are echoed like the official server; the info is
-    /// <c>{1: [{1: activity, 2: {4: client values, 5: map helena -> {}, 6: map challenge -> {1: best score}, 7: map, 9: challenges seen}}]}</c>.
+    /// <c>{1: [{1: activity, 2: {3: map broadcast -> {1: score}, 4: client values, 5: map helena -> {1: map slot -> {1: training level, 2: result},
+    /// 2: map challenge won -> {}}, 6: map challenge -> {1: best score}, 7: map sport -> helena, 8/9/10: helenas/challenges/broadcasts seen}}]}</c>
+    /// (field meanings read from the client code, R-125: a challenge only counts as completed, and unlocks the next, when it is in the map 5.2).
+    /// The header of start and finish is <c>{1: activity, 2: level, 3: game type, 4: {1: helena, 2: slot} (training), 5: {1: helena} (challenge)}</c>;
+    /// the finish adds the result in 5 (broadcast), 6 (challenge) or 7 (training). Lobby game results: 1 win, 2 lose; training: 0 lose, 1 win, 2 great.
     /// The tasks are FitnessgameTaskData (1 id, 2 activity, 5 reward {1 item, 2 count}, 6 condition class, 7 amount), common quest type
-    /// FitnessGame 82 and player counter system 99 like the official server. Class 4804: attempt (even rows) or win (odd rows) of each challenge of
-    /// the activity in table order (the official counter args are [4804, challenge]); 4807: challenges of one sport won (sports 1..3 in row order).
-    /// ASSUMPTION: the finish result 1 is a win (the capture shows a result 2 that did not finish the win task). ASSUMPTION (same policy as the event
-    /// tasks): the classes the server cannot observe (training, broadcast) count as done.
+    /// FitnessGame 82 and player counter system 99 like the official server. Class 4803: different broadcasts seen; 4804: attempt (even rows) or win
+    /// (odd rows) of each challenge of the activity in table order (the official counter args are [4804, challenge]); 4805: training of each helena
+    /// in table order; 4806: items triggered in broadcasts; 4807: challenges of one sport won by the same helena (sports 1..3 in row order).
+    /// ASSUMPTION: a training also puts the helena on that sport (field 7); the capture only shows it for a challenge.
     /// </summary>
     public interface IFitnessGameService : IGameService
     {
@@ -27,6 +31,9 @@ namespace Griffin.GameServer.Services
         void OnStart(uint uid, byte[] start);
 
         void OnClientData(uint uid, byte[] payload);
+
+        /// <summary>Clears training slots of a helena; returns the helena update that answers the request.</summary>
+        byte[] ResetTraining(uint uid, byte[] payload);
 
         CommonQuestCounters Counters(uint uid);
 
@@ -41,13 +48,33 @@ namespace Griffin.GameServer.Services
         public const ushort HalenaUpdate = 29711;
         private const string Key = "lobby.fitness.v1";
 
+        private const uint GameNormal = 0, GameBroadcast = 1, GameTraining = 2, GameChallenge = 3;
+
+        public sealed class TrainingSlot
+        {
+            public uint Level { get; set; }
+            public uint Result { get; set; }
+        }
+
+        public sealed class HelenaState
+        {
+            public Dictionary<uint, TrainingSlot> Training { get; set; } = [];
+            public HashSet<uint> Won { get; set; } = [];
+            /// <summary>Trained at least once; a reset does not undo the task.</summary>
+            public bool Trained { get; set; }
+        }
+
         public sealed class ActivityState
         {
             public List<uint> ClientValues { get; set; } = [];
+            public List<uint> SeenHelenas { get; set; } = [];
             public List<uint> Seen { get; set; } = [];
-            public HashSet<uint> Helena { get; set; } = [];
+            public List<uint> SeenBroadcasts { get; set; } = [];
+            public Dictionary<uint, HelenaState> Helenas { get; set; } = [];
             public Dictionary<uint, uint> Best { get; set; } = [];
-            public Dictionary<uint, uint> Flags { get; set; } = [];
+            public Dictionary<uint, uint> Broadcasts { get; set; } = [];
+            public Dictionary<uint, uint> Sports { get; set; } = [];
+            public uint ItemsTriggered { get; set; }
         }
 
         public sealed class State
@@ -70,7 +97,24 @@ namespace Griffin.GameServer.Services
         private static IEnumerable<uint> OpenActivities() =>
             RawTables.Rows("FitnessgameChallengeData").Select(r => (uint)r.U(2)).Where(a => a != 0).Distinct().OrderBy(a => a);
 
-        private State Load(uint uid) => accountState.Get<State>(uid, Key) ?? new State();
+        private static List<uint> HelenaIds(uint activity) =>
+            RawTables.Rows("FitnessHelenaData").Where(r => r.U(2) == activity).Select(r => (uint)r.U(1)).OrderBy(id => id).ToList();
+
+        private static uint SportOf(string table, uint level) => (uint)(RawTables.Rows(table).FirstOrDefault(r => r.U(1) == level)?.U(6) ?? 0);
+
+        /// <summary>The state; challenges won before R-125 were stored without their helena and are given to the first one, the client's default.</summary>
+        private State Load(uint uid)
+        {
+            State state = accountState.Get<State>(uid, Key) ?? new State();
+            foreach (uint activity in OpenActivities())
+            {
+                List<uint> lost = Challenges(activity).Select(c => (uint)c.U(1)).Where(c => state.Wins.GetValueOrDefault(c) > 0
+                    && state.Activities.GetValueOrDefault(activity)?.Helenas.Values.Any(h => h.Won.Contains(c)) != true).ToList();
+                if (lost.Count > 0 && HelenaIds(activity) is [uint first, ..])
+                    HelenaOf(For(state, activity), first).Won.UnionWith(lost);
+            }
+            return state;
+        }
 
         private void Save(uint uid, State state) => accountState.Set(uid, Key, state);
 
@@ -82,22 +126,45 @@ namespace Griffin.GameServer.Services
             {
                 ActivityState a = state.Activities.GetValueOrDefault(activity) ?? new ActivityState();
                 PbW body = new();
+                foreach ((uint broadcast, uint score) in a.Broadcasts.OrderBy(p => p.Key))
+                    body.M(3, new PbW().V(1, broadcast).M(2, new PbW().V(1, score)));
                 if (a.ClientValues.Count > 0)
                     body.Packed(4, a.ClientValues.Select(v => (ulong)v));
-                foreach (uint helena in a.Helena.OrderBy(h => h))
-                    body.M(5, new PbW().V(1, helena).B(2, []));
+                foreach ((uint helena, HelenaState h) in a.Helenas.OrderBy(p => p.Key))
+                    body.M(5, new PbW().V(1, helena).M(2, HelenaBody(h)));
                 foreach ((uint challenge, uint best) in a.Best.OrderBy(p => p.Key))
                     body.M(6, new PbW().V(1, challenge).M(2, new PbW().V(1, best)));
-                foreach ((uint k, uint v) in a.Flags.OrderBy(p => p.Key))
-                    body.M(7, new PbW().V(1, k).V(2, v));
-                if (a.Seen.Count > 0)
-                    body.Packed(9, a.Seen.Select(v => (ulong)v));
+                foreach ((uint sport, uint helena) in a.Sports.OrderBy(p => p.Key))
+                    body.M(7, new PbW().V(1, sport).V(2, helena));
+                foreach ((int field, List<uint> seen) in new[] { (8, a.SeenHelenas), (9, a.Seen), (10, a.SeenBroadcasts) })
+                    if (seen.Count > 0)
+                        body.Packed(field, seen.Select(v => (ulong)v));
                 root.M(1, new PbW().V(1, activity).M(2, body));
             }
             return root.ToArray();
         }
 
-        private ActivityState For(State state, uint activity)
+        private static PbW HelenaBody(HelenaState h)
+        {
+            PbW body = new();
+            foreach ((uint slot, TrainingSlot t) in h.Training.OrderBy(p => p.Key))
+                body.M(1, new PbW().V(1, slot).M(2, new PbW().V(1, t.Level).V(2, t.Result)));
+            foreach (uint challenge in h.Won.OrderBy(c => c))
+                body.M(2, new PbW().V(1, challenge).B(2, []));
+            return body;
+        }
+
+        private static byte[] Update(uint activity, uint helena, HelenaState h) =>
+            new PbW().V(1, activity).V(2, helena).M(3, HelenaBody(h)).ToArray();
+
+        private static HelenaState HelenaOf(ActivityState a, uint helena)
+        {
+            if (!a.Helenas.TryGetValue(helena, out HelenaState? h))
+                a.Helenas[helena] = h = new HelenaState();
+            return h;
+        }
+
+        private static ActivityState For(State state, uint activity)
         {
             if (!state.Activities.TryGetValue(activity, out ActivityState? a))
                 state.Activities[activity] = a = new ActivityState();
@@ -111,9 +178,15 @@ namespace Griffin.GameServer.Services
             {
                 State state = Load(uid);
                 ActivityState a = For(state, (uint)msg.U(1));
-                // ASSUMPTION: field 7 of the info is the start option the client sent in field 5 (the official info shows {1: 1} after a start with {1: 1})
-                if (msg.Msg(5) is { } option && option.U(1) != 0)
-                    a.Flags[(uint)option.U(1)] = 1;
+                // the official info shows {sport 1: helena 1} after starting challenge 20101 (sport 1) with helena 1
+                (uint helena, uint sport) = (uint)msg.U(3) switch
+                {
+                    GameTraining => ((uint)(msg.Msg(4)?.U(1) ?? 0), SportOf("FitnessgameLevelData", (uint)msg.U(2))),
+                    GameChallenge => ((uint)(msg.Msg(5)?.U(1) ?? 0), SportOf("FitnessgameChallengeData", (uint)msg.U(2))),
+                    _ => (0u, 0u),
+                };
+                if (helena != 0 && sport != 0)
+                    a.Sports[sport] = helena;
                 Save(uid, state);
             }
         }
@@ -131,8 +204,28 @@ namespace Griffin.GameServer.Services
                         a.ClientValues.Add((uint)value.U(2));
                 }
                 if (msg.Msg(3) is { } seen && seen.U(1) != 0)
-                    For(state, (uint)seen.U(1)).Seen = seen.Nums(3).Select(v => (uint)v).ToList();
+                {
+                    ActivityState a = For(state, (uint)seen.U(1));
+                    a.SeenHelenas = a.SeenHelenas.Union(seen.Nums(2).Select(v => (uint)v)).ToList();
+                    a.Seen = a.Seen.Union(seen.Nums(3).Select(v => (uint)v)).ToList();
+                    a.SeenBroadcasts = a.SeenBroadcasts.Union(seen.Nums(4).Select(v => (uint)v)).ToList();
+                }
                 Save(uid, state);
+            }
+        }
+
+        public byte[] ResetTraining(uint uid, byte[] payload)
+        {
+            PbMsg msg = PbMsg.Parse(payload);
+            uint activity = (uint)msg.U(1), helena = (uint)msg.U(2);
+            lock (AccountLock.For(uid))
+            {
+                State state = Load(uid);
+                HelenaState h = HelenaOf(For(state, activity), helena);
+                foreach (ulong slot in msg.Nums(3))
+                    h.Training.Remove((uint)slot);
+                Save(uid, state);
+                return Update(activity, helena, h);
             }
         }
 
@@ -140,29 +233,51 @@ namespace Griffin.GameServer.Services
         {
             PbMsg msg = PbMsg.Parse(finish);
             PbMsg? start = msg.Msg(1);
-            PbMsg? result = msg.Msg(6);
             if (start is null)
                 return [];
-            uint activity = (uint)start.U(1), challenge = (uint)start.U(2);
-            uint score = (uint)(result?.U(1) ?? 0);
-            bool win = result?.U(2) == 1;
+            uint activity = (uint)start.U(1), level = (uint)start.U(2), game = (uint)start.U(3);
             Dictionary<uint, uint> before, after;
             lock (AccountLock.For(uid))
             {
                 State state = Load(uid);
                 before = Progress(state);
                 ActivityState a = For(state, activity);
-                a.Best[challenge] = Math.Max(a.Best.GetValueOrDefault(challenge), score);
-                a.Helena.Add(1);
-                state.Tries[challenge] = state.Tries.GetValueOrDefault(challenge) + 1;
-                if (win)
-                    state.Wins[challenge] = state.Wins.GetValueOrDefault(challenge) + 1;
+                PbMsg? result = msg.Msg(game switch { GameNormal => 4, GameBroadcast => 5, GameTraining => 7, _ => 6 });
+                uint score = (uint)(result?.U(1) ?? 0), outcome = (uint)(result?.U(2) ?? 0);
+                uint helena = 0;
+                switch (game)
+                {
+                    case GameBroadcast:
+                        // the client marks a broadcast as completed whatever its result
+                        a.Broadcasts[level] = Math.Max(a.Broadcasts.GetValueOrDefault(level), score);
+                        // 3: {1: map item -> {1: failed, 2: triggered}}
+                        a.ItemsTriggered += (uint)(result?.Msg(3)?.Msgs(1).Sum(e => (long)(e.Msg(2)?.U(2) ?? 0)) ?? 0);
+                        break;
+                    case GameTraining when start.Msg(4) is { } training && training.U(1) != 0:
+                        helena = (uint)training.U(1);
+                        HelenaState trained = HelenaOf(a, helena);
+                        trained.Training[(uint)training.U(2)] = new TrainingSlot { Level = level, Result = outcome };
+                        trained.Trained = true;
+                        break;
+                    case GameChallenge:
+                        helena = (uint)(start.Msg(5)?.U(1) ?? 0);
+                        a.Best[level] = Math.Max(a.Best.GetValueOrDefault(level), score);
+                        state.Tries[level] = state.Tries.GetValueOrDefault(level) + 1;
+                        if (outcome == 1)
+                        {
+                            state.Wins[level] = state.Wins.GetValueOrDefault(level) + 1;
+                            if (helena != 0)
+                                HelenaOf(a, helena).Won.Add(level);
+                        }
+                        break;
+                }
+                if (helena != 0)
+                    raw.Add((HalenaUpdate, Update(activity, helena, HelenaOf(a, helena))));
                 Save(uid, state);
                 after = Progress(state);
-                Log.Information("Fitness game {Challenge} of account {Uid}: score {Score}, win {Win}.", challenge, uid, score, win);
+                Log.Information("Fitness game {Level} (type {Game}, helena {Helena}) of account {Uid}: score {Score}, result {Result}.", level, game, helena, uid, score, outcome);
             }
 
-            raw.Add((HalenaUpdate, new PbW().V(1, activity).V(2, 1).B(3, []).ToArray()));
             List<uint> changed = after.Where(p => before.GetValueOrDefault(p.Key) != p.Value).Select(p => p.Key).ToList();
             List<IMessage> messages = [];
             if (changed.Count == 0)
@@ -183,6 +298,9 @@ namespace Griffin.GameServer.Services
             foreach (IGrouping<uint, Task> group in Tasks().GroupBy(t => t.Activity))
             {
                 List<PbMsg> challenges = Challenges(group.Key);
+                ActivityState a = state.Activities.GetValueOrDefault(group.Key) ?? new ActivityState();
+                List<uint> helenas = HelenaIds(group.Key);
+                List<Task> trainings = group.Where(t => t.Class == 4805).OrderBy(t => t.Id).ToList();
                 List<Task> attempts = group.Where(t => t.Class == 4804).OrderBy(t => t.Id).ToList();
                 List<Task> sports = group.Where(t => t.Class == 4807).OrderBy(t => t.Id).ToList();
                 foreach (Task task in group)
@@ -197,12 +315,19 @@ namespace Griffin.GameServer.Services
                     else if (task.Class == 4807)
                     {
                         ulong sport = (ulong)sports.IndexOf(task) + 1;
-                        value = (uint)challenges.Count(c => c.U(6) == sport && state.Wins.GetValueOrDefault((uint)c.U(1)) > 0);
+                        value = (uint)a.Helenas.Values.Select(h => challenges.Count(c => c.U(6) == sport && h.Won.Contains((uint)c.U(1)))).DefaultIfEmpty(0).Max();
                     }
-                    else if (group.Key is 101)
-                        value = 0; // the old 擂台 activity (closed)
+                    else if (task.Class == 4803)
+                        value = (uint)a.Broadcasts.Count;
+                    else if (task.Class == 4805)
+                    {
+                        int index = trainings.IndexOf(task);
+                        value = index < helenas.Count && a.Helenas.GetValueOrDefault(helenas[index])?.Trained == true ? 1u : 0;
+                    }
+                    else if (task.Class == 4806)
+                        value = a.ItemsTriggered;
                     else
-                        value = task.Need;
+                        value = 0; // 4801/4802: the old 擂台 activity (closed)
                     progress[task.Id] = Math.Min(task.Need, value);
                 }
             }
@@ -258,6 +383,18 @@ namespace Griffin.GameServer.Services
                     Save(uid, state);
             }
             return claimed;
+        }
+    }
+
+    /// <summary>29710 LobbyFitnessHalenaTrainingReset {1: activity, 2: helena, 3: slots}: answered with the helena update 29711 (R-125).</summary>
+    public sealed class LobbyFitnessTrainingResetRawHandler(IFitnessGameService fitness) : IRawPacketHandler
+    {
+        public bool TryHandle(Connection connection, ushort rawMsgId, byte[] payload)
+        {
+            if (rawMsgId != 29710 || connection.Account is null)
+                return false;
+            connection.SendRawPacket(FitnessGameService.HalenaUpdate, fitness.ResetTraining(connection.Account.Uid, payload));
+            return true;
         }
     }
 

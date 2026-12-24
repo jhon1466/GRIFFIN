@@ -123,8 +123,10 @@ namespace Griffin.GameServer.Handlers
             {
                 List<(ushort, byte[])> raw = [];
                 List<IMessage> updates = fitness.OnFinish(connection.Account.Uid, request.LobbyFitnessFinish.ToByteArray(), raw);
+                // the helena update goes first, like the official server: the training screen looks for the result when the finish is answered
+                connection.SendRawPacketsWith(raw);
                 connection.Send(new SC_LobbyGameFinish { Type = request.Type, LobbyFitnessFinish = request.LobbyFitnessFinish });
-                connection.SendRawPacketsWith(raw, updates.ToArray());
+                connection.SendRawPacketsWith([], updates.ToArray());
                 return;
             }
 

@@ -3626,6 +3626,48 @@ if (scenario is "all" or "achievements")
     main.Send(new CS_CommonQuestTakeReward { Type = (CommonQuestCounters.Types.Type)82, QuestId = { 20101 } });
     var fitAgain = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).ToList();
     Check("R-100: the 燃力运动 task pays only once", !fitAgain.OfType<SC_CommonQuestTakeReward>().Any());
+    // R-125 (2026-12-23, player): the next rival stayed locked after a win. The client completes a challenge only when it is in the won map of a
+    // helena (info 5.2 and update 29711), which was always sent empty. A loss (result 2) must not complete it. Training, its reset and the
+    // broadcasts are kept too; their tasks are no longer given as done.
+    byte[] FitFinish(string header, string result)
+    {
+        byte[] head = Convert.FromHexString(header);
+        return [0x0A, (byte)head.Length, .. head, .. Convert.FromHexString(result)];
+    }
+    List<Griffin.Common.Protocol.BasePacket> FitRun(string header, string result)
+    {
+        main.Send(new CS_LobbyGameFinish { Type = (GGIHCININON)2, LobbyFitnessFinish = Google.Protobuf.ByteString.CopyFrom(FitFinish(header, result)) });
+        return main.ReadFor(TimeSpan.FromSeconds(2)).ToList();
+    }
+    Griffin.GameServer.Services.Darkov.PbMsg? FitState()
+    {
+        main.Send(new CS_LobbyGameInfo { Type = (GGIHCININON)2 });
+        var info = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_LobbyGameInfo>().FirstOrDefault();
+        return info is null ? null : Griffin.GameServer.Services.Darkov.PbMsg.Parse(info.LobbyFitnessInfo.ToByteArray()).Msgs(1).FirstOrDefault(m => m.U(1) == 201)?.Msg(2);
+    }
+    bool FitWon(Griffin.GameServer.Services.Darkov.PbMsg? helena, ulong challenge) => helena?.Msgs(2).Any(c => c.U(1) == challenge) == true;
+    var fitHelena1 = FitState()?.Msgs(5).FirstOrDefault(h => h.U(1) == 1)?.Msg(2);
+    Check("R-125: a won 燃力运动 challenge is completed in the info (unlocks the next)", FitWon(fitHelena1, 20101));
+    FitRun("08c90110879d0118032a020801", "320408691002");
+    var fitLost = FitState();
+    Check("R-125: a lost challenge keeps its score and is not completed", fitLost is not null && !fitLost.Msgs(5).Any(h => FitWon(h.Msg(2), 20103))
+        && fitLost.Msgs(6).Any(c => c.U(1) == 20103 && c.Msg(2)?.U(1) == 105));
+    var fitWin = FitRun("08c90110869d0118032a020802", "320408691001");
+    int fitUpdateAt = fitWin.FindIndex(p => p.RawMsgId == 29711), fitReplyAt = fitWin.FindIndex(p => p.Message is SC_LobbyGameFinish);
+    Check("R-125: the helena update names the won challenge and comes before the finish", fitUpdateAt >= 0 && fitUpdateAt < fitReplyAt
+        && Griffin.GameServer.Services.Darkov.PbMsg.Parse(fitWin[fitUpdateAt].RawIMessageData) is var fitUpdate && fitUpdate.U(2) == 2 && FitWon(fitUpdate.Msg(3), 20102),
+        $"update={fitUpdateAt} finish={fitReplyAt}");
+    var fitTrain = FitRun("08c90110859d011802220408021001", "3a06086410021801").Select(p => p.Message).ToList();
+    var fitTrained = FitState()?.Msgs(5).FirstOrDefault(h => h.U(1) == 2)?.Msg(2);
+    Check("R-125: a training is kept in its slot and moves its task", fitTrained?.Msgs(1).Any(t => t.U(1) == 1 && t.Msg(2)?.U(1) == 20101 && t.Msg(2)?.U(2) == 2) == true
+        && fitTrain.OfType<SC_CommonQuestCountUpdate>().Any(u => u.Counters.Rewards.ContainsKey(20116)));
+    main.SendRaw(29710, Convert.FromHexString("08c90110021a0101"));
+    bool fitReset = main.ReadFor(TimeSpan.FromSeconds(2)).Any(p => p.RawMsgId == 29711);
+    var fitAfterReset = FitState()?.Msgs(5).FirstOrDefault(h => h.U(1) == 2)?.Msg(2);
+    Check("R-125: resetting a training empties the slot and keeps the wins", fitReset && fitAfterReset is not null && !fitAfterReset.Msgs(1).Any() && FitWon(fitAfterReset, 20102));
+    var fitCast = FitRun("08c90110d94f1801", "2a0e08641001" + "1a080a06080112021001").Select(p => p.Message).ToList();
+    Check("R-125: a broadcast is completed in the info and moves its tasks (broadcast, item triggered)", FitState()?.Msgs(3).Any(b => b.U(1) == 10201) == true
+        && fitCast.OfType<SC_CommonQuestCountUpdate>().Any(u => u.Counters.Rewards.ContainsKey(20113) && u.Counters.Rewards.ContainsKey(20125)));
     // R-101: the battle pass is the newest season of the tables (30044 in the official capture of 2026-12-19), not the fixed 30034
     main.Send(new CS_GetBattlepassInfo());
     var bpInfo = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_GetBattlepassInfo>().FirstOrDefault();
