@@ -11,6 +11,36 @@ import GMApp from '../components/GMApp';
     <title>Griffin GM Tools</title>
   </head>
   <body>
+    {/* Christmas opening screen. It is plain HTML so it shows before the interface loads; same dates and switch as Christmas.tsx. */}
+    <div id="xmas-boot" class="xmas-boot" hidden>
+      <img alt="" />
+      <div class="xmas-boot-name">GRIFFIN <span>GM TOOLS</span></div>
+      <div class="xmas-boot-bar"><i></i></div>
+    </div>
+    <script is:inline>
+      (function () {
+        var boot = document.getElementById('xmas-boot'), now = new Date(), month = now.getMonth();
+        var season = month === 11 || (month === 0 && now.getDate() <= 6);
+        if (!season || localStorage.getItem('gm.christmas') === 'off') { boot.remove(); return; }
+        // The picture of Elmo says 2026, so it is only for that Christmas; the gif has no year.
+        var year = now.getFullYear() - (month === 0 ? 1 : 0);
+        var elmo = year === 2026 && localStorage.getItem('gm.christmasBoot') !== 'elmo';
+        localStorage.setItem('gm.christmasBoot', elmo ? 'elmo' : 'chibis');
+        boot.querySelector('img').src = elmo ? '/christmas/elmo.webp' : '/christmas/chibis.gif';
+        boot.hidden = false;
+        var closed = false;
+        function close() {
+          if (closed) return;
+          closed = true;
+          window.removeEventListener('keydown', close);
+          boot.classList.add('leaving');
+          setTimeout(function () { boot.remove(); }, 450);
+        }
+        boot.addEventListener('click', close);
+        window.addEventListener('keydown', close);
+        setTimeout(close, 3000);
+      })();
+    </script>
     <GMApp client:load />
   </body>
 </html>
