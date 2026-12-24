@@ -185,6 +185,30 @@ button { -webkit-tap-highlight-color: transparent; }
   .trait-dropdown { flex-shrink: 1; min-width: 0; }
   .trait-select { width: 100%; max-width: 160px; border: 1px solid #50565a; border-radius: 6px; padding: 4px 6px; color: #f1eee7; background: #1a1d1f; font-size: 10px; cursor: pointer; }
   .trait-select:focus { border-color: #ff8b40; box-shadow: 0 0 0 2px #f2762b1b; outline: none; }
+  .inv-tabs { display: flex; align-items: center; gap: 6px; margin: 10px 0 6px; }
+  .inv-tabs button { border: 1px solid #42474a; border-radius: 8px; padding: 6px 10px; color: #c2c1bb; background: #191c1e; font-size: 11px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+  .inv-tabs button b { color: #858a8b; font-weight: 600; }
+  .inv-tabs button.active { color: #ffad70; border-color: #f2762b66; background: #f2762b14; }
+  .inv-tabs .input-field { min-width: 0; min-height: 32px; flex: 1; }
+  .inv-scroll { max-height: 520px; overflow: auto; }
+  .inv-image { display: grid; width: 40px; height: 40px; flex: 0 0 40px; overflow: hidden; place-items: center; border: 1px solid #ffffff12; border-radius: 8px; color: #ff9a55; background: #14181a; }
+  .inv-image.wide { width: 72px; flex-basis: 72px; }
+  .inv-image img { width: 100%; height: 100%; object-fit: contain; }
+  .inv-image.doll { position: relative; width: 44px; height: 44px; flex-basis: 44px; }
+  .inv-image.doll img { object-fit: cover; object-position: top; }
+  /* The wide doll art has the head at 70% of its width: this shows only the bust. */
+  .inv-image.doll img.bust { position: absolute; top: 0; left: -106px; width: 183px; max-width: none; height: 100px; }
+  .inv-open { border-bottom-color: transparent; }
+  .inv-editor { margin-bottom: 8px; border: 1px solid #ff9a552b; border-radius: 10px; padding: 12px; background: #14181a; }
+  .inv-label { display: flex; flex-direction: column; gap: 5px; margin-bottom: 6px; color: #969a98; font-size: 10px; font-weight: 700; }
+  form .inv-label { margin-bottom: 0; }
+  .skin-tile.owned { opacity: .55; cursor: default; }
+  .skin-tile.owned .skin-check { display: grid; background: #54dfbd; }
+  .inv-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 7px; }
+  .inv-item { display: flex; align-items: center; gap: 9px; border: 1px solid #ffffff0c; border-radius: 9px; padding: 6px; background: #ffffff04; }
+  .inv-name { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; color: #cccac3; font-size: 10px; line-height: 1.25; }
+  .inv-item b { color: #ffad70; font-size: 12px; }
+  .inv-more { padding: 10px; color: #858a8b; font-size: 11px; text-align: center; }
   /* Christmas mode (Christmas.tsx) */
   .xmas-snow { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
   .xmas-drift { position: absolute; right: 0; bottom: 0; left: 0; width: 100%; height: 11px; fill: #e9f1fa; opacity: .85; pointer-events: none; transform-origin: bottom; animation: xmas-pile 150s ease-out both; }
