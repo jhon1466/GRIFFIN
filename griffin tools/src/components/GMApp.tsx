@@ -3,13 +3,14 @@ import { invoke } from '@tauri-apps/api/core';
 import {
   Activity, ArrowDownToLine, CalendarDays, ArrowRight, Boxes, Check, CircleHelp, Command, Database,
   Gauge, Gift, KeyRound, LayoutDashboard, LoaderCircle, LogOut, Package, Plus, RefreshCw,
-  Search, Server, ShieldCheck, TerminalSquare, Trash2, Users, Wifi, X, Zap, Wrench, Smartphone, Sparkles,
+  Search, Server, ShieldCheck, TerminalSquare, Trash2, Users, Wifi, X, Zap, Wrench, Smartphone, Snowflake, Sparkles,
 } from 'lucide-solid';
 import { copy, type Language } from '../i18n';
 import gmCatalogUrl from '../data/gm-catalog.json?url';
 import traitMapping from '../data/trait_mapping.json';
 import ServerPanel from './ServerPanel';
 import ApkPatcherPanel from './ApkPatcherPanel';
+import { Lights, SantaHat, Snow, SnowDrift, celebrate, createChristmas } from './Christmas';
 
 type TraitMeta = {
   name: string; category: string; type?: number; group?: number;
@@ -217,6 +218,7 @@ export default function GMApp() {
     return true;
   }
 
+  const christmas = createChristmas();
   function notify(text: string, error = false) {
     setNotice({ text, error });
     if (noticeTimer) window.clearTimeout(noticeTimer);
@@ -389,6 +391,7 @@ export default function GMApp() {
       const result = await request<Record<string, unknown>>('POST', path, body);
       setLastAction(`${label} · ${new Date().toLocaleTimeString()}`);
       notify(`${label}. ${JSON.stringify(result)}`);
+      if (christmas.on() && /^accounts\/\d+\/(items|characters|weapons|weapon-skins|costumes|give-all)$/.test(path)) celebrate();
       if (accountDetail()) {
         const uid = (accountDetail()!.account as Record<string, unknown> | undefined)?.uid;
         if (uid) await openAccount({ uid: Number(uid), email: '', isGuest: false, timeLastLogin: '' });
@@ -789,7 +792,7 @@ export default function GMApp() {
     <div class="app-shell flex h-screen min-h-[720px] w-screen min-w-[1080px] overflow-hidden bg-ink-950 text-ice-100">
       <aside class="sidebar relative flex w-[248px] shrink-0 flex-col border-r border-white/[0.07] bg-[#111416] px-4 py-5">
         <div class="brand flex items-center gap-3 px-2 pb-8">
-          <div class="brand-mark grid size-12 place-items-center rounded-xl border border-white/10 bg-[#252a2e] p-1 shadow-[0_0_28px_#f2762b25]"><img src="/griffin-logo.png" alt="Elmo CE" class="h-full w-full object-contain" /></div>
+          <div class="brand-mark grid size-12 place-items-center rounded-xl border border-white/10 bg-[#252a2e] p-1 shadow-[0_0_28px_#f2762b25]"><img src="/griffin-logo.png" alt="Elmo CE" class="h-full w-full object-contain" /><Show when={christmas.on()}><SantaHat/></Show></div>
           <div><div class="text-[15px] font-black tracking-[.22em]">GRIFFIN</div><div class="mt-0.5 text-[10px] font-semibold tracking-[.28em] text-aqua-300">GM CONTROL</div></div>
         </div>
         <div class="mb-2 flex items-center justify-between px-3 text-[10px] font-bold uppercase tracking-[.2em] text-ice-500"><span>{t('workspace')}</span><select aria-label={t('language')} class="language-select" value={language()} onChange={(e) => { const next = e.currentTarget.value as Language; setLanguage(next); localStorage.setItem('griffin-gm-language', next); }}><option value="es">ES</option><option value="en">EN</option><option value="zh">中文</option><option value="ja">日本語</option></select></div>
@@ -801,12 +804,14 @@ export default function GMApp() {
       </aside>
 
       <main class="main-canvas relative flex min-w-0 flex-1 flex-col overflow-hidden">
-        <header class="topbar flex h-[76px] shrink-0 items-center justify-between border-b border-white/[0.07] px-8">
+        <Show when={christmas.on()}><Snow/><Lights/></Show>
+        <header class="topbar relative flex h-[76px] shrink-0 items-center justify-between border-b border-white/[0.07] px-8">
           <div><div class="text-[10px] font-bold uppercase tracking-[.2em] text-ice-500">Griffin Server / <span class="text-aqua-300">{t(routeDefs.find((route) => route.id === tab())!.key)}</span></div><h1 class="mt-1 text-[19px] font-bold tracking-wide">{tab() === 'server' ? t('navServer') : tab() === 'apk' ? t('navApk') : tab() === 'overview' ? t('center') : tab() === 'accounts' ? t('accountAdmin') : tab() === 'operations' ? t('gameOps') : t('serverCommands')}</h1></div>
-          <div class="flex items-center gap-3"><div class="hidden items-center gap-2 rounded-lg border border-white/[0.07] bg-white/[0.025] px-3 py-2 text-[11px] text-ice-300 xl:flex"><Server size={14} class="text-aqua-300"/> {address()}</div><div class={`connection-pill flex items-center gap-2 rounded-lg border px-3 py-2 text-[11px] font-bold ${connected() ? 'border-aqua-400/20 bg-aqua-400/[0.07] text-aqua-300' : 'border-white/[0.08] bg-white/[0.025] text-ice-500'}`}><Wifi size={14}/>{connected() ? t('online') : t('offline')}</div><Show when={connected()}><button class="icon-button" title={t('disconnect')} onClick={disconnect}><LogOut size={16}/></button></Show></div>
+          <div class="flex items-center gap-3"><Show when={christmas.on()}><span class="xmas-greeting">{t('christmasGreeting')}</span></Show><Show when={christmas.season()}><button class={`icon-button xmas-toggle ${christmas.on() ? 'active' : ''}`} title={t('christmasToggle')} aria-label={t('christmasToggle')} aria-pressed={christmas.on()} onClick={christmas.toggle}><Snowflake size={16}/></button></Show><div class="hidden items-center gap-2 rounded-lg border border-white/[0.07] bg-white/[0.025] px-3 py-2 text-[11px] text-ice-300 xl:flex"><Server size={14} class="text-aqua-300"/> {address()}</div><div class={`connection-pill flex items-center gap-2 rounded-lg border px-3 py-2 text-[11px] font-bold ${connected() ? 'border-aqua-400/20 bg-aqua-400/[0.07] text-aqua-300' : 'border-white/[0.08] bg-white/[0.025] text-ice-500'}`}><Wifi size={14}/>{connected() ? t('online') : t('offline')}</div><Show when={connected()}><button class="icon-button" title={t('disconnect')} onClick={disconnect}><LogOut size={16}/></button></Show></div>
+          <Show when={christmas.on()}><SnowDrift/></Show>
         </header>
 
-        <div class="content-scroll flex-1 overflow-y-auto px-8 py-7">
+        <div class="content-scroll relative flex-1 overflow-y-auto px-8 py-7">
           <Show when={!connected()}><section class="connect-card relative mx-auto mb-7 max-w-[1040px] overflow-hidden rounded-2xl border border-aqua-300/15 bg-ink-900 p-6 shadow-[0_25px_100px_#0004]"><div class="connect-glow pointer-events-none absolute -right-10 -top-24 size-80 rounded-full bg-aqua-400/[0.09] blur-3xl"></div><div class="relative flex items-start justify-between gap-8"><div class="max-w-lg"><div class="mb-2 flex items-center gap-2 text-[10px] font-bold uppercase tracking-[.2em] text-aqua-300"><ShieldCheck size={14}/>{t('adminAccess')}</div><h2 class="m-0 text-xl font-bold">{t('connectTitle')}</h2><p class="mb-0 mt-2 text-sm leading-relaxed text-ice-500">{t('connectDescription')}</p></div><form class="grid w-[540px] grid-cols-[1fr_1.3fr_auto] items-end gap-2" onSubmit={(e) => { e.preventDefault(); void connect(); }}><label class="text-[10px] font-bold uppercase tracking-wider text-ice-500">{t('serverAddress')}<input class="input-field mt-1.5 w-full" value={address()} onInput={(e) => setAddress(e.currentTarget.value)} /></label><label class="text-[10px] font-bold uppercase tracking-wider text-ice-500">{t('token')}<input class="input-field mt-1.5 w-full" type="password" autocomplete="off" value={token()} onInput={(e) => setToken(e.currentTarget.value)} placeholder={t('tokenPlaceholder')} /></label><button class="primary-button h-[40px]" disabled={busy()}>{busy() ? <LoaderCircle class="animate-spin" size={16}/> : <ArrowRight size={16}/>} {busy() ? t('connecting') : t('connect')}</button></form></div></section></Show>
 
           <Show when={tab() === 'server'}><ServerPanel language={language()} notify={notify} onStarted={() => { void invoke<string | null>('manager_saved_token').then((saved) => { if (saved) { setAddress('https://127.0.0.1'); setToken(saved); void connect(); } }).catch(() => undefined); }}/></Show>
