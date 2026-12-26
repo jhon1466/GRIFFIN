@@ -63,7 +63,7 @@ namespace Griffin.GameServer.Handlers
             };
             foreach (GachaPull pull in pulls)
             {
-                GrantResult granted = rewardService.Grant(uid, pull.ItemId, 1, bundle);
+                GrantResult granted = GrantPull(uid, gachaId, banner.Type, pull.ItemId, bundle);
                 if (granted.NewCharacter)
                     acquirement.PMJGFLLPIHO.Add(pull.ItemId);
 
@@ -111,6 +111,23 @@ namespace Griffin.GameServer.Handlers
                 string.Join(",", pulls.Select(p => $"{p.ItemId}({p.Rank}{(p.IsUp ? "*" : "")})")),
                 pity.SinceSsr, banner.SsrPity, pity.SinceSr, banner.SrPity);
             return true;
+        }
+
+        /// <summary>
+        /// One pull. In the skin gashapon (type 9) an outfit, part or skin the account already has turns into the coins of that banner:
+        /// <c>GachaClothesExchangeData</c> 2 = banner, 3 = item, 4 = coins (31135 → 1400 of 278). Before, the repeated ones gave nothing (R-127).
+        /// </summary>
+        private GrantResult GrantPull(uint uid, uint gachaId, int bannerType, uint itemId, List<IMessage> bundle)
+        {
+            if (bannerType == 9 && rewardService.OwnsAppearance(uid, itemId)
+                && tableService.GetTable<GachaClothesExchangeData>().FirstOrDefault(r => TableFields.U(r, 2) == gachaId && TableFields.U(r, 3) == itemId) is { } exchange
+                && TableFields.Map(exchange, 4).FirstOrDefault() is { Key: > 0, Value: > 0 } coins)
+            {
+                rewardService.Grant(uid, coins.Key, (int)coins.Value, bundle);
+                return new GrantResult(true, TranItem: coins.Key, TranCount: coins.Value);
+            }
+
+            return rewardService.Grant(uid, itemId, 1, bundle);
         }
 
         private const string CumulativeKey = "gacha.cumulative";

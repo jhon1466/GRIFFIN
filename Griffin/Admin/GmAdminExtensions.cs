@@ -480,7 +480,7 @@ public static class GmAdminExtensions
         });
 
         api.MapPost("/accounts/{uid}/costumes", async (uint uid, GrantCostumeRequest request,
-            GriffinDbContext db, ITableService tables, IInventoryService inventory,
+            GriffinDbContext db, ITableService tables, IInventoryService inventory, IRewardService rewards,
             ConnectionManager connections, ILoggerFactory loggerFactory) =>
         {
             if (!tables.GetTable<ClothesData>().Any(row => row.Id == request.CostumeId && request.CostumeId != 0))
@@ -489,14 +489,16 @@ public static class GmAdminExtensions
                 return Results.NotFound(new { error = "No existe esa cuenta." });
 
             bool added;
+            List<Google.Protobuf.IMessage> messages = [];
             lock (AccountLock.For(uid))
             {
                 added = !inventory.GetPlayerInventory<CostumeEntity>(uid).Any(c => c.CostumeId == request.CostumeId);
-                if (added) inventory.Add(uid, new CostumeEntity { CostumeId = request.CostumeId });
+                // the same path as the store and the gashapon: the outfit with its parts, avatar, frame and couple story (R-127)
+                rewards.Grant(uid, request.CostumeId, 1, messages);
             }
 
-            // The client keeps owned outfits in its collection index (13), as RewardService.GrantGun announces them.
-            if (added) SendLive(connections, uid, new SC_AddIndex { Type = 13, Id = request.CostumeId, Ts = 0 }, loggerFactory);
+            foreach (Google.Protobuf.IMessage message in messages)
+                SendLive(connections, uid, message, loggerFactory);
             await AuditAsync(app, uid, "costume.grant", new { request.CostumeId, added });
             return Results.Ok(new { uid, costumeId = request.CostumeId, added, online = connections.Connections.Any(c => c.Account?.Uid == uid) });
         });

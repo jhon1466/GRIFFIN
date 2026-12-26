@@ -68,6 +68,14 @@ namespace Griffin.GameServer.Services
                 foreach (JsonElement placement in lobbyRoster)
                     OwnCostume(Handlers.IndexHandler.ReadCostumeId(placement));
 
+            // the avatar, frame and couple story of every outfit owned before they came with it (gashapon, GM Tools): added once (R-127)
+            HashSet<uint> bag = inventoryService.GetPlayerInventory<ItemEntity>(accountUid).Where(item => item.Count > 0).Select(item => item.ItemId).ToHashSet();
+            foreach ((uint costumeId, List<uint> gifts) in RewardService.OutfitGifts(tableService))
+                if (ownedCostumes.Contains(costumeId))
+                    foreach (uint gift in gifts)
+                        if (bag.Add(gift) && tableService.GetTable<ItemData>().FirstOrDefault(row => row.Id == gift) is { } giftRow)
+                            inventoryService.Add(accountUid, new ItemEntity { ItemId = gift, Type = giftRow.Type, Count = 1 });
+
             HashSet<uint> knownWeaponSkins = tableService.GetTable<WeaponSkinData>()
                 .Select(skin => skin.Id)
                 .ToHashSet();

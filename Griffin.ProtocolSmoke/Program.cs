@@ -2397,6 +2397,19 @@ if (scenario is "all" or "regress")
             del.IsSuccessStatusCode && add.IsSuccessStatusCode && owned == 1, $"del={(int)del.StatusCode} add={(int)add.StatusCode} weaponsOwnedByDoll={owned} before=[{beforeList}] after=[{string.Join(",", detail.RootElement.GetProperty("inventory").GetProperty("weapons").EnumerateArray().Where(w => w.GetProperty("gunId").GetUInt32() == r122Gun).Select(w => w.GetProperty("id") + ":" + w.GetProperty("weaponId")))}]");
     }
 
+    // R-127 (2026-12-26, player): an outfit comes with its avatar, frame and couple story (31135 -> 1109001: 21309, 24417, 1630011); without them
+    // Lisbeth's interaction stayed locked.
+    if (Environment.GetEnvironmentVariable("GRIFFIN_GM_TOKEN") is { Length: > 0 } r127Token)
+    {
+        httpClient.DefaultRequestHeaders.Remove("X-GM-Token");
+        httpClient.DefaultRequestHeaders.Add("X-GM-Token", r127Token);
+        string u = System.Text.RegularExpressions.Regex.Match(await httpClient.GetStringAsync($"{http}/api/gm/accounts?q={Uri.EscapeDataString(email)}"), @"""uid""\s*:\s*(\d+)").Groups[1].Value;
+        var give = await httpClient.PostAsJsonAsync($"{http}/api/gm/accounts/{u}/costumes", new { costumeId = 1109001 });
+        string detail = await httpClient.GetStringAsync($"{http}/api/gm/accounts/{u}");
+        Check("regress R-127: Lisbeth's outfit brings its avatar, frame and couple story",
+            give.IsSuccessStatusCode && detail.Contains("1630011") && detail.Contains("21309") && detail.Contains("24417"), $"give={(int)give.StatusCode}");
+    }
+
     // R-121: GM love-max lowering a doll from 9 to 8 undoes the vow (a vow mark left at level 8 kept it vowed). Last, since it raises every doll.
     if (Environment.GetEnvironmentVariable("GRIFFIN_GM_TOKEN") is { Length: > 0 } r121Token)
     {

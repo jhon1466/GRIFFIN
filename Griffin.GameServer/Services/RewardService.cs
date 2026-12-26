@@ -28,6 +28,9 @@ namespace Griffin.GameServer.Services
     {
         GrantResult Grant(uint accountUid, uint itemId, int count, List<IMessage> messages);
 
+        /// <summary>True when the account already has this outfit, outfit part, weapon skin or accessory skin (the things only owned once).</summary>
+        bool OwnsAppearance(uint accountUid, uint itemId);
+
         /// <summary>"110030:1,110037:2;" → [(110030,1),(110037,2)].</summary>
         IReadOnlyList<(uint ItemId, int Count)> ParseRewards(string? text);
     }
@@ -153,6 +156,11 @@ namespace Griffin.GameServer.Services
                         costumePartService.AddCostumePart(accountUid, new CostumePartEntity { CostumePartId = part });
                     messages.Add(new SC_AddIndex { Type = CostumePartItemType, Id = part, Ts = 0 });
                 }
+
+                // what the game gives with the outfit: its avatar, portrait frame and couple story (R-127)
+                foreach (uint gift in OutfitGifts(tableService).GetValueOrDefault(itemId) ?? [])
+                    if (!account.Items.Any(i => i.ItemId == gift && i.Count > 0) && !ownedParts.Contains(gift))
+                        GrantCore(accountUid, gift, 1, messages);
                 return new GrantResult(true, Relate: itemId);
             }
 
@@ -317,6 +325,50 @@ namespace Griffin.GameServer.Services
         }
 
         public const int CostumePartItemType = 14;
+
+        /// <summary>
+        /// Outfit (ClothesData id) → the items that come with it, from its own store goods (StoreGoodData: reward = the outfit item alone, column 20 = gifts:
+        /// avatar, portrait frame and, for some, the couple story 时空胶囊 of ItemData type 162). They belong to the outfit however it was obtained: from the
+        /// skin gashapon only the outfit came, so Lisbeth's 转角狐步舞 never opened her interaction (R-127).
+        /// </summary>
+        public static Dictionary<uint, List<uint>> OutfitGifts(ITableService tables)
+        {
+            Dictionary<uint, uint> outfits = [];
+            foreach (ItemData item in tables.GetTable<ItemData>().Where(i => i.Type == CostumeItemType))
+                if (CostumeOfItem(tables, item) is { } costume)
+                    outfits[item.Id] = costume;
+
+            Dictionary<uint, List<uint>> gifts = [];
+            foreach (StoreGoodData good in tables.GetTable<StoreGoodData>())
+            {
+                string[] reward = good.Reward.TrimEnd(';').Split(':');
+                if (reward.Length != 2 || reward[1] != "1" || !uint.TryParse(reward[0], out uint item) || !outfits.TryGetValue(item, out uint costume))
+                    continue;
+                foreach (uint gift in TableFields.List(good, 20))
+                {
+                    if (!gifts.TryGetValue(costume, out List<uint>? list))
+                        gifts[costume] = list = [];
+                    if (gift != 0 && !list.Contains(gift))
+                        list.Add(gift);
+                }
+            }
+
+            return gifts;
+        }
+
+        public bool OwnsAppearance(uint accountUid, uint itemId)
+        {
+            AccountEntity? account = accountService.GetByUid(accountUid);
+            if (account is null)
+                return false;
+            ItemData? item = tableService.GetTable<ItemData>().FirstOrDefault(i => i.Id == itemId);
+            if (item is not null && CostumeOfItem(tableService, item) is { } costume)
+                return account.Costumes.Any(c => c.CostumeId == costume);
+            return account.Costumes.Any(c => c.CostumeId == itemId)
+                || account.WeaponSkins.Any(s => s.WeaponSkinId == itemId)
+                || account.WeaponModSkins.Any(s => s.WeaponModSkinId == itemId)
+                || costumePartService.GetPlayerCostumeParts(accountUid).Any(p => p.CostumePartId == itemId);
+        }
 
         /// <summary>ItemData type of a talent key (TalentKeyData); ids from <see cref="PublicTalentKeyMin"/> are pluggable public keys.</summary>
         public const int TalentKeyItemType = 31;
