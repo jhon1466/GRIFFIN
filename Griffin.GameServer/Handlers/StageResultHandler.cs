@@ -400,6 +400,8 @@ namespace Griffin.GameServer.Handlers
                         connection.Send(mythicUpdate);
                     else
                         Log.Warning("Mythic win of account {Uid}: group {Group} level {Level} is not in SimCombatMythicGroupData/ConfigData.", uid, mythic.Floor, mythic.Level);
+                    // the result screen reads the level it shows from StageOther.mythic (echo of the one the client sent at start)
+                    response.StageOther = new StageOther { Mythic = mythic };
                 }
             }
             else if (won && pending is not null && stage.Id is >= 20000 and < 21000)
