@@ -525,6 +525,23 @@ namespace Griffin.GameServer.Handlers
             extra.RemoveAll(m => m is SC_CommonQuestCountUpdate);
             if (questUpdates.Length > 0)
                 connection.SendAutoEncrypted(questUpdates);
+            if (won)
+            {
+                // the client's result screen offers "continue" only when the cleared stage has a record (like a campaign clear): weekly stages never had one
+                Dictionary<string, StageRecord> weeklyRecords = accountState.Get<Dictionary<string, StageRecord>>(uid, "stage.records") ?? [];
+                StageRecord weeklyRecord = weeklyRecords.TryGetValue(stage.Id.ToString(), out StageRecord? priorRecord) ? priorRecord.Clone() : new StageRecord { StageId = stage.Id };
+                weeklyRecord.StageId = stage.Id;
+                if (weeklyRecord.FirstPassTime == 0)
+                    weeklyRecord.FirstPassTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                if (weeklyRecord.HKEGGELDDEP == 0)
+                    weeklyRecord.HKEGGELDDEP = 1;
+                weeklyRecord.MCDNPPCAFOK = true;
+                weeklyRecords[stage.Id.ToString()] = weeklyRecord;
+                accountState.Set(uid, "stage.records", weeklyRecords);
+                connection.Send(new SC_StageRecordUpdate { Type = (int)TableFields.U(stage, 20), Record = weeklyRecord });
+                connection.Send(new SC_StageRecordUpdateBatch { Record = { weeklyRecord } });
+            }
+
             connection.Send(new SC_StageResult
             {
                 StageId = stage.Id,
