@@ -400,6 +400,8 @@ namespace Griffin.GameServer.Handlers
                         connection.Send(mythicUpdate);
                     else
                         Log.Warning("Mythic win of account {Uid}: group {Group} level {Level} is not in SimCombatMythicGroupData/ConfigData.", uid, mythic.Floor, mythic.Level);
+                    // the result screen reads the level it shows from StageOther.mythic (echo of the one the client sent at start)
+                    response.StageOther = new StageOther { Mythic = mythic };
                 }
             }
             else if (won && pending is not null && stage.Id is >= 20000 and < 21000)
@@ -523,6 +525,23 @@ namespace Griffin.GameServer.Handlers
             extra.RemoveAll(m => m is SC_CommonQuestCountUpdate);
             if (questUpdates.Length > 0)
                 connection.SendAutoEncrypted(questUpdates);
+            if (won)
+            {
+                // the client's result screen offers "continue" only when the cleared stage has a record (like a campaign clear): weekly stages never had one
+                Dictionary<string, StageRecord> weeklyRecords = accountState.Get<Dictionary<string, StageRecord>>(uid, "stage.records") ?? [];
+                StageRecord weeklyRecord = weeklyRecords.TryGetValue(stage.Id.ToString(), out StageRecord? priorRecord) ? priorRecord.Clone() : new StageRecord { StageId = stage.Id };
+                weeklyRecord.StageId = stage.Id;
+                if (weeklyRecord.FirstPassTime == 0)
+                    weeklyRecord.FirstPassTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                if (weeklyRecord.HKEGGELDDEP == 0)
+                    weeklyRecord.HKEGGELDDEP = 1;
+                weeklyRecord.MCDNPPCAFOK = true;
+                weeklyRecords[stage.Id.ToString()] = weeklyRecord;
+                accountState.Set(uid, "stage.records", weeklyRecords);
+                connection.Send(new SC_StageRecordUpdate { Type = (int)TableFields.U(stage, 20), Record = weeklyRecord });
+                connection.Send(new SC_StageRecordUpdateBatch { Record = { weeklyRecord } });
+            }
+
             connection.Send(new SC_StageResult
             {
                 StageId = stage.Id,
