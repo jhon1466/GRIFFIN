@@ -9,8 +9,8 @@ namespace Griffin.GameServer.Services
 {
     /// <summary>
     /// Real-money goods (themes, packs, credits...: StoreGoodData rows reached from StorePayData). The client creates a QR order on the SDK
-    /// server (<c>/alipay|weixin/create_order_qr</c>, body <c>product_id</c> = StorePayData column 2) and then polls <c>/order/qr_confirm</c>;
-    /// a local server has no payment provider, so the order is paid as soon as it is confirmed and the goods is delivered like a shop
+    /// server (<c>/{channel}/create_order[_qr]</c>, body <c>product_id</c> = StorePayData column 2) and then polls <c>/order/qr_confirm</c>;
+    /// a local server has no payment provider, so the order is paid as soon as it is created and the goods is delivered like a shop
     /// purchase (same limit and history as <see cref="StoreHandler"/>). Field layout from docs/community/field-catalog/03_real-payment.md
     /// (PR #3, client disassembly). The buyer is the uid of the signed SDK session, never "whoever is connected".
     /// </summary>
@@ -19,31 +19,11 @@ namespace Griffin.GameServer.Services
         /// <summary>Opens an order for <paramref name="productId"/>; null when the product is unknown or sold out.</summary>
         StorePayOrder? CreateOrder(uint uid, string productId);
 
-        /// <summary>The order with that id (pending or delivered), or null.</summary>
-        StorePayOrder? Find(string orderId);
-
-        /// <summary>Marks the order as paid (the local checkout page of the SDK); false when it is unknown or already expired.</summary>
-        bool MarkPaid(string orderId);
-
-        /// <summary>The orders opened and not paid yet, oldest first.</summary>
-        IReadOnlyList<StorePayOrder> PendingOrders();
-
-        /// <summary>Delivers the order once it is paid (or the account's latest one when <paramref name="orderId"/> is empty); null while it is unpaid or missing.</summary>
+        /// <summary>Delivers the pending order (or the account's latest one when <paramref name="orderId"/> is empty); null when there is none.</summary>
         StorePayDelivery? Confirm(uint uid, string? orderId);
     }
 
-    public sealed class StorePayOrder
-    {
-        public required string OrderId { get; init; }
-        public required uint Uid { get; init; }
-        public required uint GoodsId { get; init; }
-        public required string ProductId { get; init; }
-        public string ProductName { get; init; } = string.Empty;
-        public uint Price { get; init; }
-        public DateTimeOffset CreatedAt { get; init; } = DateTimeOffset.UtcNow;
-        /// <summary>Set by the checkout page of the SDK (<see cref="MarkPaid"/>); the goods are only delivered once it is true.</summary>
-        public bool Paid { get; set; }
-    }
+    public sealed record StorePayOrder(string OrderId, uint Uid, uint GoodsId, string ProductId);
 
     public sealed record StorePayDelivery(StorePayOrder Order, bool AlreadyDelivered, IReadOnlyList<IMessage> Messages);
 
@@ -70,74 +50,24 @@ namespace Griffin.GameServer.Services
                 return null;
             }
 
-            StorePayOrder order = new() { OrderId = Guid.NewGuid().ToString("N"), Uid = uid, GoodsId = good.Id, ProductId = productId, ProductName = pay!.Name, Price = pay.Price, Paid = true };
+            StorePayOrder order = new(Guid.NewGuid().ToString("N"), uid, good.Id, productId);
             Pending[order.OrderId] = order;
             Log.Information("StorePay: account {Uid} opened order {OrderId} for goods {GoodsId} ({ProductId}).", uid, order.OrderId, good.Id, productId);
             return order;
         }
 
-        /// <summary>How long an unpaid order stays open before the checkout page drops it.</summary>
-        public static readonly TimeSpan OrderLifetime = TimeSpan.FromMinutes(15);
-
-        private static void Expire()
-        {
-            DateTimeOffset cut = DateTimeOffset.UtcNow - OrderLifetime;
-            foreach (StorePayOrder expired in Pending.Values.Where(o => !o.Paid && o.CreatedAt < cut).ToList())
-                Pending.TryRemove(expired.OrderId, out _);
-        }
-
-        public StorePayOrder? Find(string orderId)
-        {
-            Expire();
-            return Pending.GetValueOrDefault(orderId) ?? Delivered.GetValueOrDefault(orderId);
-        }
-
-        public bool MarkPaid(string orderId)
-        {
-            Expire();
-            if (Delivered.ContainsKey(orderId))
-                return true;
-            if (!Pending.TryGetValue(orderId, out StorePayOrder? order))
-                return false;
-            if (!order.Paid)
-            {
-                order.Paid = true;
-                Log.Information("StorePay: order {OrderId} of account {Uid} was paid on the checkout page (goods {GoodsId}).", order.OrderId, order.Uid, order.GoodsId);
-            }
-
-            return true;
-        }
-
-        public IReadOnlyList<StorePayOrder> PendingOrders()
-        {
-            Expire();
-            return Pending.Values.OrderBy(o => o.CreatedAt).ToList();
-        }
-
         public StorePayDelivery? Confirm(uint uid, string? orderId)
         {
-            Expire();
             if (!string.IsNullOrEmpty(orderId) && Delivered.TryGetValue(orderId, out StorePayOrder? done) && done.Uid == uid)
                 return new StorePayDelivery(done, true, []);
+            // a poll without order id: the goods were already given when the order was created, so it only answers "paid"
+            if (string.IsNullOrEmpty(orderId) && !Pending.Values.Any(o => o.Uid == uid) && Delivered.Values.FirstOrDefault(o => o.Uid == uid) is { } last)
+                return new StorePayDelivery(last, true, []);
 
             StorePayOrder? order = !string.IsNullOrEmpty(orderId)
                 ? Pending.GetValueOrDefault(orderId)
                 : Pending.Values.Where(o => o.Uid == uid).LastOrDefault();
-            if (order is null)
-            {
-                // already delivered (the goods are given at order time): answer success so the client stops polling
-                StorePayOrder? doneOrder = !string.IsNullOrEmpty(orderId)
-                    ? Delivered.GetValueOrDefault(orderId)
-                    : Delivered.Values.Where(o => o.Uid == uid).OrderByDescending(o => o.CreatedAt).FirstOrDefault();
-                return doneOrder is not null && doneOrder.Uid == uid ? new StorePayDelivery(doneOrder, true, []) : null;
-            }
-
-            if (order.Uid != uid)
-                return null;
-            // local server: every order counts as paid as soon as the client opens it (no payment provider), the first poll delivers the goods
-            if (!order.Paid)
-                order.Paid = true;
-            if (!Pending.TryRemove(order.OrderId, out _))
+            if (order is null || order.Uid != uid || !Pending.TryRemove(order.OrderId, out _))
                 return null;
 
             StoreGoodData good = tableService.GetTable<StoreGoodData>().First(g => g.Id == order.GoodsId);

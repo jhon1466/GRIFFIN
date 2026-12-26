@@ -391,17 +391,19 @@ namespace Griffin.GameServer.Handlers
             }
 
             // 峰值推定: the client waits for the level update before it leaves the result screen and opens the next level (A-284)
-            if (won && pending?.StartOther is { Length: > 0 } startOther)
+            if (pending?.StartOther is { Length: > 0 } startOther)
             {
                 StageOther other = StageOther.Parser.ParseFrom(Convert.FromBase64String(startOther));
                 if (other.Mythic is { } mythic)
                 {
-                    if (MythicProgress.OnWin(tableService, accountState, uid, mythic) is { } mythicUpdate)
+                    // the result screen reads the level it shows from StageOther.mythic: the official server echoes the one of the start, on a defeat too
+                    response.StageOther = new StageOther { Mythic = mythic };
+                    if (!won)
+                        Log.Information("Mythic stage {Stage} of account {Uid} lost.", stage.Id, uid);
+                    else if (MythicProgress.OnWin(tableService, accountState, uid, mythic) is { } mythicUpdate)
                         connection.Send(mythicUpdate);
                     else
                         Log.Warning("Mythic win of account {Uid}: group {Group} level {Level} is not in SimCombatMythicGroupData/ConfigData.", uid, mythic.Floor, mythic.Level);
-                    // the result screen reads the level it shows from StageOther.mythic (echo of the one the client sent at start)
-                    response.StageOther = new StageOther { Mythic = mythic };
                 }
             }
             else if (won && pending is not null && stage.Id is >= 20000 and < 21000)

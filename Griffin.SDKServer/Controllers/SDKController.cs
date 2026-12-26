@@ -1,5 +1,4 @@
-﻿using System.IO;
-using Microsoft.AspNetCore.Mvc;
+﻿using Microsoft.AspNetCore.Mvc;
 using Serilog;
 
 namespace Griffin.SDKServer.Controllers
@@ -38,25 +37,14 @@ namespace Griffin.SDKServer.Controllers
         [HttpGet("{*catchAll}")]
         public IResult CatchAllGet(string catchAll)
         {
-            Log.Information("HttpGet: {Path} query={Query}", catchAll, Request.QueryString.Value ?? string.Empty);
+            Log.Information($"HttpGet: {catchAll}");
             return Results.Empty;
         }
 
         [HttpPost("{*catchAll}")]
-        public async Task<IResult> CatchAllPost(string catchAll)
+        public IResult CatchAllPost(string catchAll)
         {
-            string body = string.Empty;
-            try
-            {
-                using StreamReader reader = new(Request.Body);
-                body = await reader.ReadToEndAsync();
-            }
-            catch (Exception)
-            {
-                // body not readable: log without it
-            }
-
-            Log.Information("HttpPost: {Path} body={Body}", catchAll, body.Length > 1500 ? body[..1500] : body);
+            Log.Information($"HttpPost: {catchAll}");
             return Results.Empty;
         }
     }
