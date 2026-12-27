@@ -329,7 +329,7 @@ namespace Griffin.GameServer.Services.Darkov
             PbMsg? order = request.Msg(3);
             uint goodId = order is null ? 0 : (uint)order.U(1);
             uint times = order is null ? 0 : (uint)Math.Max(1, order.U(2));
-            if (!RawTables.ById("EsGoodsData").TryGetValue(goodId, out PbMsg? good))
+            if (!RawTables.ById("EsGoodsData").TryGetValue(goodId, out PbMsg? good) || !StoreGoodsFor(store).Contains(goodId))
                 return Refuse();
             PbMsg? item = good.Msg(2);
             PbMsg? price = good.Msg(5);
@@ -603,8 +603,14 @@ namespace Griffin.GameServer.Services.Darkov
         private static (List<(ushort, byte[])>, bool) UpgradeTech(PbMsg request, DarkovProfile profile)
         {
             uint depart = (uint)request.U(1), level = (uint)request.U(2);
-            PbMsg? row = RawTables.Rows("EsTechLevelData").FirstOrDefault(r => r.U(2) == depart && r.U(4) == level);
-            uint cost = row is null ? 0u : (uint)row.U(6);
+            uint current = profile.TechLevels.GetValueOrDefault(depart);
+            if (level <= current)
+                return ([(TechUpgradeReply, new PbW().M(1, new PbW().V(1, depart).V(2, current)).ToArray())], false);
+            // every level in between is paid, and all of them must exist
+            var steps = RawTables.Rows("EsTechLevelData").Where(r => r.U(2) == depart && r.U(4) > current && r.U(4) <= level).ToList();
+            if ((uint)steps.Count != level - current)
+                return Refuse();
+            uint cost = (uint)steps.Sum(r => (long)r.U(6));
             if (cost > profile.Ammo.GetValueOrDefault(Money))
                 return Refuse();
             if (cost > 0)
@@ -673,13 +679,18 @@ namespace Griffin.GameServer.Services.Darkov
         private static (List<(ushort, byte[])>, bool) EnableSeasonTalent(PbMsg request, DarkovProfile profile)
         {
             uint season = (uint)request.U(1), nodeId = (uint)request.U(2), level = (uint)request.U(3);
-            PbMsg? row = RawTables.Rows("SeasonTalentNodeData").FirstOrDefault(r => r.U(2) == nodeId && r.U(4) == level);
-            uint cost = row is null ? 0u : (uint)row.U(8);
+            uint current = profile.SeasonTalents.GetValueOrDefault(nodeId);
+            // every level in between is paid, and all of them must exist; lowering a node costs nothing
+            var steps = RawTables.Rows("SeasonTalentNodeData").Where(r => r.U(2) == nodeId && r.U(4) > current && r.U(4) <= level).ToList();
+            if (level > current && (uint)steps.Count != level - current)
+                return Refuse();
+            uint cost = (uint)steps.Sum(r => (long)r.U(8));
             if (cost > profile.Ammo.GetValueOrDefault(Money))
                 return Refuse();
             var changed = new List<PbW>();
-            if (row?.Msg(9) is { } extra && extra.U(1) != 0 && extra.U(2) != 0)
-                if (!Take(profile, (uint)extra.U(1), (uint)extra.U(2), changed))
+            foreach (PbMsg step in steps)
+                if (step.Msg(9) is { } extra && extra.U(1) != 0 && extra.U(2) != 0
+                    && !Take(profile, (uint)extra.U(1), (uint)extra.U(2), changed))
                     return Refuse();
             if (cost > 0)
                 profile.Ammo[Money] = profile.Ammo.GetValueOrDefault(Money) - cost;
@@ -720,7 +731,10 @@ namespace Griffin.GameServer.Services.Darkov
 
         private static (List<(ushort, byte[])>, bool) ApplyQuickSupply(DarkovProfile profile)
         {
-            // Quick supply / preset restock (26109 -> 26111 {1:1} + 26110 + 10377): ensure active dolls have ammo & basic meds in bag
+            // Quick supply / preset restock (26109 -> 26111 {1:1} + 26110 + 10377): ensure active dolls have ammo & basic meds in bag.
+            // What the storage holds is moved every time; the free top-up only once a day (without a limit it was endless ammunition; the official limit is unknown).
+            long today = (DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 5 * 3600) / 86400;
+            bool free = profile.QuickSupplyDay != today;
             var changed = new List<PbW>();
             var desired = new Dictionary<uint, uint> { [3130101] = 2, [3130201] = 5, [3010101] = 3 };
             foreach (uint heroId in profile.Formation.Where(f => f != 0))
@@ -740,23 +754,24 @@ namespace Griffin.GameServer.Services.Darkov
                     DItem? s = profile.Stash[i];
                     if (s is null || s.Cfg != cfg) continue;
                     uint take = Math.Min(need, s.Count);
-                    if (!GiveBagOnly(profile, cfg, take, changed)) break;
-                    s.Count -= take;
-                    need -= take;
+                    uint placed = GiveBagOnly(profile, cfg, take, changed); // only what fitted leaves the storage
+                    if (placed == 0) break;
+                    s.Count -= placed;
+                    need -= placed;
                     if (s.Count == 0) profile.Stash[i] = null;
                     changed.Add(Slot(3, i, profile.Stash[i]));
                 }
-                if (need > 0)
-                    GiveBagOnly(profile, cfg, need, changed);
+                if (free && need > 0 && GiveBagOnly(profile, cfg, need, changed) > 0)
+                    profile.QuickSupplyDay = today;
             }
-            profile.QuickSupplyClaimed = true;
             var packets = new List<(ushort, byte[])> { (QuickSupplyNotify, new PbW().V(1, 1).ToArray()), (QuickSupplyReply, []) };
             if (changed.Count > 0)
                 packets.Add((ItemUpdate, Update(changed)));
             return (packets, true);
         }
 
-        private static bool GiveBagOnly(DarkovProfile profile, uint cfg, uint amount, List<PbW> changed)
+        /// <summary>Puts what fits of an item into the backpack and returns how much that was.</summary>
+        private static uint GiveBagOnly(DarkovProfile profile, uint cfg, uint amount, List<PbW> changed)
         {
             var info = RawTables.ById("EsItemData").GetValueOrDefault(cfg);
             uint stackLimit = (uint)Math.Max(1, info?.U(5) ?? 1);
@@ -781,7 +796,7 @@ namespace Griffin.GameServer.Services.Darkov
                 left -= add;
                 changed.Add(Slot(0, i, fresh));
             }
-            return left == 0;
+            return amount - left;
         }
 
         // ---- exploration -----------------------------------------------------------------------------------------------------------------------------

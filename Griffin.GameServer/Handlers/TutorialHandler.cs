@@ -6,7 +6,7 @@ using Griffin.GameServer.Services.Darkov;
 
 namespace Griffin.GameServer.Handlers
 {
-    public sealed class TutorialHandler(ITableService tableService, IAccountStateService accountState) : TutorialHandlerBase
+    public sealed class TutorialHandler(ITableService tableService, IAccountStateService accountState, IRewardService rewardService) : TutorialHandlerBase
     {
         private const string DarkovTutorialKey = "darkov.tutorials";
 
@@ -56,9 +56,9 @@ namespace Griffin.GameServer.Handlers
                     DarkovProfile profile = DarkovProfiles.Load(accountState, uid);
                     var changedSlots = new List<PbW>();
                     var changedMoney = new List<uint>();
+                    var granted = new List<Google.Protobuf.IMessage>();
                     foreach ((uint cfg, uint count) in rewards)
                     {
-                        reply.M(1, new PbW().V(1, cfg).V(2, count));
                         if (cfg is 3041001 or 3041002 or 3041006)
                         {
                             profile.Ammo[cfg] = profile.Ammo.GetValueOrDefault(cfg) + count;
@@ -68,16 +68,21 @@ namespace Griffin.GameServer.Handlers
                         {
                             DarkovHub.GiveBagThenStash(profile, cfg, count, changedSlots);
                         }
+                        else if (!rewardService.Grant(uid, cfg, (int)count, granted).Granted) // the other tutorials pay normal items of the account
+                            continue;
+                        reply.M(1, new PbW().V(1, cfg).V(2, count)); // only what was really given is shown
                     }
-                    DarkovProfiles.Save(accountState, uid, profile);
+                    if (changedSlots.Count > 0 || changedMoney.Count > 0)
+                        DarkovProfiles.Save(accountState, uid, profile);
+                    foreach (Google.Protobuf.IMessage message in granted)
+                        connection.Send(message);
                     connection.SendRawPacketsWith([(11405, reply.ToArray())]);
                     if (changedSlots.Count > 0 || changedMoney.Count > 0)
                         connection.SendRawPacketsWith([(DarkovHub.ItemUpdate, DarkovHub.Update(changedSlots, profile, changedMoney))]);
                     return;
                 }
-                foreach ((uint cfg, uint count) in rewards)
-                    reply.M(1, new PbW().V(1, cfg).V(2, count));
             }
+            // no reward, or already collected: an empty answer
             connection.SendRawPacketsWith([(11405, reply.ToArray())]);
         }
 

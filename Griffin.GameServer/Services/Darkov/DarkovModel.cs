@@ -120,7 +120,8 @@ namespace Griffin.GameServer.Services.Darkov
         public Dictionary<uint, uint> SeasonTalents { get; set; } = [];
         /// <summary>Enabled general talent node ids.</summary>
         public List<uint> GeneralTalents { get; set; } = [];
-        public bool QuickSupplyClaimed { get; set; }
+        /// <summary>Day (days since 1970, changing at 05:00 UTC like the store) on which the free part of the quick supply was last given.</summary>
+        public long QuickSupplyDay { get; set; }
 
         public ulong NewUid() => ++NextUid;
 
