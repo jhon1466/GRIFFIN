@@ -24,8 +24,8 @@ namespace Griffin.GameServer.Services.Darkov
     /// </summary>
     public sealed class DarkovRawHandler(IAccountStateService accountState, ConnectionManager connections) : IRawPacketHandler
     {
-        private const ushort March = 26002, Exit = 26004, Start = 26006, Loaded = 26008, Heartbeat = 26010, Op = 26012;
-        private const ushort ExitReply = 26005;
+        private const ushort March = 26002, Exit = 26004, Start = 26006, Loaded = 26008, Heartbeat = 26010, Op = 26012, RoomEnd = 26114;
+        private const ushort ExitReply = 26005, RoomEndReply = 26115;
 
         public bool TryHandle(Connection connection, ushort rawMsgId, byte[] payload)
         {
@@ -43,7 +43,7 @@ namespace Griffin.GameServer.Services.Darkov
                 return true;
             }
 
-            if (rawMsgId is not (March or Exit or Start or Loaded or Heartbeat or Op))
+            if (rawMsgId is not (March or Exit or Start or Loaded or Heartbeat or Op or RoomEnd))
                 return false;
 
             PbMsg request = PbMsg.Parse(payload);
@@ -100,6 +100,13 @@ namespace Griffin.GameServer.Services.Darkov
                         return false;
                     packets = room.Ops(request);
                     break;
+                case RoomEnd:
+                    room = Find(connection, 0);
+                    if (room is null)
+                        return false;
+                    room.CompleteTutorial();
+                    packets = [(RoomEndReply, new PbW().V(1, 1).ToArray())];
+                    break;
                 default:
                     room = Find(connection, 0);
                     if (room is null)
@@ -154,11 +161,13 @@ namespace Griffin.GameServer.Services.Darkov
             Connection? main = connections.Connections.FirstOrDefault(c => c.Account?.Uid == room.Uid);
             if (main is not null)
             {
-                if (room.Win)
+                if (room.Win && room.Preset == 0)
                     main.SendRawPacketsWith([(26030, new PbW().V(1, profile.Exp).ToArray())]);
                 main.SendRawPacketsWith([(DarkovQuests.GetReply, new PbW().B(1, DarkovQuests.List(profile)).ToArray())]);
                 main.SendRawPacketsWith([(DarkovHub.ExplorationReply, DarkovHub.ExplorationList(profile))]);
-                main.SendRawPacketsWith([(26001, DarkovWire.Info(profile))]);
+                main.SendRawPacketsWith([(26001, DarkovWire.Info(profile, room.RoomId, room.Stage))]);
+                if (room.FinishedPayload is not null)
+                    main.SendRawPacketsWith([(DarkovRoom.MsgFinished, room.FinishedPayload)]);
             }
 
             Log.Information("Darkov: room {Room} of account {Uid} finished ({Result}), exp now {Exp}.", room.RoomId, room.Uid, room.Win ? "won" : "lost", profile.Exp);

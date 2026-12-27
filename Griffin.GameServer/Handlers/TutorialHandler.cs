@@ -2,21 +2,89 @@
 using Griffin.Common.Proto;
 using Griffin.Common.Table;
 using Griffin.GameServer.Services;
+using Griffin.GameServer.Services.Darkov;
 
 namespace Griffin.GameServer.Handlers
 {
-    public sealed class TutorialHandler(ITableService tableService) : TutorialHandlerBase
+    public sealed class TutorialHandler(ITableService tableService, IAccountStateService accountState) : TutorialHandlerBase
     {
+        private const string DarkovTutorialKey = "darkov.tutorials";
+
+        private sealed class DarkovTutorialState
+        {
+            public HashSet<uint> FinishedGroups { get; set; } = [];
+            public HashSet<uint> SentPages { get; set; } = [];
+        }
+
+        private DarkovTutorialState LoadDarkovTutorials(uint uid) =>
+            accountState.Get<DarkovTutorialState>(uid, DarkovTutorialKey) ?? new DarkovTutorialState();
+
+        private void SaveDarkovTutorials(uint uid, DarkovTutorialState state) =>
+            accountState.Set(uid, DarkovTutorialKey, state);
+
+        private static bool IsDarkovLobbyGuideGroup(uint group) => group is >= 89100 and <= 89199;
+
         public override void HandleTutorialFinish(CS_TutorialFinish request, Connection connection)
         {
-            // one confirmation per finished group (the tutorial state itself is the fixed "all finished" list of TutorialInfo)
+            if (connection.Account is not null)
+            {
+                var darkovGroups = request.GroupIds.Where(IsDarkovLobbyGuideGroup).ToList();
+                if (darkovGroups.Count > 0)
+                {
+                    DarkovTutorialState state = LoadDarkovTutorials(connection.Account.Uid);
+                    foreach (uint g in darkovGroups)
+                        state.FinishedGroups.Add(g);
+                    SaveDarkovTutorials(connection.Account.Uid, state);
+                }
+            }
             foreach (uint group in request.GroupIds)
                 connection.Send(new SC_TutorialFinish { GroupId = group, TutorialType = request.TutorialType });
+        }
+
+        public override void HandleTutorialSend(CS_TutorialSend request, Connection connection)
+        {
+            uint pageId = request.PageId;
+            var reply = new PbW();
+            if (connection.Account is not null && RawTables.ById("SystemTutorialPageData").TryGetValue(pageId, out PbMsg? page))
+            {
+                uint uid = connection.Account.Uid;
+                DarkovTutorialState state = LoadDarkovTutorials(uid);
+                var rewards = page.Msgs(24).Where(m => m.U(1) != 0 && m.U(2) != 0).Select(m => ((uint)m.U(1), (uint)m.U(2))).ToList();
+                if (rewards.Count > 0 && state.SentPages.Add(pageId))
+                {
+                    SaveDarkovTutorials(uid, state);
+                    DarkovProfile profile = DarkovProfiles.Load(accountState, uid);
+                    var changedSlots = new List<PbW>();
+                    var changedMoney = new List<uint>();
+                    foreach ((uint cfg, uint count) in rewards)
+                    {
+                        reply.M(1, new PbW().V(1, cfg).V(2, count));
+                        if (cfg is 3041001 or 3041002 or 3041006)
+                        {
+                            profile.Ammo[cfg] = profile.Ammo.GetValueOrDefault(cfg) + count;
+                            changedMoney.Add(cfg);
+                        }
+                        else if (RawTables.ById("EsItemData").ContainsKey(cfg))
+                        {
+                            DarkovHub.GiveBagThenStash(profile, cfg, count, changedSlots);
+                        }
+                    }
+                    DarkovProfiles.Save(accountState, uid, profile);
+                    connection.SendRawPacketsWith([(11405, reply.ToArray())]);
+                    if (changedSlots.Count > 0 || changedMoney.Count > 0)
+                        connection.SendRawPacketsWith([(DarkovHub.ItemUpdate, DarkovHub.Update(changedSlots, profile, changedMoney))]);
+                    return;
+                }
+                foreach ((uint cfg, uint count) in rewards)
+                    reply.M(1, new PbW().V(1, cfg).V(2, count));
+            }
+            connection.SendRawPacketsWith([(11405, reply.ToArray())]);
         }
 
 
         public override void HandleTutorialInfo(CS_TutorialInfo request, Connection connection)
         {
+            DarkovTutorialState? darkovState = connection.Account is null ? null : LoadDarkovTutorials(connection.Account.Uid);
             // every tutorial group of the client's own tables is reported as finished (the first-battle guide groups 1010101,
             // 1010111, 1010121... included): the private server has no tutorial progression to track
             var info = new SC_TutorialInfo
@@ -109,9 +177,21 @@ namespace Griffin.GameServer.Handlers
             foreach (uint group in tableService.GetTable<TutorialGroupData>().Select(row => row.Id))
                 info.TutorialInfo.Finished[group] = true;
             // the system tutorials (SystemTutorialGroupData, e.g. 4301 of the weapon parts panel) are guided overlays that wait for a click on a highlighted button:
-            // left unfinished they block the panel ("the game freezes when a part is upgraded", client log 21:40)
+            // left unfinished they block the panel ("the game freezes when a part is upgraded", client log 21:40).
+            // Darkov Suomi lobby guide groups (89100..89199) are tracked per account so the player gets Suomi's full post-prologue progression guides & rewards.
             foreach (uint group in tableService.GetTable<SystemTutorialGroupData>().Select(row => TableFields.U(row, 1)))
-                info.TutorialInfo.Finished[group] = true;
+            {
+                if (IsDarkovLobbyGuideGroup(group))
+                {
+                    if (darkovState is not null && darkovState.FinishedGroups.Contains(group))
+                        info.TutorialInfo.Finished[group] = true;
+                }
+                else
+                    info.TutorialInfo.Finished[group] = true;
+            }
+            if (darkovState is not null)
+                foreach (uint sentPage in darkovState.SentPages)
+                    info.TutorialInfo.Sends[sentPage] = true;
             connection.Send(2, info);
         }
     }
