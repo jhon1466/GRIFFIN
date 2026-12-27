@@ -24,6 +24,8 @@ namespace Griffin.GameServer.Services.Darkov
         public uint Frame { get; set; }
         public uint DropPlan { get; set; }
         public uint Rolls { get; set; }
+        /// <summary>Raw <c>EsIobjDepotV1Data</c> field 8 parameter (e.g. teleport destination "x,y,z", key/bridge cost "ms;items;counts").</summary>
+        public string Param { get; set; } = "";
         /// <summary>What it holds once it is opened or killed (null while it has not been rolled).</summary>
         public List<DItem?>? Container { get; set; }
 
@@ -70,6 +72,56 @@ namespace Griffin.GameServer.Services.Darkov
         }
     }
 
+    /// <summary>A wave-spawning POI stronghold (<c>DarkovPoiDepotV1Data</c> template 1005): spawns enemies periodically when alive count is below <see cref="MaxAlive"/>, and unlocks <see cref="RewardUnitIds"/> to <see cref="UnlockState"/> once cleared.</summary>
+    public sealed class DPoiSpawner
+    {
+        public ulong PoiV1 { get; init; }
+        public uint PoiId { get; init; }
+        public List<uint> SpawnerUnitIds { get; } = [];
+        public List<uint> RewardUnitIds { get; } = [];
+        public uint SpawnGroup { get; init; }
+        public uint MaxAlive { get; init; }
+        public uint IntervalFrames { get; init; }
+        public uint CountPerTick { get; init; }
+        public uint SpawnState { get; init; }
+        public uint UnlockState { get; init; } = 106;
+        public uint DelayFrames { get; init; }
+        public List<DUnit> Templates { get; } = [];
+    }
+
+    /// <summary>A puzzle / timed shooting POI (<c>DarkovPoiDepotV1Data</c> template 1001 / 9001): triggered by <see cref="TriggerCfg"/>, unlocks <see cref="RewardCfg"/> to <see cref="UnlockState"/> on completion.</summary>
+    public sealed class DPoiPuzzle
+    {
+        public ulong PoiV1 { get; init; }
+        public uint PoiId { get; init; }
+        public uint TriggerCfg { get; init; }
+        public uint RewardCfg { get; init; }
+        public uint UnlockState { get; init; } = 602;
+    }
+
+    /// <summary>A pedal / rune puzzle POI (<c>DarkovPoiDepotV1Data</c> template 1002): when all <see cref="TriggerCfgs"/> reach <see cref="TriggerState"/>, transitions <see cref="RewardCfgs"/> to <see cref="RewardStates"/>.</summary>
+    public sealed class DPoiPedal
+    {
+        public ulong PoiV1 { get; init; }
+        public uint PoiId { get; init; }
+        public List<uint> TriggerCfgs { get; init; } = [];
+        public List<uint> RewardCfgs { get; init; } = [];
+        public uint TriggerState { get; init; } = 422;
+        public List<uint> RewardStates { get; init; } = [];
+    }
+
+    /// <summary>Wave / defense / clear-enemies POI (<c>DarkovPoiDepotV1Data</c> templates 1006 Airdrop, 1008 Clear-to-Unlock, 2001/2004 Guard, 2002/2003 Occupy).</summary>
+    public sealed class DPoiWaveEvent
+    {
+        public ulong PoiV1 { get; init; }
+        public uint PoiId { get; init; }
+        public uint Template { get; init; }
+        public uint TriggerCfg { get; init; }
+        public List<uint> RewardCfgs { get; init; } = [];
+        public List<uint> WaveGroups { get; init; } = [];
+        public List<uint> TargetStates { get; init; } = [];
+    }
+
     /// <summary>
     /// The world of a room generated from the client tables of the mode (A-145): the stage level picks the depot rows (<c>EsIobjDepotV1</c> interactive objects with their
     /// drop plan and chance, <c>EsEnemyDepotV1</c> enemies grouped by <c>EsEnemySpawnGroupV1</c>) and the points of interest (<c>DarkovPoiDepotV1</c>).
@@ -80,6 +132,11 @@ namespace Griffin.GameServer.Services.Darkov
         public uint Variant { get; init; }
         public List<DUnit> Units { get; } = [];
         public List<(ulong V1, uint Poi)> Pois { get; } = [];
+        public List<(ulong V1, uint Poi)> AlwaysActivePois { get; } = [];
+        public List<DPoiSpawner> Spawners { get; } = [];
+        public List<DPoiPuzzle> Puzzles { get; } = [];
+        public List<DPoiPedal> Pedals { get; } = [];
+        public List<DPoiWaveEvent> WaveEvents { get; } = [];
         public (long X, long Y, long Z) Spawn { get; set; }
         public uint NextId { get; set; } = 1002;
         public uint SpawnPoi { get; set; }
@@ -95,12 +152,56 @@ namespace Griffin.GameServer.Services.Darkov
                 foreach (ulong depot in group.Nums(4))
                     depotGroup[depot] = ((uint)group.U(2), (uint)group.U(8), (uint)group.U(10));
 
-            // enemies: half of the rows of the level
+            // EsStageLevelData f8 lists the initial interactive objects of the level (excluding quest-spawned objects, challenge phantoms, and event objects).
+            // For training stages (2001..2018), f9 also defines the initial enemy groups while script effects spawn later waves.
+            HashSet<ulong>? initialIobjCfgs = null;
+            HashSet<ulong>? initialEnemyGroups = null;
+            PbMsg? levelRow = RawTables.Rows("EsStageLevelData").FirstOrDefault(r => r.U(2) == stage && r.U(3) == variant);
+            if (levelRow is not null)
+            {
+                var f8 = levelRow.Nums(8);
+                if (f8.Count > 0) initialIobjCfgs = [.. f8];
+                if (stage is >= 2001 and <= 2018)
+                    initialEnemyGroups = [.. levelRow.Nums(9)];
+            }
+
+            // Exclude dynamically-spawned wave groups (EsTargetEffectData type 4 quest spawns, trigger-activated POI waves,
+            // DarkovGlobalEventData storm/night waves like 10010038 Lv.15, and DarkovSpEventData/DarkovPoiEventData random events) from initial open-world enemy placement
+            HashSet<uint>? dynamicEnemyGroups = null;
+            if (initialEnemyGroups is null)
+            {
+                dynamicEnemyGroups = [];
+                foreach (PbMsg eff in RawTables.Rows("EsTargetEffectData").Where(r => r.U(2) == 4))
+                    if (uint.TryParse(eff.Str(3), out uint g) && g != 0)
+                        dynamicEnemyGroups.Add(g);
+                foreach (PbMsg poiRow in RawTables.Rows("DarkovPoiDepotV1Data").Where(r => r.U(1).ToString().StartsWith(prefix) && r.U(5) != 0))
+                    foreach (string part in poiRow.Str(7).Split(new[] { ';', ',' }, StringSplitOptions.RemoveEmptyEntries))
+                        if (uint.TryParse(part, out uint g) && g != 0)
+                            dynamicEnemyGroups.Add(g);
+                foreach (PbMsg ge in RawTables.Rows("DarkovGlobalEventData").Where(r => r.U(4) == 1))
+                    foreach (string token in ge.Str(6).Split(':', StringSplitOptions.RemoveEmptyEntries))
+                        if (uint.TryParse(token, out uint g) && g != 0)
+                            dynamicEnemyGroups.Add(g);
+                foreach (PbMsg sp in RawTables.Rows("DarkovSpEventData"))
+                    foreach (string token in sp.Str(7).Split(new[] { ':', ';', ',' }, StringSplitOptions.RemoveEmptyEntries))
+                        if (uint.TryParse(token, out uint g) && g != 0)
+                            dynamicEnemyGroups.Add(g);
+                foreach (PbMsg pe in RawTables.Rows("DarkovPoiEventData"))
+                    foreach (string token in pe.Str(4).Split(new[] { ':', ';', ',' }, StringSplitOptions.RemoveEmptyEntries))
+                        if (uint.TryParse(token, out uint g) && g != 0)
+                            dynamicEnemyGroups.Add(g);
+            }
+
+            // enemies: half of the rows of the level (or only initial groups on training stages)
             foreach (PbMsg row in RawTables.Rows("EsEnemyDepotV1Data").Where(r => r.U(1).ToString().StartsWith(prefix)))
             {
                 ulong depot = row.U(2);
                 bool grouped = depotGroup.TryGetValue(depot, out var group);
-                if (grouped && group.Cfg != 0 && rng.NextDouble() > 0.5)
+                if (initialEnemyGroups is not null && (!grouped || !initialEnemyGroups.Contains(group.Group)))
+                    continue;
+                if (dynamicEnemyGroups is not null && grouped && (dynamicEnemyGroups.Contains(group.Group) || (group.Cfg == 0 && group.Group % 10000 >= 2000)))
+                    continue;
+                if (initialEnemyGroups is null && grouped && group.Cfg != 0 && rng.NextDouble() > 0.5)
                     continue;
                 // small stages list the enemy configuration on the row itself
                 uint cfg = grouped ? PickEnemy(enemyGroupCfg, group.Cfg, rng) : 0;
@@ -111,16 +212,19 @@ namespace Griffin.GameServer.Services.Darkov
                 long[] pos = RawTables.Numbers(row.Str(4));
                 if (pos.Length < 3)
                     continue;
+                uint enemyLevel = grouped ? (group.Level <= 2 ? group.Level : group.Level + (uint)rng.Next(0, 2)) : 1;
                 world.Units.Add(new DUnit
                 {
-                    Id = world.NextId++, Enemy = true, Yaw = (uint)row.U(5), Cfg = cfg, Level = grouped ? group.Level + (uint)rng.Next(0, 2) : 1, X = pos[0], Y = pos[1], Z = pos[2], Depot = depot, V1 = row.U(1), Group = group.Group,
-                    Field6 = DarkovLearned.EnemyField6.GetValueOrDefault((uint)row.U(1)),
+                    Id = world.NextId++, Enemy = true, Yaw = (uint)row.U(5), Cfg = cfg, Level = enemyLevel, X = pos[0], Y = pos[1], Z = pos[2], Depot = depot, V1 = row.U(1), Group = group.Group,
+                    Field6 = ComputeEnemyField6(cfg, enemyLevel),
                 });
             }
 
             // interactive objects: the kinds the official server was seen to place, with the chance the row declares
             foreach (PbMsg row in RawTables.Rows("EsIobjDepotV1Data").Where(r => r.U(1).ToString().StartsWith(prefix)))
             {
+                if (initialIobjCfgs is not null && !initialIobjCfgs.Contains(row.U(2)))
+                    continue;
                 // the object type (EsInterMain): the row's own type, or the type of its configuration when the row uses a stage-specific one; the table holds the initial state (14) and amount (7)
                 uint kind = (uint)row.U(4);
                 var interMain = RawTables.ById("EsInterMainData");
@@ -129,9 +233,10 @@ namespace Griffin.GameServer.Services.Darkov
                 if (!interMain.TryGetValue(kind, out PbMsg? inter) || !inter.Has(14))
                     continue;
                 (uint State, uint Count) learned = ((uint)inter.U(14), inter.U(7) == ulong.MaxValue ? 0 : (uint)inter.U(7));
-                string[] plan = row.Str(8).Split(';');
+                string rawParam = row.Str(8);
+                string[] plan = rawParam.Split(';');
                 double chance = 1, percent0 = 0;
-                if (plan.Length >= 3 && uint.TryParse(plan[0], out _) && double.TryParse(plan[2], out double percent) && percent > 0)
+                if (plan.Length >= 3 && uint.TryParse(plan[0], out _) && double.TryParse(plan[2], out double percent) && percent > 0 && kind < 200)
                 {
                     chance = percent / 100.0;
                     percent0 = percent;
@@ -143,7 +248,7 @@ namespace Griffin.GameServer.Services.Darkov
                     continue;
                 var unit = new DUnit
                 {
-                    Id = world.NextId++, Cfg = (uint)row.U(2), X = pos[0], Y = pos[1], Z = pos[2], State = learned.State, Count = learned.Count, V1 = row.U(1), Kind = kind,
+                    Id = world.NextId++, Cfg = (uint)row.U(2), X = pos[0], Y = pos[1], Z = pos[2], State = learned.State, Count = learned.Count, V1 = row.U(1), Kind = kind, Param = rawParam,
                 };
                 if (plan.Length >= 3 && uint.TryParse(plan[0], out uint planId) && uint.TryParse(plan[1], out uint rolls) && percent0 > 0)
                 {
@@ -162,9 +267,86 @@ namespace Griffin.GameServer.Services.Darkov
                 unit.Id = next++;
             world.NextId = next;
 
-            // points of interest of the level
+            // points of interest of the level (all table-driven templates: 1001/9001 timed shooting, 1002 pedal puzzle, 1005 stronghold spawner, 1006 airdrop, 1008 clear-to-unlock, 2001..2004 guard/occupy)
             foreach (PbMsg row in RawTables.Rows("DarkovPoiDepotV1Data").Where(r => r.U(1).ToString().StartsWith(prefix)))
+            {
                 world.Pois.Add((row.U(1), (uint)row.U(2)));
+                if (row.U(5) == 0)
+                    world.AlwaysActivePois.Add((row.U(1), (uint)row.U(2)));
+                uint tpl = (uint)row.U(4);
+                if (tpl is 1001 or 9001)
+                {
+                    uint triggerCfg = (uint)row.U(5);
+                    uint rewardCfg = uint.TryParse(row.Str(6).Split(';')[0].Split(',')[0], out uint rc) ? rc : 0u;
+                    string[] p8 = row.Str(8).Split(';');
+                    uint unlockState = p8.Length >= 3 && uint.TryParse(p8[2], out uint us) ? us : 602u;
+                    world.Puzzles.Add(new DPoiPuzzle { PoiV1 = row.U(1), PoiId = (uint)row.U(2), TriggerCfg = triggerCfg, RewardCfg = rewardCfg, UnlockState = unlockState });
+                    continue;
+                }
+                if (tpl == 1002)
+                {
+                    string[] p6 = row.Str(6).Split(';');
+                    string[] p8 = row.Str(8).Split(';');
+                    var trigCfgs = p6.Length > 0 ? p6[0].Split(',', StringSplitOptions.RemoveEmptyEntries).Select(s => uint.TryParse(s, out uint v) ? v : 0u).Where(v => v != 0).ToList() : [];
+                    var rewCfgs = p6.Length > 1 ? p6[1].Split(',', StringSplitOptions.RemoveEmptyEntries).Select(s => uint.TryParse(s, out uint v) ? v : 0u).Where(v => v != 0).ToList() : [];
+                    uint trigState = p8.Length > 0 && uint.TryParse(p8[0], out uint ts) ? ts : 422u;
+                    var rewStates = p8.Length > 1 ? p8[1].Split(',', StringSplitOptions.RemoveEmptyEntries).Select(s => uint.TryParse(s, out uint v) ? v : 0u).Where(v => v != 0).ToList() : [602u];
+                    if (trigCfgs.Count > 0)
+                        world.Pedals.Add(new DPoiPedal { PoiV1 = row.U(1), PoiId = (uint)row.U(2), TriggerCfgs = trigCfgs, RewardCfgs = rewCfgs, TriggerState = trigState, RewardStates = rewStates });
+                    continue;
+                }
+                if (tpl is 1006 or 1008 or 2001 or 2002 or 2003 or 2004)
+                {
+                    var rewCfgs = row.Str(6).Split(new[] { ';', ',' }, StringSplitOptions.RemoveEmptyEntries).Select(s => uint.TryParse(s, out uint v) ? v : 0u).Where(v => v != 0).ToList();
+                    var waves = row.Str(7).Split(new[] { ';', ',' }, StringSplitOptions.RemoveEmptyEntries).Select(s => uint.TryParse(s, out uint v) ? v : 0u).Where(v => v != 0).ToList();
+                    string[] p8 = row.Str(8).Split(';');
+                    var targetStates = tpl == 1008 && p8.Length >= 2
+                        ? p8[1].Split(',', StringSplitOptions.RemoveEmptyEntries).Select(s => uint.TryParse(s, out uint v) ? v : 0u).Where(v => v != 0).ToList()
+                        : (tpl == 1006 && p8.Length >= 1
+                            ? p8[0].Split(',', StringSplitOptions.RemoveEmptyEntries).Select(s => uint.TryParse(s, out uint v) ? v : 0u).Where(v => v != 0).ToList()
+                            : []);
+                    world.WaveEvents.Add(new DPoiWaveEvent { PoiV1 = row.U(1), PoiId = (uint)row.U(2), Template = tpl, TriggerCfg = (uint)row.U(5), RewardCfgs = rewCfgs, WaveGroups = waves, TargetStates = targetStates });
+                    continue;
+                }
+                if (tpl != 1005)
+                    continue;
+                string[] parts = row.Str(8).Split(';');
+                if (parts.Length < 4 || !uint.TryParse(parts[0], out uint maxAlive) || !uint.TryParse(parts[1], out uint intervalMs)
+                    || !uint.TryParse(parts[2], out uint countPerTick) || !uint.TryParse(parts[3], out uint spawnState))
+                    continue;
+                uint spawnerUnlockState = parts.Length >= 5 && uint.TryParse(parts[4], out uint sus) ? sus : 106u;
+                uint delayMs = parts.Length >= 6 && uint.TryParse(parts[5], out uint dms) ? dms : 500;
+                if (!uint.TryParse(row.Str(7).Split(',')[0], out uint spawnGroup) || spawnGroup == 0)
+                    continue;
+                var spawner = new DPoiSpawner
+                {
+                    PoiV1 = row.U(1),
+                    PoiId = (uint)row.U(2),
+                    SpawnGroup = spawnGroup,
+                    MaxAlive = Math.Max(1u, maxAlive),
+                    IntervalFrames = Math.Max(10u, intervalMs / 50u),
+                    CountPerTick = Math.Max(1u, countPerTick),
+                    SpawnState = spawnState,
+                    UnlockState = spawnerUnlockState,
+                    DelayFrames = Math.Max(2u, delayMs / 50u),
+                };
+                var spawnerCfgs = row.Str(6).Split(',', StringSplitOptions.RemoveEmptyEntries)
+                    .Select(s => uint.TryParse(s, out uint c) ? c : 0u).Where(c => c != 0).ToHashSet();
+                foreach (DUnit iobj in world.Units.Where(u => !u.Enemy && spawnerCfgs.Contains(u.Cfg)))
+                {
+                    if (iobj.State == 111)
+                        spawner.RewardUnitIds.Add(iobj.Id);
+                    else
+                        spawner.SpawnerUnitIds.Add(iobj.Id);
+                }
+                foreach (DUnit enemy in world.Units.Where(u => u.Enemy && u.Group == spawnGroup))
+                {
+                    enemy.Dynamic = true;
+                    spawner.Templates.Add(enemy);
+                }
+                if (spawner.Templates.Count > 0)
+                    world.Spawners.Add(spawner);
+            }
 
             // where the player appears: the spawn row of the point of interest asked for (any variant), or the first one of the level
             var spawns = RawTables.Rows("EsPlayerSpawnV1Data").Where(r => r.U(1).ToString().StartsWith(stage.ToString())).ToList();
@@ -174,6 +356,95 @@ namespace Griffin.GameServer.Services.Darkov
             long[] at = spawn is null ? [] : RawTables.Numbers(spawn.Str(4));
             world.Spawn = at.Length >= 3 ? (at[0], at[1], at[2]) : (19056, 500, 3029);
             return world;
+        }
+
+        /// <summary>Builds a dynamic interactive object from <c>EsIobjDepotV1Data</c> by config id (used by <c>EsTargetEffectData</c> type 1).</summary>
+        public DUnit? BuildDynamicIobj(uint cfg, uint frame)
+        {
+            string prefix = $"{Stage}{Variant}";
+            PbMsg? row = RawTables.Rows("EsIobjDepotV1Data").FirstOrDefault(r => r.U(2) == cfg && r.U(1).ToString().StartsWith(prefix))
+                ?? RawTables.Rows("EsIobjDepotV1Data").FirstOrDefault(r => r.U(2) == cfg);
+            if (row is null)
+                return null;
+            uint kind = (uint)row.U(4);
+            var interMain = RawTables.ById("EsInterMainData");
+            if (!interMain.ContainsKey(kind) && RawTables.ById("EsIobjDepotData").TryGetValue(row.U(2), out PbMsg? config))
+                kind = (uint)config.U(2);
+            if (!interMain.TryGetValue(kind, out PbMsg? inter) || !inter.Has(14))
+                return null;
+            long[] pos = RawTables.Numbers(row.Str(5));
+            if (pos.Length < 3)
+                return null;
+            string rawParam = row.Str(8);
+            string[] plan = rawParam.Split(';');
+            var created = new DUnit
+            {
+                Id = NextId++, Cfg = (uint)row.U(2), X = pos[0], Y = pos[1], Z = pos[2],
+                State = (uint)inter.U(14), Count = inter.U(7) == ulong.MaxValue ? 0 : (uint)inter.U(7),
+                V1 = row.U(1), Kind = kind, Param = rawParam, Dynamic = true, Frame = frame,
+            };
+            if (plan.Length >= 3 && uint.TryParse(plan[0], out uint planId) && uint.TryParse(plan[1], out uint rolls) && double.TryParse(plan[2], out double pct) && pct > 0)
+            {
+                created.DropPlan = planId;
+                created.Rolls = rolls;
+            }
+            return created;
+        }
+
+        /// <summary>Builds dynamic enemies for a spawn group from <c>EsEnemySpawnGroupV1Data</c> / <c>EsEnemyDepotV1Data</c> (used by <c>EsTargetEffectData</c> type 4).</summary>
+        public List<DUnit> BuildDynamicEnemyGroup(uint spawnGroup, uint frame, Random rng)
+        {
+            string prefix = $"{Stage}{Variant}";
+            var enemyGroupCfg = RawTables.ById("EsEnemyGroupConfigData");
+            PbMsg? groupRow = RawTables.Rows("EsEnemySpawnGroupV1Data").FirstOrDefault(r => r.U(2) == spawnGroup && r.U(1).ToString().StartsWith(prefix))
+                ?? RawTables.Rows("EsEnemySpawnGroupV1Data").FirstOrDefault(r => r.U(2) == spawnGroup);
+            var depots = groupRow is null ? new HashSet<ulong>() : groupRow.Nums(4).ToHashSet();
+            uint groupCfg = groupRow is null ? 0 : (uint)groupRow.U(8);
+            uint level = groupRow is null ? 1 : (uint)Math.Max(1, groupRow.U(10));
+            var list = new List<DUnit>();
+            foreach (PbMsg row in RawTables.Rows("EsEnemyDepotV1Data").Where(r => r.U(1).ToString().StartsWith(prefix) && depots.Contains(r.U(2))))
+            {
+                uint cfg = groupCfg != 0 ? PickEnemy(enemyGroupCfg, groupCfg, rng) : 0;
+                if (cfg == 0) cfg = (uint)row.U(6);
+                if (cfg == 0) continue;
+                long[] pos = RawTables.Numbers(row.Str(4));
+                if (pos.Length < 3) continue;
+                list.Add(new DUnit
+                {
+                    Id = NextId++, Enemy = true, Yaw = (uint)row.U(5), Cfg = cfg, Level = level,
+                    X = pos[0], Y = pos[1], Z = pos[2], Depot = row.U(2), V1 = row.U(1), Group = spawnGroup,
+                    Field6 = ComputeEnemyField6(cfg, level), Dynamic = true, Frame = frame,
+                });
+            }
+            return list;
+        }
+
+        /// <summary>
+        /// Computes <c>Comp 8</c> enemy <c>field 6</c>: <c>(Level &lt;&lt; 16) | (ArmorConfigId &lt;&lt; 8) | BulletConfigId</c>
+        /// (<c>DarkovEnemyArmorConfigData</c> id 1..210 and <c>DarkovEnemyBulletConfigData</c> id 1..70).
+        /// When omitted (0), the client enemy has no bullet config and cannot fire.
+        /// </summary>
+        public static ulong ComputeEnemyField6(uint cfg, uint level)
+        {
+            uint lv = Math.Max(1u, Math.Min(level, 255u));
+            uint armorStep = lv >= 4 ? 42u : lv == 3 ? 21u : 0u;
+            uint family = cfg / 100;
+            (uint armorBase, uint bullet) = family switch
+            {
+                6110 => (9u, 9u),
+                6112 => (9u, 2u),
+                6113 => (9u, 2u),
+                6114 => (16u, 9u),
+                6116 => (9u, 30u),
+                6141 => (72u, 16u),
+                6145 => (72u, 23u),
+                6169 => (100u, 2u),
+                6213 => (107u, 37u),
+                8000 => (cfg == 800011 ? 116u : 114u, cfg == 800011 ? 46u : 44u),
+                _ => RawTables.ById("EsEnemyConfigData").TryGetValue(cfg, out PbMsg? ec) && ec.U(24) != 0 ? (9u, 9u) : (107u, 37u),
+            };
+            uint armor = family is 6141 or 6145 or 6169 or 8000 ? armorBase : Math.Min(210u, armorBase + armorStep);
+            return ((ulong)lv << 16) | ((ulong)armor << 8) | bullet;
         }
 
         private static uint PickEnemy(IReadOnlyDictionary<ulong, PbMsg> groups, uint groupConfig, Random rng)

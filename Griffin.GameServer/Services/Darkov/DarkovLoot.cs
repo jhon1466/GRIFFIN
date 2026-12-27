@@ -12,7 +12,9 @@ namespace Griffin.GameServer.Services.Darkov
                 return pool;
             var all = new List<(uint, uint, int)>();
             foreach (PbMsg row in RawTables.Rows("EsDropItemData"))
-                all.AddRange(Entries(row.Str(2)));
+                foreach (var e in Entries(row.Str(2)))
+                    if (e.Cfg / 1000 != 302255)
+                        all.Add(e);
             return pool = all;
         }
 
@@ -28,16 +30,24 @@ namespace Griffin.GameServer.Services.Darkov
 
         public static uint EnemyPlan(uint enemyCfg) => 10000 + enemyCfg % 100;
 
-        /// <summary>The official server's real behaviour (the client tables do not hold its drop data): a container gets one of the sets of stacks the official containers of the same plan held.</summary>
+        /// <summary>The official server's real behaviour (the client tables do not hold its drop data): a container gets one of the sets of stacks the official containers of the same plan held (excluding quest-only <c>302255xxx</c> items).</summary>
         public static List<DItem?>? Observed(Random rng, DarkovProfile profile, uint stage, uint plan, bool corpse)
         {
             (uint Cfg, uint Count, uint Cur, uint Max)[][]? sets = corpse ? DarkovLearned.CorpseLoot : PlanSets(stage, plan);
             if (sets is null || sets.Length == 0)
                 return null;
-            var chosen = sets[rng.Next(sets.Length)];
+            // Exclude snapshots that contained only quest-exclusive items (302255xxx) leaked from quest boxes/enemies
+            var validSets = sets.Where(s => s.Any(st => st.Cfg / 1000 != 302255)).ToArray();
+            if (validSets.Length == 0)
+                return null;
+            var chosen = validSets[rng.Next(validSets.Length)];
             var result = new List<DItem?>();
             foreach (var stack in chosen)
+            {
+                if (stack.Cfg / 1000 == 302255)
+                    continue;
                 result.Add(new DItem { Uid = profile.NewUid(), Cfg = stack.Cfg, Count = stack.Count, DurCur = stack.Cur, DurMax = stack.Max });
+            }
             return result;
         }
 
@@ -49,10 +59,22 @@ namespace Griffin.GameServer.Services.Darkov
             return stage is 1000 or 9963 ? null : DarkovLearned.PlanLoot.GetValueOrDefault(1001UL * 1000000 + plan);
         }
 
-        public static List<DItem?> Roll(Random rng, DarkovProfile profile, uint stage, uint plan, int slots, bool corpse = false, ulong v1 = 0)
+        public static List<DItem?> Roll(Random rng, DarkovProfile profile, uint stage, uint plan, int slots, bool corpse = false, ulong v1 = 0, uint kind = 0)
         {
             if (v1 != 0 && DarkovLearned.TutorialLoot.TryGetValue(v1, out var exact))
                 return exact.Select(st => (DItem?)new DItem { Uid = profile.NewUid(), Cfg = st.Cfg, Count = st.Count, DurCur = st.Cur, DurMax = st.Max }).ToList();
+            if (kind == 109)
+            {
+                // Spawn starter supply box (e.g. 10015402, observed in official Capture #4): pistol/SMG ammo, bandage, armor plate, starter armor
+                return
+                [
+                    new DItem { Uid = profile.NewUid(), Cfg = 3071001, Count = (uint)rng.Next(25, 31) },
+                    new DItem { Uid = profile.NewUid(), Cfg = 3072001, Count = (uint)rng.Next(25, 31) },
+                    new DItem { Uid = profile.NewUid(), Cfg = 3130201, Count = 2 },
+                    new DItem { Uid = profile.NewUid(), Cfg = 3130101, Count = 2 },
+                    new DItem { Uid = profile.NewUid(), Cfg = 3052001, Count = 1, DurCur = 95000, DurMax = 120000 },
+                ];
+            }
             if (Observed(rng, profile, stage, plan, corpse) is { } seen)
                 return seen;
             var result = new List<DItem?>();
