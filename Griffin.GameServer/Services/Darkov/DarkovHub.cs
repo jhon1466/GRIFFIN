@@ -372,7 +372,7 @@ namespace Griffin.GameServer.Services.Darkov
             if (limit > 0 && (ulong)bought + times > limit)
             {
                 var error = new PbW().V(1, StoreBuy).S(2, (int)HNINDAOJCKP.StoreCanBuyLimit);
-                return ([(ReportError, error.ToArray()), (StoreInfoReply, StoreList(profile, store).ToArray())], false);
+                return ([(ReportError, error.ToArray())], false);
             }
             if (cost > profile.Ammo.GetValueOrDefault(currency))
                 return Refuse();
@@ -384,9 +384,10 @@ namespace Griffin.GameServer.Services.Darkov
             profile.Bought[goodId] = bought + times;
             var packets = new List<(ushort, byte[])>
             {
+                // The purchase callback refreshes the catalog from its own reply. Apply the
+                // stock before the inventory update triggers a redraw of the current selection.
+                (StoreBuyReply, StoreList(profile, store).ToArray()),
                 (ItemUpdate, Update(changedSlots, profile, cost > 0 ? [currency] : [])),
-                (StoreBuyReply, []),
-                (StoreInfoReply, StoreList(profile, store).ToArray()),
             };
             return (packets, true);
         }

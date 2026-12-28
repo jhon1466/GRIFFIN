@@ -40,16 +40,9 @@ namespace Griffin.GameServer.Services.Darkov
                     var (answer, changed) = DarkovHub.Handle(rawMsgId, PbMsg.Parse(payload), profile);
                     if (changed)
                         DarkovProfiles.Save(accountState, accountUid, profile);
-                    if (rawMsgId == DarkovHub.StoreBuy)
+                    if (rawMsgId is DarkovHub.StoreBuy or DarkovHub.QuickSupply or DarkovHub.TechUpgrade or 26035)
                     {
-                        var reply = answer.Where(packet => packet.Item1 != DarkovHub.StoreInfoReply).ToArray();
-                        connection.SendRawPacketsWith(reply);
-                        foreach ((ushort id, byte[] data) in answer.Where(packet => packet.Item1 == DarkovHub.StoreInfoReply))
-                            connection.SendRawPacket(id, data, unsequenced: true);
-                    }
-                    else if (rawMsgId is DarkovHub.QuickSupply or DarkovHub.TechUpgrade or 26035)
-                    {
-                        // Apply inventory and state updates before the reply closes the request.
+                        // Keep the updates and their reply together, in the order chosen by the handler.
                         connection.SendRawPacketsWith(answer);
                     }
                     else
