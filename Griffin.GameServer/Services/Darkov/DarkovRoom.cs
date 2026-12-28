@@ -13,6 +13,7 @@ namespace Griffin.GameServer.Services.Darkov
         public const ushort MsgMarchReply = 26003, MsgStartReply = 26007, MsgLoadedReply = 26009, MsgHeartReply = 26011, MsgOpReply = 26013, MsgFinished = 26014, MsgUpdate = 26015;
 
         private const int TicksPerSecond = 20;
+        private const uint PlayerUnitId = 1001;
 
         private readonly Random rng;
         private readonly Dictionary<uint, DUnit> units = [];
@@ -192,7 +193,7 @@ namespace Griffin.GameServer.Services.Darkov
         private PbW Loadout()
         {
             var bag = Backpack();
-            var player = new PbW().V(1, 1001);
+            var player = new PbW().V(1, PlayerUnitId);
             foreach (DHero h in roomHeroes)
                 player.M(2, WriteRoomHero(h));
             player.M(3, bag)
@@ -587,7 +588,7 @@ namespace Griffin.GameServer.Services.Darkov
                         {
                             foreach (PbMsg move in m10.Msgs(10))
                             {
-                                if (move.U(2) != 1001)
+                                if (move.U(2) != PlayerUnitId)
                                     continue;
                                 if (move.Msg(1) is { } pos)
                                     playerPos = (pos.I(4), pos.I(5), pos.I(6));
@@ -683,6 +684,8 @@ namespace Griffin.GameServer.Services.Darkov
             uint targetHero = (uint)sw.Nums(1).FirstOrDefault();
             if (targetHero == 0 || !roomHeroes.Any(h => h.HeroId == targetHero))
                 return;
+            // Flush the outgoing hero's magazine before changing which hero owns the player unit.
+            FlushShots(frame, packets);
             activeHeroId = targetHero;
             packets.Add(Update(frame, Comp(13, null, activeHeroId)));
             OnSwitchHeroQuest(frame, packets);
@@ -706,8 +709,8 @@ namespace Griffin.GameServer.Services.Darkov
             {
                 if (ev.Msg(12) is { } hit)
                     Hit(hit, actorId, frame, packets);
-                else if (ev.Has(11))
-                    Shot(frame, packets);
+                else if (ev.Has(11) && actorId == PlayerUnitId)
+                    Shot();
                 else if (ev.Msg(13) is { } use)
                     UseItem(use.U(1), frame, packets);
                 else if (ev.Msg(14) is { } cast)
@@ -804,9 +807,9 @@ namespace Griffin.GameServer.Services.Darkov
         private const uint WearPerShot = 117;
 
         /// <summary>The active hero fires: one round leaves its magazine and its weapon wears.</summary>
-        private bool shotPending, shotEmptied;
+        private bool shotPending;
 
-        private void Shot(uint frame, List<(ushort, byte[])> packets)
+        private void Shot()
         {
             DHero hero = ActiveHero;
             uint magSize = DarkovProfile.MagSizeForWeapon(hero.WeaponCfg);
@@ -822,7 +825,6 @@ namespace Griffin.GameServer.Services.Darkov
                     att.DurCur = att.DurCur > 4u ? att.DurCur - 4u : 0;
             }
             shotPending = true;
-            shotEmptied |= hero.Magazine.Count == 0;
         }
 
         /// <summary>The shots of one operation message are reported once, with the state they leave (magazine, weapon wear, attachment wear).</summary>
@@ -841,7 +843,6 @@ namespace Griffin.GameServer.Services.Darkov
             }
             if (hero.Magazine.Count == 0)
                 comps.Add(Comp(12, new PbW().V(1, hero.HeroId).M(2, new PbW().V(1, 3010).V(2, 1))));
-            shotEmptied = false;
             UpdateWeightState(frame, comps);
             packets.Add(Update(frame, comps.ToArray()));
         }
