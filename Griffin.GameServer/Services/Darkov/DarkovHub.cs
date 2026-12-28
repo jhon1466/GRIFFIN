@@ -48,7 +48,7 @@ namespace Griffin.GameServer.Services.Darkov
         {
             profile.Normalize();
             var (packets, changed) = Dispatch(id, request, profile);
-            if (packets.Count == 1 && packets[0].Item1 == ReportError)
+            if (packets.Count == 1 && packets[0].Item1 == ReportError && PbMsg.Parse(packets[0].Item2).U(1) == 0)
                 packets[0] = (ReportError, new PbW().V(1, id).S(2, InvalidInput).ToArray());
             return (packets, changed);
         }
@@ -855,72 +855,35 @@ namespace Griffin.GameServer.Services.Darkov
 
         private static (List<(ushort, byte[])>, bool) ApplyQuickSupply(DarkovProfile profile)
         {
-            // Quick supply / preset restock (26109 -> 26111 {1:1} + 26110 + 10377): ensure active dolls have ammo & basic meds in bag.
-            // What the storage holds is moved every time; the free top-up only once a day (without a limit it was endless ammunition; the official limit is unknown).
+            // The lobby currently advertises exploration depth 1. Its daily package is EsDifficultyData field 7.
+            const uint explorationDepth = 1;
             long today = (DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 5 * 3600) / 86400;
-            bool free = profile.QuickSupplyDay != today;
-            var changed = new List<PbW>();
-            var desired = new Dictionary<uint, uint> { [3130101] = 2, [3130201] = 5, [3010101] = 3 };
-            foreach (uint heroId in profile.Formation.Where(f => f != 0))
-            {
-                DHero h = profile.EnsureHero(heroId);
-                uint ammo = h.AmmoCfg != 0 ? h.AmmoCfg : DarkovProfile.DefaultAmmoForWeapon(h.WeaponCfg);
-                desired[ammo] = desired.GetValueOrDefault(ammo) + 90;
-            }
-            foreach ((uint cfg, uint targetCount) in desired)
-            {
-                uint inBag = (uint)profile.Bag.Where(i => i is not null && i.Cfg == cfg).Sum(i => (long)i!.Count);
-                if (inBag >= targetCount) continue;
-                uint need = targetCount - inBag;
-                // Pull from stash first, top up free supply if still short
-                for (int i = 0; i < profile.Stash.Count && need > 0; i++)
-                {
-                    DItem? s = profile.Stash[i];
-                    if (s is null || s.Cfg != cfg) continue;
-                    uint take = Math.Min(need, s.Count);
-                    uint placed = GiveBagOnly(profile, cfg, take, changed); // only what fitted leaves the storage
-                    if (placed == 0) break;
-                    s.Count -= placed;
-                    need -= placed;
-                    if (s.Count == 0) profile.Stash[i] = null;
-                    changed.Add(Slot(3, i, profile.Stash[i]));
-                }
-                if (free && need > 0 && GiveBagOnly(profile, cfg, need, changed) > 0)
-                    profile.QuickSupplyDay = today;
-            }
-            var packets = new List<(ushort, byte[])> { (QuickSupplyNotify, new PbW().V(1, 1).ToArray()), (QuickSupplyReply, []) };
-            if (changed.Count > 0)
-                packets.Add((ItemUpdate, Update(changed)));
-            return (packets, true);
-        }
+            if (profile.QuickSupplyDay == today)
+                return ([(QuickSupplyNotify, new PbW().V(1, 1).ToArray()), (QuickSupplyReply, [])], false);
 
-        /// <summary>Puts what fits of an item into the backpack and returns how much that was.</summary>
-        private static uint GiveBagOnly(DarkovProfile profile, uint cfg, uint amount, List<PbW> changed)
-        {
-            var info = RawTables.ById("EsItemData").GetValueOrDefault(cfg);
-            uint stackLimit = (uint)Math.Max(1, info?.U(5) ?? 1);
-            uint left = amount;
-            for (int i = 0; i < profile.Bag.Count && left > 0; i++)
+            PbMsg? difficulty = RawTables.ById("EsDifficultyData").GetValueOrDefault(explorationDepth);
+            var rewards = difficulty?.Msgs(7).Select(entry => (Cfg: (uint)entry.U(1), Count: (uint)entry.U(2))).ToArray();
+            if (rewards is not { Length: > 0 } || rewards.Any(reward => reward.Cfg == 0 || reward.Count == 0))
+                return Refuse();
+
+            // Stage the entire package so a full inventory leaves the claim available for retry.
+            DarkovProfile pending = DarkovProfiles.Clone(profile);
+            var changed = new List<PbW>();
+            foreach ((uint cfg, uint count) in rewards)
             {
-                DItem? stack = profile.Bag[i];
-                if (stack is null || stack.Cfg != cfg || stack.HasDur || stack.Count >= stackLimit) continue;
-                uint add = Math.Min(left, stackLimit - stack.Count);
-                stack.Count += add;
-                left -= add;
-                changed.Add(Slot(0, i, stack));
+                if (!GiveBagThenStash(pending, cfg, count, changed))
+                {
+                    var error = new PbW().V(1, QuickSupply).S(2, (int)HNINDAOJCKP.DarkZoneStorageFull);
+                    return ([(ReportError, error.ToArray())], false);
+                }
             }
-            for (int i = 0; i < profile.Bag.Count && left > 0; i++)
-            {
-                if (profile.Bag[i] is not null) continue;
-                uint add = Math.Min(left, stackLimit);
-                var fresh = new DItem { Uid = profile.NewUid(), Cfg = cfg, Count = add };
-                if (info is not null && info.U(13) > 0)
-                    fresh.DurCur = fresh.DurMax = (uint)info.U(13);
-                profile.Bag[i] = fresh;
-                left -= add;
-                changed.Add(Slot(0, i, fresh));
-            }
-            return amount - left;
+
+            profile.Bag = pending.Bag;
+            profile.Stash = pending.Stash;
+            profile.NextUid = pending.NextUid;
+            profile.QuickSupplyDay = today;
+            return ([(ItemUpdate, Update(changed)),
+                (QuickSupplyNotify, new PbW().V(1, 1).ToArray()), (QuickSupplyReply, [])], true);
         }
 
         // ---- exploration -----------------------------------------------------------------------------------------------------------------------------

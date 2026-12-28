@@ -34,19 +34,22 @@ namespace Griffin.GameServer.Services.Darkov
                 if (connection.Account is null)
                     return false;
                 uint accountUid = connection.Account.Uid;
-                DarkovProfile profile = DarkovProfiles.Load(accountState, accountUid);
-                var (answer, changed) = DarkovHub.Handle(rawMsgId, PbMsg.Parse(payload), profile);
-                if (changed)
-                    DarkovProfiles.Save(accountState, accountUid, profile);
-                if (rawMsgId == DarkovHub.StoreBuy)
+                lock (AccountLock.For(accountUid))
                 {
-                    // Apply the inventory and stock updates before the purchase reply closes the request.
-                    connection.SendRawPacketsWith(answer);
-                }
-                else
-                {
-                    foreach ((ushort id, byte[] data) in answer)
-                        connection.SendRawPacketsWith([(id, data)]);
+                    DarkovProfile profile = DarkovProfiles.Load(accountState, accountUid);
+                    var (answer, changed) = DarkovHub.Handle(rawMsgId, PbMsg.Parse(payload), profile);
+                    if (changed)
+                        DarkovProfiles.Save(accountState, accountUid, profile);
+                    if (rawMsgId is DarkovHub.StoreBuy or DarkovHub.QuickSupply)
+                    {
+                        // Apply inventory and state updates before the reply closes the request.
+                        connection.SendRawPacketsWith(answer);
+                    }
+                    else
+                    {
+                        foreach ((ushort id, byte[] data) in answer)
+                            connection.SendRawPacketsWith([(id, data)]);
+                    }
                 }
                 return true;
             }
