@@ -1,6 +1,7 @@
 using Google.Protobuf;
 using Griffin.Common.Proto;
 using Griffin.Common.Table;
+using Griffin.Database.Services;
 using Griffin.GameServer.Services.Darkov;
 using Serilog;
 
@@ -39,11 +40,23 @@ namespace Griffin.GameServer.Services
         uint AreaPoints(uint uid, uint area);
         /// <summary>The finished explorations of the player, oldest first.</summary>
         IReadOnlyList<GuildWarExploreService.Record> History(uint uid);
+        /// <summary>Per-area total points and breakdown by investigation type for the season (SC_GuildWarIndividualRewardsV2).</summary>
+        IReadOnlyDictionary<uint, (uint Total, Dictionary<uint, uint> ByType)> AreaBreakdown(uint uid, uint season);
         /// <summary>The squad waiting to fight the elite whose stage is <paramref name="stage"/> (its dolls and their order), or null.</summary>
         (List<uint> Guns, List<uint> Sequence)? SquadForStage(uint uid, uint stage);
+        /// <summary>GuildWar faction armed squads formatted as a battle support unit for manual exploration stages.</summary>
+        SupportTeams.Battle? ForceSupportBattle(uint uid);
+        /// <summary>District progress points earned from a settled exploration score (total / GuildwarValueData.col78).</summary>
+        uint DistrictPointsFor(uint score);
     }
 
-    public sealed class GuildWarExploreService(ITableService tables, IAccountStateService accountState, IRewardService rewards) : IGuildWarExploreService
+    public sealed class GuildWarExploreService(
+        ITableService tables,
+        IAccountStateService accountState,
+        IRewardService rewards,
+        IGunService? guns = null,
+        IWeaponService? weapons = null,
+        IGuildService? guilds = null) : IGuildWarExploreService
     {
         private const string Key = "guildwar.explore.v2";
         private const string HistoryKey = "guildwar.explore.v2.history";
@@ -54,6 +67,11 @@ namespace Griffin.GameServer.Services
             public uint Type { get; set; }
             public List<uint> Links { get; set; } = [];
             public uint Resource { get; set; }
+            public bool Collected { get; set; }
+            public uint CollectedCount { get; set; }
+            public uint CollectedScore { get; set; }
+            public Dictionary<uint, uint> CollectedRewards { get; set; } = [];
+            public List<uint> CollectedItems { get; set; } = [];
             public bool Seen { get; set; }
             public bool Fog { get; set; }
             public bool Captured { get; set; }
@@ -72,6 +90,7 @@ namespace Griffin.GameServer.Services
             public uint From { get; set; }
             public uint Target { get; set; }
             public bool Active { get; set; } = true;
+            public bool Acted { get; set; }
             public uint Preset { get; set; }
             public uint Formation { get; set; }
         }
@@ -148,12 +167,17 @@ namespace Griffin.GameServer.Services
         private static uint MaxSupply => ValueOf(10, 12);
         private const uint MaxTakeBacks = 3;
 
+        /// <summary>Board enemy strength divisor (1 = normal official GuildwarMonsterData combat power).</summary>
+        public const uint EnemyPowerDivisor = 1u;
+
         private static PbMsg? Area(uint area) => RawTables.Rows("GuildwarAreaData").FirstOrDefault(r => r.U(1) == area);
         private static PbMsg? Monster(uint id) => RawTables.Rows("GuildwarMonsterData").FirstOrDefault(r => r.U(1) == id);
-        private static uint MonsterPower(uint id) => Monster(id) is { } m ? (uint)m.U(6) : 50000;
+        public static uint RawMonsterPower(uint id) => Monster(id) is { } m ? (uint)m.U(6) : 50000;
+        public static uint MonsterPower(uint id) => Math.Max(1u, RawMonsterPower(id) / EnemyPowerDivisor);
         private static uint MonsterScore(uint id) => Monster(id) is { } m ? (uint)m.U(7) : 0;
         private static uint MonsterMove(uint id) => Monster(id) is { } m && m.U(8) > 0 ? (uint)m.U(8) : 1;
         private static uint MonsterStage(uint id) => Monster(id) is { } m ? (uint)m.U(9) : 0;
+        public uint DistrictPointsFor(uint score) => score / Math.Max(1u, ValueOf(78, 50));
 
         private static JAHIDCKIOND BehaviorOf(int b) => b switch
         {
@@ -183,6 +207,24 @@ namespace Griffin.GameServer.Services
         {
             if (gun > 1000000)
                 return 14000;   // a rented doll of GuildwarTeamRentData
+            if (guns is not null)
+            {
+                var owned = guns.GetPlayerGuns(uid).FirstOrDefault(g => g.GunId == gun);
+                if (owned is not null)
+                {
+                    uint lv = (uint)Math.Max(1, owned.Level);
+                    uint power = 115u * lv + 1500u * owned.Grade;
+                    if (weapons is not null)
+                    {
+                        var allW = weapons.GetPlayerWeapons(uid);
+                        var w = allW.FirstOrDefault(x => x.Id == owned.WeaponId && x.Id != 0)
+                            ?? allW.FirstOrDefault(x => x.GunId == owned.GunId);
+                        if (w is not null)
+                            power += 80u * (uint)Math.Max(1, w.Level) + 500u * (uint)Math.Max(1, w.BreakTimes);
+                    }
+                    return Math.Max(115u * lv, power);
+                }
+            }
             return 115u * 60u;
         }
 
@@ -196,16 +238,43 @@ namespace Griffin.GameServer.Services
 
         public (List<uint> Guns, List<uint> Sequence)? SquadForStage(uint uid, uint stage)
         {
-            if (accountState.Get<State>(uid, Key) is not { Finished: false } s || s.PendingEnemy == 0
-                || !s.Enemies.TryGetValue(s.PendingEnemy, out Enemy? e) || MonsterStage(e.Monster) != stage || !s.Squads.TryGetValue(s.PendingSquad, out Squad? q))
+            if (accountState.Get<State>(uid, Key) is not { Finished: false } s)
                 return null;
-            return (q.Guns, q.Sequence);
+            Enemy? e = s.PendingEnemy != 0 && s.Enemies.TryGetValue(s.PendingEnemy, out Enemy? pe) && pe.Alive && MonsterStage(pe.Monster) == stage
+                ? pe
+                : s.Enemies.Values.FirstOrDefault(x => x.Alive && MonsterStage(x.Monster) == stage && s.Squads.Values.Any(q => q.Active && q.Node == x.Node));
+            if (e is null)
+                return null;
+            Squad? q = s.PendingSquad != 0 && s.Squads.TryGetValue(s.PendingSquad, out Squad? pq) && pq.Active && pq.Node == e.Node
+                ? pq
+                : s.Squads.Values.FirstOrDefault(x => x.Active && x.Node == e.Node);
+            return q is null ? null : (q.Guns, q.Sequence);
         }
 
         public IReadOnlyList<Record> History(uint uid) => accountState.Get<List<Record>>(uid, HistoryKey) ?? [];
 
         public uint AreaPoints(uint uid, uint area) =>
             (uint)(accountState.Get<List<Record>>(uid, HistoryKey) ?? []).Where(r => r.Area == area).Sum(r => r.Points.Values.Sum(v => (long)v));
+
+        public IReadOnlyDictionary<uint, (uint Total, Dictionary<uint, uint> ByType)> AreaBreakdown(uint uid, uint season)
+        {
+            Dictionary<uint, (uint Total, Dictionary<uint, uint> ByType)> map = [];
+            foreach (Record r in (accountState.Get<List<Record>>(uid, HistoryKey) ?? []).Where(r => season == 0 || r.Season == season))
+            {
+                if (!map.TryGetValue(r.Area, out var entry))
+                    entry = (0u, new Dictionary<uint, uint>());
+                uint runTotal = 0;
+                foreach ((uint kind, uint pts) in r.Points)
+                {
+                    if (pts == 0) continue;
+                    runTotal += pts;
+                    entry.ByType[kind] = entry.ByType.GetValueOrDefault(kind) + pts;
+                }
+                entry.Total += runTotal;
+                map[r.Area] = entry;
+            }
+            return map;
+        }
 
         public SC_GuildWarExploreInfoV2 Info(uint uid, uint season)
         {
@@ -231,7 +300,14 @@ namespace Griffin.GameServer.Services
                 s.TurnSnapshot = Snapshot(s);
                 Save(uid, s);
             }
-            SC_GuildWarExploreStartV2 reply = new() { EPCCANNLACO = season, KCFKDMINJKI = Board(s!), CILFANIMAPD = true };
+            else if (s!.PendingEnemy != 0 || s.PendingSquad != 0)
+            {
+                // Never leave a resumed board permanently locked by an unconfirmed combat prompt (Code 20)
+                s.PendingEnemy = 0;
+                s.PendingSquad = 0;
+                Save(uid, s);
+            }
+            SC_GuildWarExploreStartV2 reply = new() { EPCCANNLACO = season, KCFKDMINJKI = Board(uid, s!), CILFANIMAPD = true };
             // the official server follows the start with the suppression, the turn, the reinforcement countdowns and an empty update
             after.Add(Up(new HBDFMLJCDCE { UpSuppression = new HBDFMLJCDCE.Types.BDHFDNFBJIO { MLGFMIEMOID = s!.Suppression } }));
             after.Add(Up(ActionPointUp(s), TurnUp(s)));
@@ -364,7 +440,19 @@ namespace Griffin.GameServer.Services
         {
             EIIJPGFCLHL.Types.NGFAFBANEIN m = new() { Id = n.Id, Type = n.Type, ONADFDGBLDC = n.Seen, EIGDHDJCIPB = n.Fog && !n.Seen, FAPHOCGCJDP = n.Captured };
             if (n.Resource != 0)
-                m.IMOMAEAOOKF = new EIIJPGFCLHL.Types.CommandRoom { Id = n.Resource };
+            {
+                var room = new EIIJPGFCLHL.Types.CommandRoom { Id = n.Resource };
+                if (n.Collected)
+                {
+                    room.KLBDEIPJNGJ = n.CollectedCount;
+                    room.GMGCLEOFOPJ = n.CollectedScore;
+                    foreach ((uint id, uint count) in n.CollectedRewards)
+                        room.KPEIDEBKINA[id] = count;
+                    foreach (uint resId in n.CollectedItems)
+                        room.LLLBDIFHIIH.Add(new ECACIEEMFAH { EKFEACPGLIE = resId });
+                }
+                m.IMOMAEAOOKF = room;
+            }
             return m;
         }
 
@@ -373,7 +461,7 @@ namespace Griffin.GameServer.Services
             Monster m = new()
             {
                 Id = q.Id, GEKANOCHHJA = q.Power, BLBKBPOEFPI = q.Supply, BPANBCLENKP = q.MaxSupply, LDLCBHAEFHO = q.Node, AMAEPCECDLP = q.Active,
-                GLGACJNLLJL = q.From, FNEINCLCKNI = q.Target,
+                GLGACJNLLJL = q.From, FNEINCLCKNI = q.Target, GHDEIBJIANI = q.Acted,
             };
             m.Guns.AddRange(q.Guns);
             if (full)
@@ -409,17 +497,107 @@ namespace Griffin.GameServer.Services
             return new HBDFMLJCDCE { UpEnemyGroup = up };
         }
 
-        private BGPDHBGLJCG Board(State s)
+        private (uint Force, uint Reputation) ForceContext(uint uid, uint season)
+        {
+            GuildService.Guild? guild = guilds?.Of(uid);
+            uint force = guild is not null && guild.WarForce.TryGetValue(season, out GuildService.WarChoice? choice) && choice.Force != 0
+                ? choice.Force
+                : GuildWarService.DefaultForceId(season);
+            uint reputation = guild is not null
+                ? (uint)guild.Members.Keys.Sum(m => (long)TotalPoints((uint)m, season))
+                : TotalPoints(uid, season);
+            return (force, reputation);
+        }
+
+        public SupportTeams.Battle? ForceSupportBattle(uint uid)
+        {
+            if (accountState.Get<State>(uid, Key) is not { Finished: false } s)
+                return null;
+            (uint force, uint rep) = ForceContext(uid, s.Season);
+            GuildWarService.ForceSupportInfo fs = GuildWarService.BuildForceSupport(force, rep);
+            if (fs.Squads.Count == 0)
+                return null;
+
+            var supportGroups = RawTables.Rows("SupportData").ToDictionary(r => (uint)r.U(1), r => (uint)r.U(12));
+            var skillRows = RawTables.Rows("SupportSkillGroupData").ToList();
+            List<SupportTeams.BattleSlot> slots = [];
+            uint totalLoad = 0;
+            foreach (JHIKBHEDKHA sq in fs.Squads)
+            {
+                if (!supportGroups.TryGetValue(sq.Id, out uint grp) || grp == 0)
+                    continue;
+                PbMsg? skillRow = skillRows.FirstOrDefault(r => r.U(2) == grp && r.U(3) == sq.Level)
+                    ?? skillRows.FirstOrDefault(r => r.U(2) == grp && r.U(3) == 1);
+                if (skillRow is null)
+                    continue;
+                uint ammo = SupportTeams.AmmunitionOf(tables, sq.Id, new SupportTeams.SlotState());
+                uint load = sq.GEKANOCHHJA;
+                totalLoad += load;
+                slots.Add(new SupportTeams.BattleSlot(sq.Id, (uint)skillRow.U(1), ammo, load));
+            }
+            if (slots.Count == 0)
+                return null;
+
+            int[] stats = SupportTeams.Stats(tables, SupportTeams.RoomLevel(accountState, uid));
+            return new SupportTeams.Battle(1u, stats, slots, totalLoad, []);
+        }
+
+        private BGPDHBGLJCG Board(uint uid, State s)
         {
             KMHDELMMPNA info = new()
             {
                 Id = s.Id, AreaId = s.Area, MJOHEBHBNMF = s.Map, KKPHFEFDKLF = s.Turn, LDPMMACLNJL = s.MaxTurns, StartTime = s.StartTime,
                 MLGFMIEMOID = s.Suppression, FIFLONOADAI = s.PlayerTurn, JONLCAGBGJE = s.Finished,
             };
+            (uint force, uint reputation) = ForceContext(uid, s.Season);
+            GuildWarService.ForceSupportInfo fs = GuildWarService.BuildForceSupport(force, reputation);
             for (uint t = 1; t <= 4; t++)
             {
-                info.GMHDAOMIDGC[t] = 10000;
+                info.GMHDAOMIDGC[t] = fs.Multipliers.GetValueOrDefault(t, 10000u);
                 info.ELDHKKGKFMN[t] = 0;
+            }
+            // Official Capture #8 [0388]: populate JJHLEBLEEJF (field 21, faction armed squads e.g. 1108 + 2301)
+            // and DPBJIFDKDJL (field 18, area buffs from GuildwarAreaData col 7 + force array intensity eff 41).
+            info.JJHLEBLEEJF.AddRange(fs.Squads);
+            if (Area(s.Area) is { } areaRow)
+            {
+                var buffRows = RawTables.Rows("GuildwarBuffData").ToDictionary(r => r.U(1), r => r);
+                foreach (ulong buffId in areaRow.Nums(7))
+                {
+                    if (!buffRows.TryGetValue(buffId, out PbMsg? buffRow))
+                        continue;
+                    uint effType = (uint)buffRow.U(6);
+                    string para = buffRow.Str(7);
+                    if (effType == 0 || string.IsNullOrWhiteSpace(para))
+                        continue;
+                    string[] parts = para.Split(':');
+                    if (parts.Length == 2
+                        && ulong.TryParse(parts[0], out ulong k)
+                        && double.TryParse(parts[1], System.Globalization.CultureInfo.InvariantCulture, out double v))
+                    {
+                        info.DPBJIFDKDJL.Add(new APLOAFJLMHC
+                        {
+                            BENIBPLIPBG = effType,
+                            DDLHEHDEDPA = new ILFLPJINNAI { BKHBACLKFBF = k, Value = v },
+                        });
+                    }
+                    else if (double.TryParse(para, System.Globalization.CultureInfo.InvariantCulture, out double vSingle))
+                    {
+                        info.DPBJIFDKDJL.Add(new APLOAFJLMHC
+                        {
+                            BENIBPLIPBG = effType,
+                            DDLHEHDEDPA = new ILFLPJINNAI { Value = vSingle },
+                        });
+                    }
+                }
+            }
+            if (fs.ArrayIntensityBonus > 0)
+            {
+                info.DPBJIFDKDJL.Add(new APLOAFJLMHC
+                {
+                    BENIBPLIPBG = 41,
+                    DDLHEHDEDPA = new ILFLPJINNAI { Value = fs.ArrayIntensityBonus },
+                });
             }
             foreach ((uint k, uint v) in s.Points)
                 info.OONJAFKILOI[k] = v;
@@ -468,14 +646,19 @@ namespace Griffin.GameServer.Services
                 case COCFIHHCPFM.APAEOEIBGGEOneofCase.Collect: replies = Collect(s, op.Collect.BHMNCEGODIO); break;
                 case COCFIHHCPFM.APAEOEIBGGEOneofCase.ManualSupply: replies = Supply(s, op.ManualSupply.BHMNCEGODIO); break;
                 case COCFIHHCPFM.APAEOEIBGGEOneofCase.SelectEventOption: replies = [new SC_GuildWarExploreOpV2()]; break;
-                case COCFIHHCPFM.APAEOEIBGGEOneofCase.TakeBack: replies = TakeBack(ref s); break;
-                case COCFIHHCPFM.APAEOEIBGGEOneofCase.TakeBackPreview: replies = TakeBackPreview(s); break;
+                case COCFIHHCPFM.APAEOEIBGGEOneofCase.TakeBack: replies = TakeBack(uid, ref s); break;
+                case COCFIHHCPFM.APAEOEIBGGEOneofCase.TakeBackPreview: replies = TakeBackPreview(uid, s); break;
                 case COCFIHHCPFM.APAEOEIBGGEOneofCase.TakeBackList: replies = TakeBackList(s); break;
                 case COCFIHHCPFM.APAEOEIBGGEOneofCase.TeleportGunGroup: replies = Teleport(s, op.TeleportGunGroup.BHMNCEGODIO, op.TeleportGunGroup.INIDIJNIJEJ); break;
                 default: replies = [Fail(season, HBDFMLJCDCE.Types.LJPDGAGOLOB.ArgsError)]; break;
             }
             foreach (SC_GuildWarExploreOpV2 r in replies)
+            {
                 r.EPCCANNLACO = season;
+                if (r.Code != 0)
+                    Log.Warning("GuildWarExplore: uid={Uid} season={Season} area={Area} op={Op} failed with {Code} (squads={Squads}, ap={Ap}, turn={Turn}, playerTurn={PlayerTurn}).",
+                        uid, season, s.Area, op.APAEOEIBGGECase, r.Code, s.Squads.Count, s.ActionPoints, s.Turn, s.PlayerTurn);
+            }
             Save(uid, s);
             return replies;
         }
@@ -484,17 +667,27 @@ namespace Griffin.GameServer.Services
         {
             if (!s.PlayerTurn)
                 return [Fail(s.Season, HBDFMLJCDCE.Types.LJPDGAGOLOB.NotPlayerTurn)];
+            if (s.PendingEnemy != 0)
+            {
+                s.PendingEnemy = 0;
+                s.PendingSquad = 0;
+            }
             if (s.ActionPoints < SpawnCost)
                 return [Fail(s.Season, HBDFMLJCDCE.Types.LJPDGAGOLOB.ActionPointsNotEnough)];
-            if (req.Guns.Count == 0 || req.Guns.Count > 5)
+            uint maxChars = Math.Max(6u, ValueOf(11, 5));
+            if (req.Guns.Count == 0 || req.Guns.Count > maxChars)
                 return [Fail(s.Season, HBDFMLJCDCE.Types.LJPDGAGOLOB.MaxCharacters)];
             if (req.Guns.Any(g => s.Squads.Values.Any(q => q.Guns.Contains(g))))
                 return [Fail(s.Season, HBDFMLJCDCE.Types.LJPDGAGOLOB.CharacterUsed)];
-            if (!s.Nodes.TryGetValue(req.JBEONCNOEEA, out Node? at) || at.Type != 30)
+            if (!s.Nodes.TryGetValue(req.JBEONCNOEEA, out Node? at) || at.Type is not (30 or 31 or 32))
                 return [Fail(s.Season, HBDFMLJCDCE.Types.LJPDGAGOLOB.NodeTypeNotMatch)];
+            if (EnemyAt(s, at.Id) is not null)
+                return [Fail(s.Season, HBDFMLJCDCE.Types.LJPDGAGOLOB.NodeOccupiedByEnemy)];
             if (s.Squads.Values.Any(q => q.Node == at.Id && q.Active))
                 return [Fail(s.Season, HBDFMLJCDCE.Types.LJPDGAGOLOB.NodeNotOccupied)];
-            uint maxSquads = Area(s.Area)?.U(11) is var m and > 0 ? (uint)m : 6;
+            // GuildwarAreaData col 13 is the max squad limit (6 on standard areas, 7 on 30008), matching GuildwarValueData col 60 (6).
+            // Col 11 is an area rating (3 on area 30006, 2 on 30008) — reading col 11 caused the 4th squad spawn on 30006 to fail with MaxGunGroup and freeze the UI.
+            uint maxSquads = Area(s.Area)?.U(13) is var m and > 0 ? (uint)m : ValueOf(60, 6);
             if (s.Squads.Count >= maxSquads)
                 return [Fail(s.Season, HBDFMLJCDCE.Types.LJPDGAGOLOB.MaxGunGroup)];
 
@@ -524,8 +717,13 @@ namespace Griffin.GameServer.Services
         {
             if (!s.PlayerTurn)
                 return [Fail(s.Season, HBDFMLJCDCE.Types.LJPDGAGOLOB.NotPlayerTurn)];
+            // If the player dismissed an elite/combat preview without sending AbandonCombat, clear the stale pending state
+            // rather than permanently locking the entire board with Code 20 (PendingCombat).
             if (s.PendingEnemy != 0)
-                return [Fail(s.Season, HBDFMLJCDCE.Types.LJPDGAGOLOB.PendingCombat)];
+            {
+                s.PendingEnemy = 0;
+                s.PendingSquad = 0;
+            }
             if (!s.Squads.TryGetValue(req.BHMNCEGODIO, out Squad? q))
                 return [Fail(s.Season, HBDFMLJCDCE.Types.LJPDGAGOLOB.GunGroupNotExist)];
             if (!q.Active)
@@ -569,6 +767,10 @@ namespace Griffin.GameServer.Services
                 s.PendingEnemy = enemy.Id;
                 ups.Add(new HBDFMLJCDCE { EnemyCombat = new HBDFMLJCDCE.Types.EFBDCOEPBBO { HDLCONKPONP = enemy.Id, BHMNCEGODIO = q.Id } });
             }
+            else if (s.Nodes.TryGetValue(at, out Node? landed))
+            {
+                landed.Captured = true;
+            }
             return [Up([.. ups])];
         }
 
@@ -583,7 +785,7 @@ namespace Griffin.GameServer.Services
                 return [Fail(s.Season, HBDFMLJCDCE.Types.LJPDGAGOLOB.GunGroupNotExist)];
             if (!s.Enemies.TryGetValue(enemyId, out Enemy? e) || !e.Alive)
                 return [Fail(s.Season, HBDFMLJCDCE.Types.LJPDGAGOLOB.EnemyNotExist)];
-            if (s.PendingEnemy != enemyId || s.PendingSquad != squad)
+            if ((s.PendingEnemy != enemyId || s.PendingSquad != squad) && (!q.Active || q.Node != e.Node))
                 return [Fail(s.Season, HBDFMLJCDCE.Types.LJPDGAGOLOB.EnemyNotActive)];
             if (e.Hp > 0 && MonsterStage(e.Monster) != 0)
                 return [Fail(s.Season, HBDFMLJCDCE.Types.LJPDGAGOLOB.EnemyTypeNotMatch)];   // elites are fought in their stage
@@ -737,7 +939,10 @@ namespace Griffin.GameServer.Services
             if (!s.PlayerTurn)
                 return [Fail(s.Season, HBDFMLJCDCE.Types.LJPDGAGOLOB.NotPlayerTurn)];
             if (s.PendingEnemy != 0)
-                return [Fail(s.Season, HBDFMLJCDCE.Types.LJPDGAGOLOB.PendingCombat)];
+            {
+                s.PendingEnemy = 0;
+                s.PendingSquad = 0;
+            }
 
             List<SC_GuildWarExploreOpV2> replies = [];
             s.PlayerTurn = false;
@@ -747,7 +952,15 @@ namespace Griffin.GameServer.Services
                 HBDFMLJCDCE.Types.AFCNOCDPEIG up = new();
                 foreach (uint id in held)
                     if (s.Nodes.TryGetValue(id, out Node? n))
-                        up.LGNOAHMHJHH.Add(new EIIJPGFCLHL.Types.NGFAFBANEIN { Id = n.Id, Type = n.Type, ONADFDGBLDC = lit, EIGDHDJCIPB = !lit, FAPHOCGCJDP = true });
+                    {
+                        // Preserve IMOMAEAOOKF (CommandRoom) on resource nodes (type == 20), matching Capture #8 [0478]/[0483];
+                        // omitting IMOMAEAOOKF caused client NullReferenceException in EGJBPMAPION.BIDMDENILAA on EndPlayerTurn.
+                        EIIJPGFCLHL.Types.NGFAFBANEIN msg = NodeMsg(n);
+                        msg.ONADFDGBLDC = lit;
+                        msg.EIGDHDJCIPB = !lit;
+                        msg.FAPHOCGCJDP = true;
+                        up.LGNOAHMHJHH.Add(msg);
+                    }
                 return new HBDFMLJCDCE { UpMapNode = up };
             }
             replies.Add(Up(Nodes(true), new HBDFMLJCDCE { UpSuppression = new HBDFMLJCDCE.Types.BDHFDNFBJIO { MLGFMIEMOID = s.Suppression + 61 } }));
@@ -791,10 +1004,15 @@ namespace Griffin.GameServer.Services
             }
             s.PlayerTurn = true;
             List<HBDFMLJCDCE> start = [];
-            foreach (Squad q in s.Squads.Values.Where(q => q.Supply > 0 && !q.Active))
+            foreach (Squad q in s.Squads.Values)
             {
-                q.Active = true;
-                start.Add(SquadUp(q, HBDFMLJCDCE.Types.PNCJGPHMMCO.UpTypeActionResume));
+                bool resumedSquad = q.Supply > 0 && !q.Active;
+                bool resetActed = q.Acted;
+                q.Acted = false;
+                if (resumedSquad)
+                    q.Active = true;
+                if (resumedSquad || resetActed)
+                    start.Add(SquadUp(q, HBDFMLJCDCE.Types.PNCJGPHMMCO.UpTypeActionResume));
             }
             s.ActionPoints = BaseActionPoints + (uint)s.Squads.Values.Count(q => q.Active);
             start.Add(ActionPointUp(s));
@@ -837,12 +1055,22 @@ namespace Griffin.GameServer.Services
             return new HBDFMLJCDCE { UpReinforceEvent = up };
         }
 
-        /// <summary>A squad on a resource point (node type 20) gathers it: <c>GuildwarPointTypeData</c> 10 = {resource: weight}, 14 = 1 collect / 2 exploration / 3 survey.</summary>
+        /// <summary>
+        /// A squad on a resource point (node type 20) gathers it (Capture #8 [475..476]):
+        /// <c>GuildwarPointTypeData</c> col 7 = draw count (2/3/4), col 10 = {GuildwarResourceData id: weight}, col 14 = 1 collect / 2 exploration / 3 mapping.
+        /// Note: col 11 is an event-pool ID (331xxxx/332xxxx), NOT a resource item ID — putting it in Rewards crashed the client collect UI.
+        /// Returns two packets matching official Capture #8: [UpCollect, UpMapNode (with IMOMAEAOOKF preserved), UpGunGroup(ActionEnded), UpSuppression] followed by [CollectSettle].
+        /// </summary>
         private List<SC_GuildWarExploreOpV2> Collect(State s, uint squad)
         {
+            if (s.PendingEnemy != 0)
+            {
+                s.PendingEnemy = 0;
+                s.PendingSquad = 0;
+            }
             if (!s.Squads.TryGetValue(squad, out Squad? q))
                 return [Fail(s.Season, HBDFMLJCDCE.Types.LJPDGAGOLOB.GunGroupNotExist)];
-            if (!s.Nodes.TryGetValue(q.Node, out Node? n) || n.Type != 20 || n.Resource == 0)
+            if (!s.Nodes.TryGetValue(q.Node, out Node? n) || n.Type != 20 || n.Resource == 0 || n.Collected)
                 return [Fail(s.Season, n is { Type: 20 } ? HBDFMLJCDCE.Types.LJPDGAGOLOB.IsFullyCollected : HBDFMLJCDCE.Types.LJPDGAGOLOB.NodeTypeNotMatch)];
             PbMsg? point = RawTables.Rows("GuildwarPointTypeData").FirstOrDefault(r => r.U(1) == n.Resource);
             GEDKAMOIMKP kind = point?.U(14) switch
@@ -851,35 +1079,73 @@ namespace Griffin.GameServer.Services
                 3 => GEDKAMOIMKP.InvestigationTypeMapping,
                 _ => GEDKAMOIMKP.InvestigationTypeCollect,
             };
+            uint draws = point?.U(7) is var c7 and > 0 ? (uint)c7 : 2u;
             Dictionary<uint, uint> got = [];
+            List<uint> rolledItems = [];
             uint score = 0;
-            List<(uint Id, uint Weight)> pool = point?.Msgs(10).Select(m => ((uint)m.U(1), (uint)m.U(2))).ToList() ?? [];
-            if (pool.Count > 0)
+            var resScores = RawTables.Rows("GuildwarResourceData").ToDictionary(r => (uint)r.U(1), r => (uint)r.U(8));
+            List<(uint Id, uint Weight)> pool = point?.Msgs(10)
+                .Select(m => ((uint)m.U(1), (uint)m.U(2)))
+                .Where(p => p.Item1 != 0 && resScores.ContainsKey(p.Item1))
+                .ToList() ?? [];
+            long totalWeight = pool.Sum(p => (long)p.Weight);
+            if (pool.Count > 0 && totalWeight > 0)
             {
-                long roll = Random.Shared.NextInt64(Math.Max(1, pool.Sum(p => (long)p.Weight)));
-                foreach ((uint id, uint weight) in pool)
+                for (uint draw = 0; draw < draws; draw++)
                 {
-                    if ((roll -= weight) < 0)
+                    long roll = Random.Shared.NextInt64(totalWeight);
+                    foreach ((uint id, uint weight) in pool)
                     {
-                        got[id] = 1;
-                        score += RawTables.Rows("GuildwarResourceData").FirstOrDefault(r => r.U(1) == id) is { } res ? (uint)res.U(8) : 0;
-                        break;
+                        if ((roll -= weight) < 0)
+                        {
+                            got[id] = got.GetValueOrDefault(id) + 1;
+                            rolledItems.Add(id);
+                            score += resScores.GetValueOrDefault(id);
+                            break;
+                        }
                     }
                 }
             }
-            foreach (PbMsg m in point?.Msgs(11) ?? [])
-                got[(uint)m.U(1)] = got.GetValueOrDefault((uint)m.U(1)) + (uint)m.U(2);
             foreach ((uint id, uint count) in got)
                 s.Rewards[id] = s.Rewards.GetValueOrDefault(id) + count;
             s.Points[(uint)kind] = s.Points.GetValueOrDefault((uint)kind) + score;
-            n.Resource = 0;
-            n.Type = 10;
+            n.Collected = true;
+            n.CollectedCount = draws;
+            n.CollectedScore = score;
+            n.CollectedRewards = new Dictionary<uint, uint>(got);
+            n.CollectedItems = rolledItems;
             n.Captured = true;
+            q.Acted = true;
 
-            HBDFMLJCDCE.Types.HCIEOIKCKLA settle = new() { GMGCLEOFOPJ = score, JDCHMEBPIHB = kind, JBEONCNOEEA = n.Id, HHMMGKMCOPD = 1 };
+            HBDFMLJCDCE.Types.LHLAOAFMFFP upCollect = new()
+            {
+                KLBDEIPJNGJ = draws,
+                GMGCLEOFOPJ = score,
+                JDCHMEBPIHB = kind,
+                JBEONCNOEEA = n.Id,
+            };
+            foreach (uint resId in rolledItems)
+                upCollect.BDFGFDMAMIH.Add(new ECACIEEMFAH { EKFEACPGLIE = resId });
+
+            HBDFMLJCDCE.Types.HCIEOIKCKLA settle = new()
+            {
+                GMGCLEOFOPJ = score,
+                JDCHMEBPIHB = kind,
+                JBEONCNOEEA = n.Id,
+                HHMMGKMCOPD = draws,
+            };
             foreach ((uint id, uint count) in got)
                 settle.Rewards[id] = count;
-            return [Up(new HBDFMLJCDCE { CollectSettle = settle }, new HBDFMLJCDCE { UpMapNode = new HBDFMLJCDCE.Types.AFCNOCDPEIG { LGNOAHMHJHH = { NodeMsg(n) } } })];
+
+            return
+            [
+                Up(
+                    new HBDFMLJCDCE { UpCollect = upCollect },
+                    new HBDFMLJCDCE { UpMapNode = new HBDFMLJCDCE.Types.AFCNOCDPEIG { LGNOAHMHJHH = { NodeMsg(n) } } },
+                    SquadUp(q, HBDFMLJCDCE.Types.PNCJGPHMMCO.UpTypeActionEnded),
+                    new HBDFMLJCDCE { UpSuppression = new HBDFMLJCDCE.Types.BDHFDNFBJIO { MLGFMIEMOID = s.Suppression } }),
+                Up(new HBDFMLJCDCE { CollectSettle = settle }),
+            ];
         }
 
         /// <summary>A squad on a supply point (node type 42, once per point) refills its supply.</summary>
@@ -904,7 +1170,7 @@ namespace Griffin.GameServer.Services
         {
             if (!s.Squads.TryGetValue(squad, out Squad? q))
                 return [Fail(s.Season, HBDFMLJCDCE.Types.LJPDGAGOLOB.GunGroupNotExist)];
-            if (!s.Nodes.TryGetValue(to, out Node? n) || !n.Captured && n.Type != 30)
+            if (!s.Nodes.TryGetValue(to, out Node? n) || (!n.Captured && n.Type is not (30 or 31 or 32 or 50)))
                 return [Fail(s.Season, HBDFMLJCDCE.Types.LJPDGAGOLOB.NodeNotOccupied)];
             if (EnemyAt(s, to) is not null || s.Squads.Values.Any(o => o.Id != q.Id && o.Node == to))
                 return [Fail(s.Season, HBDFMLJCDCE.Types.LJPDGAGOLOB.NodeInterimUsed)];
@@ -927,7 +1193,7 @@ namespace Griffin.GameServer.Services
             return json;
         }
 
-        private List<SC_GuildWarExploreOpV2> TakeBack(ref State s)
+        private List<SC_GuildWarExploreOpV2> TakeBack(uint uid, ref State s)
         {
             if (s.TakeBacks >= MaxTakeBacks)
                 return [Fail(s.Season, HBDFMLJCDCE.Types.LJPDGAGOLOB.TakeBackTimesExhausted)];
@@ -936,15 +1202,15 @@ namespace Griffin.GameServer.Services
             back.TakeBacks = s.TakeBacks + 1;
             back.TurnSnapshot = s.TurnSnapshot;
             s = back;
-            HBDFMLJCDCE.Types.EGKNLFMHDLD info = new() { EEGKNBDKDDD = Board(s), GGEAMLKHGLK = CAGAIENHODO.TakeBackTypeTurn, CPLCKJBGOAP = s.Turn };
+            HBDFMLJCDCE.Types.EGKNLFMHDLD info = new() { EEGKNBDKDDD = Board(uid, s), GGEAMLKHGLK = CAGAIENHODO.TakeBackTypeTurn, CPLCKJBGOAP = s.Turn };
             return [Up(new HBDFMLJCDCE { TakeBackInfo = info })];
         }
 
-        private List<SC_GuildWarExploreOpV2> TakeBackPreview(State s)
+        private List<SC_GuildWarExploreOpV2> TakeBackPreview(uint uid, State s)
         {
             if (s.TurnSnapshot is null || System.Text.Json.JsonSerializer.Deserialize<State>(s.TurnSnapshot) is not { } back)
                 return [Fail(s.Season, HBDFMLJCDCE.Types.LJPDGAGOLOB.TakeBackSnapshotNotFound)];
-            HBDFMLJCDCE.Types.CIFLHCDMCKB preview = new() { EEGKNBDKDDD = Board(back).ToByteString(), GGEAMLKHGLK = CAGAIENHODO.TakeBackTypeTurn, CPLCKJBGOAP = back.Turn };
+            HBDFMLJCDCE.Types.CIFLHCDMCKB preview = new() { EEGKNBDKDDD = Board(uid, back).ToByteString(), GGEAMLKHGLK = CAGAIENHODO.TakeBackTypeTurn, CPLCKJBGOAP = back.Turn };
             return [Up(new HBDFMLJCDCE { TakeBackPreview = preview })];
         }
 
@@ -969,14 +1235,33 @@ namespace Griffin.GameServer.Services
             foreach ((uint k, uint v) in s.Rewards)
                 reply.Rewards[k] = v;
             uint total = (uint)s.Points.Values.Sum(v => (long)v);
-            reply.PCNMEIHMFBD = total;
-            reply.FDAMLIGCIKC = s.Turn;
+            if (!giveUp && total > 0)
+            {
+                // Capture #8 [0516]: field 4 (ALKOJNOAGDG) carries the area completion guild-currency reward (e.g. 800001: 200 from GuildwarAreaData col 25)
+                if (Area(s.Area) is { } areaRow)
+                {
+                    foreach (PbMsg reward in areaRow.Msgs(25))
+                    {
+                        uint itemId = (uint)reward.U(1);
+                        uint count = (uint)reward.U(2);
+                        if (itemId != 0 && count != 0)
+                            reply.ALKOJNOAGDG[itemId] = (reply.ALKOJNOAGDG.TryGetValue(itemId, out uint prev) ? prev : 0u) + count;
+                    }
+                }
+                reply.PCNMEIHMFBD = total;
+                reply.FDAMLIGCIKC = s.Turn;
+            }
+            else if (total > 0)
+            {
+                reply.PCNMEIHMFBD = total;
+                reply.FDAMLIGCIKC = s.Turn;
+            }
 
             List<Record> history = accountState.Get<List<Record>>(uid, HistoryKey) ?? [];
             history.Add(new Record { Id = s.Id, Season = s.Season, Start = s.StartTime, Area = s.Area, Time = DateTimeOffset.UtcNow.ToUnixTimeSeconds(), Turns = s.Turn, Points = new(s.Points), Rewards = new(s.Rewards) });
-            accountState.Set(uid, HistoryKey, history.TakeLast(20).ToList());
+            accountState.Set(uid, HistoryKey, history.TakeLast(50).ToList());
             Save(uid, null);
-            Log.Information("Guild war explore: account {Uid} settled area {Area} after {Turns} turns, {Points} points.", uid, s.Area, s.Turn, total);
+            Log.Information("Guild war explore: account {Uid} settled area {Area} after {Turns} turns, {Points} points (giveUp={GiveUp}).", uid, s.Area, s.Turn, total, giveUp);
             return reply;
         }
 

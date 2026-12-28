@@ -51,8 +51,14 @@ namespace Griffin.GameServer.Services
         /// <summary>The squad of the run as (gun, preset grade, GunPresetData id).</summary>
         IReadOnlyList<RougeService.TeamGun> Team(uint uid, uint plan);
 
+        /// <summary>The collected chips of the active run (injected into the player battle camp as external buffs).</summary>
+        IReadOnlyList<uint> ActiveChips(uint uid, uint plan);
+
+        /// <summary>The dynamic battle level of a battle node (scales by layer, depth and difficulty).</summary>
+        uint BattleLevelOf(uint uid, uint plan, uint nodeId);
+
         /// <summary>The battle of <paramref name="nodeId"/> ended; the node is finished when it was won. Returns the node (null if there is no run).</summary>
-        ODFMONHCBIO? EndBattle(uint uid, uint plan, uint nodeId, bool won, List<Google.Protobuf.IMessage> messages);
+        ODFMONHCBIO? EndBattle(uint uid, uint plan, uint nodeId, bool won, List<Google.Protobuf.IMessage> messages, IList<UserDropCache>? drops = null);
     }
 
     public sealed class RougeService(ITableService tables, IAccountStateService accountState, IGunService gunService, IItemUseService itemUse,
@@ -78,6 +84,7 @@ namespace Griffin.GameServer.Services
             public string? Map { get; set; }
             public List<uint> GunOptions { get; set; } = [];
             public long Started { get; set; }
+            public uint RunCount { get; set; }
             public List<uint> Talents { get; set; } = [];
             public uint GunRefreshUsed { get; set; }
             public uint ChipRefreshUsed { get; set; }
@@ -127,6 +134,9 @@ namespace Griffin.GameServer.Services
         private uint OwnedGrade(uint uid, uint gunId) =>
             gunService.GetPlayerGuns(uid).FirstOrDefault(g => g.GunId == gunId)?.Grade ?? 0;
 
+        private uint OwnedCostume(uint uid, uint gunId) =>
+            gunService.GetPlayerGuns(uid).FirstOrDefault(g => g.GunId == gunId)?.CostumeId ?? 0;
+
         /// <summary>
         /// Port of the client's <c>KEKCFFIJAAE.AOFGLLCKEPG(gun)</c>: the preset of a character is the one of the grade the player has; with a lower grade
         /// the next higher one, and with a grade above all presets the highest. Null when the character has no preset.
@@ -150,6 +160,32 @@ namespace Griffin.GameServer.Services
             (uint Grade, uint PresetId) chosen = grades.Any(entry => entry.Grade == owned)
                 ? grades.First(entry => entry.Grade == owned)
                 : owned > grades[^1].Grade ? grades[^1] : grades.First(entry => entry.Grade > owned);
+            GunPresetData? preset = Rows<GunPresetData>().FirstOrDefault(row => row.Id == chosen.PresetId);
+            return new TeamGun(gunId, chosen.Grade, chosen.PresetId, preset is null ? 1 : TableFields.U(preset, 6));
+        }
+
+        /// <summary>Resolves a character's preset at a specific in-run upgraded grade (fallback to <see cref="PresetOf"/> if grade is 0).</summary>
+        public TeamGun? PresetAtGrade(uint uid, uint gunId, uint grade)
+        {
+            if (grade == 0)
+                return PresetOf(uid, gunId);
+
+            RougePresetByGunIdData? link = Rows<RougePresetByGunIdData>().FirstOrDefault(row => row.GunId == gunId);
+            if (link is null)
+                return null;
+
+            Dictionary<uint, RougePresetData> presets = Rows<RougePresetData>().ToDictionary(row => row.Id);
+            List<(uint Grade, uint PresetId)> grades = link.Id
+                .Where(presets.ContainsKey)
+                .Select(id => (Grade: TableFields.U(presets[id], 3), PresetId: TableFields.U(presets[id], 4)))
+                .OrderBy(entry => entry.Grade)
+                .ToList();
+            if (grades.Count == 0)
+                return null;
+
+            (uint Grade, uint PresetId) chosen = grades.Any(entry => entry.Grade == grade)
+                ? grades.First(entry => entry.Grade == grade)
+                : grade > grades[^1].Grade ? grades[^1] : grades.First(entry => entry.Grade > grade);
             GunPresetData? preset = Rows<GunPresetData>().FirstOrDefault(row => row.Id == chosen.PresetId);
             return new TeamGun(gunId, chosen.Grade, chosen.PresetId, preset is null ? 1 : TableFields.U(preset, 6));
         }
@@ -185,12 +221,14 @@ namespace Griffin.GameServer.Services
                     IFNEDNHKBJN = state.Difficulty,
                     ODMEICDCEDP = state.Chip,
                     HIGHJLJPCPB = state.Trend,
+                    AOBMDKOGHPL = state.Started,
+                    LPPMBCMCEKP = state.RunCount,
                     FEALMJMPBHK = { Trends(season) },
                     PKOFBGMKLLC = { state.ChipOptions },
                 };
                 foreach (uint gunId in state.Guns)
                     if (PresetOf(uid, gunId) is { } gun)
-                        info.NDKGOAHEAMJ.Add(ToStageGun(gun));
+                        info.NDKGOAHEAMJ.Add(ToStageGun(gun, OwnedCostume(uid, gun.GunId)));
                 return info;
             }
         }
@@ -340,9 +378,9 @@ namespace Griffin.GameServer.Services
         }
 
         /// <summary>
-        /// The three opening chips of a trend. ASSUMPTION A-117: the trend names a chip build (<c>RougeOpeningSelectionpoolData</c> col 4 of its pool, at
-        /// the chosen level) and the options are three random chips of that build (<c>RougeChipitemByTypeData</c>); a build without chips (season 3 names builds
-        /// 15 and 16, which have none) falls back to the chips of the highest existing build.
+        /// The three opening chips of a trend: <c>RougeOpeningSelectionpoolData</c> col 4 names a <c>RougeRandomPoolData</c> pool
+        /// (pools 11-13 for season 2 / 600002, pools 14-16 for season 3 / 600003 — verified against official Capture #7 [0013] and [1204]).
+        /// Falls back to <c>RougeChipitemByTypeData</c> if no random pool rows exist.
         /// </summary>
         private List<uint> ChipOptionsOf(uint trend, uint difficulty)
         {
@@ -353,14 +391,33 @@ namespace Griffin.GameServer.Services
             uint poolId = TableFields.U(selection, 3);
             RougeOpeningSelectionpoolBySelectionPoolData? link = Rows<RougeOpeningSelectionpoolBySelectionPoolData>().FirstOrDefault(row => TableFields.U(row, 1) == poolId);
             Dictionary<uint, RougeOpeningSelectionpoolData> pool = Rows<RougeOpeningSelectionpoolData>().ToDictionary(row => row.Id);
-            uint build = (link?.Id ?? [])
+            uint randomPoolId = (link?.Id ?? [])
                 .Where(pool.ContainsKey)
                 .Select(id => pool[id])
                 .Where(row => TableFields.U(row, 3) == Math.Max(1, difficulty))
                 .Select(row => TableFields.U(row, 4))
                 .FirstOrDefault();
+
+            var weighted = Rows<RougeRandomPoolData>()
+                .Where(row => TableFields.U(row, 2) == randomPoolId)
+                .Select(row => (Chip: TableFields.U(row, 3), Weight: Math.Max(1u, TableFields.U(row, 5))))
+                .GroupBy(e => e.Chip)
+                .Select(g => g.First())
+                .ToList();
+            if (weighted.Count > 0)
+            {
+                var picked = new List<uint>();
+                while (picked.Count < OptionCount && weighted.Count > 0)
+                {
+                    uint chip = Pick(weighted.Select(c => (c.Chip, c.Weight)).ToList());
+                    picked.Add(chip);
+                    weighted.RemoveAll(c => c.Chip == chip);
+                }
+                return picked;
+            }
+
             Dictionary<uint, IReadOnlyList<uint>> byType = Rows<RougeChipitemByTypeData>().ToDictionary(row => TableFields.U(row, 1), row => (IReadOnlyList<uint>)row.Id.ToList());
-            if (!byType.TryGetValue(build, out IReadOnlyList<uint>? chips) || chips.Count == 0)
+            if (!byType.TryGetValue(randomPoolId, out IReadOnlyList<uint>? chips) || chips.Count == 0)
                 chips = byType.OrderByDescending(entry => entry.Key).Select(entry => entry.Value).FirstOrDefault() ?? [];
 
             return chips.OrderBy(_ => Random.Shared.Next()).Take(OptionCount).ToList();
@@ -496,15 +553,25 @@ namespace Griffin.GameServer.Services
 
                 created.AMMLMKFDGDK.Add(state.Chip);
                 foreach (TeamGun gun in team)
-                    created.NDKGOAHEAMJ.Add(ToStageGun(gun));
+                {
+                    created.NDKGOAHEAMJ.Add(ToStageGun(gun, OwnedCostume(uid, gun.GunId)));
+                    created.KEJKLNDADKO.Add(gun.GunId);
+                }
+                int startCoins = (int)(30u + TalentEffect(season, state.Talents, 4));
+                created.CHNLLLKOOFN[2] = startCoins;
+                created.CHNLLLKOOFN[4] = (int)state.Chip;
+                created.CHNLLLKOOFN[5] = (int)state.Trend;
                 state.Map = Encode(created);
                 state.GunOptions = [];
                 state.GunRefreshUsed = 0;
                 state.ChipRefreshUsed = 0;
-                // the shop currency starts each run at a fixed amount plus the starting-coin talents (A-124)
-                SetCoins(uid, CoinItem(season), (int)(StartCoins(config!) + TalentEffect(season, state.Talents, 4)), messages);
+                accountState.Set<Handlers.StageHandler.SavedLineup?>(uid, $"rouge.lineup.{plan}", null);
+                // Official server sends SC_RougeMapChipList alongside SC_RougeStart and starts with 30 (+ talent) coins.
+                messages.Add(new SC_RougeMapChipList { AMMLMKFDGDK = { state.Chip }, PlanId = plan });
+                SetCoins(uid, CoinItem(season), startCoins, messages);
                 SetCoins(uid, PointItem(season), 0, messages);
                 state.Started = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                state.RunCount++;
                 if (!state.Collection.Contains(state.Chip))
                     state.Collection.Add(state.Chip);
                 Save(uid, plan, state);
@@ -646,17 +713,18 @@ namespace Griffin.GameServer.Services
                     state.GunOptions = [];
                 }
 
-                // the gun node offers its characters as a "pack" (map field 11) that the client shows as a dialog
+                // the gun node offers its characters as a "pack" (map field 11) and is marked finished on open (official capture)
                 if (node.AIODFHGMBME == 9 && !node.JONLCAGBGJE)
                 {
                     if (state.GunOptions.Count == 0)
                         state.GunOptions = GunOptionsOf(uid, map, node);
                     gunPack = GunPackOf(uid, state.GunOptions, state.GunRefreshUsed);
                     map.HIOLNHOOLOE = gunPack;
+                    node.JONLCAGBGJE = true;
                 }
 
                 if (node.AIODFHGMBME == 6 && !node.JONLCAGBGJE && node.Content?.Shop is null)
-                    node.Content = new KGDBIAMOCCO { Shop = NewShop(node.ANJHKELIAFF, 0) };
+                    node.Content = new KGDBIAMOCCO { Shop = NewShop(SeasonOf(plan), map, node.ANJHKELIAFF, 0) };
 
                 state.Map = Encode(map);
                 Save(uid, plan, state);
@@ -666,7 +734,7 @@ namespace Griffin.GameServer.Services
 
         // ---------------------------------------------------------------- merchant shop
 
-        private const int ShopSlots = 6;
+        private const int ShopSlots = 8;
 
         private uint CoinItem(uint season) => Rows<RougeConfigData>().Where(row => row.Id == season).Select(row => TableFields.U(row, 15)).FirstOrDefault();
 
@@ -699,12 +767,109 @@ namespace Griffin.GameServer.Services
             return row is null ? (0, 0) : ((int)TableFields.U(row, 2), (int)TableFields.U(row, 3));
         }
 
-        /// <summary>The goods of a shop (RougeShopData col 2 = shop group, 3 = chip, 5 = weight): up to six different chips; item.2 = 1 while for sale.</summary>
-        private IJGJNMGBIJD NewShop(uint group, uint refreshed)
+        /// <summary>
+        /// Computes per-BuildId weight multipliers (in percent, base 100) matching official Capture #7 &amp; client tables:
+        /// - Owned-chip build affinity (<c>RougeConfigData</c> col 19 = +100% per owned chip of the same build, capped at col 18 = +400% -> 5x).
+        /// - Squad-doll build affinity (<c>RougeGunCollectionData</c> col 2 = season, 3 = gunId, 4 = recommended buildIds; +30% per matching doll, capped at col 21 = +120%).
+        /// </summary>
+        private Dictionary<uint, uint> BuildWeightPct(uint season, PLPBPIBDGNB map)
+        {
+            RougeConfigData? cfg = Rows<RougeConfigData>().FirstOrDefault(r => r.Id == season);
+            uint maxBuildBonus = cfg is not null && TableFields.U(cfg, 18) is var c18 and > 0 ? c18 : 400u;
+            uint perChipBonus = cfg is not null && TableFields.U(cfg, 19) is var c19 and > 0 ? c19 : 100u;
+            uint maxDollBonus = cfg is not null && TableFields.U(cfg, 21) is var c21 and > 0 ? c21 : 120u;
+
+            Dictionary<uint, uint> chipToBuild = [];
+            foreach (RougeChipitemData row in Rows<RougeChipitemData>())
+            {
+                uint b = TableFields.U(row, 5);
+                if (b != 0)
+                    chipToBuild[row.Id] = b;
+            }
+
+            Dictionary<uint, uint> ownedCounts = [];
+            foreach (uint chip in map.AMMLMKFDGDK)
+                if (chipToBuild.TryGetValue(chip, out uint b))
+                    ownedCounts[b] = ownedCounts.GetValueOrDefault(b) + 1;
+
+            HashSet<uint> squadGuns = map.NDKGOAHEAMJ.Select(g => g.GunId).ToHashSet();
+            Dictionary<uint, uint> dollMatches = [];
+            foreach (RougeGunCollectionData row in Rows<RougeGunCollectionData>())
+            {
+                if (TableFields.U(row, 2) != season || !squadGuns.Contains(TableFields.U(row, 3)))
+                    continue;
+                IReadOnlyList<uint> builds = TableFields.List(row, 4);
+                if (builds.Count == 0 && TableFields.U(row, 4) is var single and not 0)
+                    builds = [single];
+                foreach (uint b in builds.Distinct())
+                    if (b != 0)
+                        dollMatches[b] = dollMatches.GetValueOrDefault(b) + 1;
+            }
+
+            Dictionary<uint, uint> pct = [];
+            foreach (uint b in ownedCounts.Keys.Concat(dollMatches.Keys).Distinct())
+            {
+                uint bonus = Math.Min(maxBuildBonus, ownedCounts.GetValueOrDefault(b) * perChipBonus)
+                           + Math.Min(maxDollBonus, dollMatches.GetValueOrDefault(b) * 30u);
+                pct[b] = 100u + bonus;
+            }
+            return pct;
+        }
+
+        private uint AdjustedChipWeight(uint baseWeight, uint buildId, IReadOnlyDictionary<uint, uint> buildPct)
+        {
+            uint w = Math.Max(1u, baseWeight);
+            uint pct = buildId != 0 && buildPct.TryGetValue(buildId, out uint p) ? p : 100u;
+            return Math.Max(1u, (uint)((w * (ulong)pct) / 100ul));
+        }
+
+        /// <summary>
+        /// Draws up to <paramref name="count"/> distinct unowned chips from a <c>RougeRandomPoolData</c> pool
+        /// (col 2 = pool, col 3 = chip, col 4 = buildId, col 5 = base weight), weighted by owned-chip and squad-doll build affinity.
+        /// </summary>
+        private List<uint> PickChipsFromPool(uint season, PLPBPIBDGNB map, uint pool, int count, uint fallbackPool = 0, bool allowOwnedFallback = false)
+        {
+            Dictionary<uint, uint> buildPct = BuildWeightPct(season, map);
+            List<(uint Chip, uint Weight)> LoadPool(uint poolId, bool excludeOwned) =>
+                Rows<RougeRandomPoolData>()
+                    .Where(row => TableFields.U(row, 2) == poolId && (!excludeOwned || !map.AMMLMKFDGDK.Contains(TableFields.U(row, 3))))
+                    .Select(row => (Chip: TableFields.U(row, 3), Weight: AdjustedChipWeight(TableFields.U(row, 5), TableFields.U(row, 4), buildPct)))
+                    .GroupBy(e => e.Chip)
+                    .Select(g => g.First())
+                    .ToList();
+
+            var candidates = LoadPool(pool, excludeOwned: true);
+            if (candidates.Count == 0 && fallbackPool != 0 && fallbackPool != pool)
+                candidates = LoadPool(fallbackPool, excludeOwned: true);
+            if (candidates.Count == 0 && allowOwnedFallback)
+                candidates = LoadPool(pool, excludeOwned: false);
+
+            var picked = new List<uint>();
+            while (picked.Count < count && candidates.Count > 0)
+            {
+                uint chip = Pick(candidates.Select(c => (c.Chip, c.Weight)).ToList());
+                picked.Add(chip);
+                candidates.RemoveAll(c => c.Chip == chip);
+            }
+            return picked;
+        }
+
+        /// <summary>The goods of a shop (RougeShopData col 2 = shop group, 3 = chip, 5 = weight): up to 8 different chips weighted by owned/squad build affinity; item.2 = 1 while for sale; MMLBPEDNDKE = slot count (Capture #7 [0149]).</summary>
+        private IJGJNMGBIJD NewShop(uint season, PLPBPIBDGNB map, uint group, uint refreshed)
         {
             var shop = new IJGJNMGBIJD { BBLDDJBCMHL = refreshed };
-            var candidates = Rows<RougeShopData>().Where(row => TableFields.U(row, 2) == group)
-                .Select(row => (Row: row.Id, Chip: TableFields.U(row, 3), Weight: TableFields.U(row, 5))).ToList();
+            HashSet<uint> owned = map.AMMLMKFDGDK.ToHashSet();
+            Dictionary<uint, uint> buildPct = BuildWeightPct(season, map);
+            Dictionary<uint, uint> chipBuild = Rows<RougeChipitemData>().ToDictionary(r => r.Id, r => TableFields.U(r, 5));
+            var all = Rows<RougeShopData>().Where(row => TableFields.U(row, 2) == group)
+                .Select(row =>
+                {
+                    uint chip = TableFields.U(row, 3);
+                    uint weight = AdjustedChipWeight(TableFields.U(row, 5), chipBuild.GetValueOrDefault(chip), buildPct);
+                    return (Row: row.Id, Chip: chip, Weight: weight);
+                }).ToList();
+            var fresh = all.Where(c => !owned.Contains(c.Chip)).ToList();
+            var candidates = fresh.Count >= ShopSlots ? fresh : all;
             while (shop.BIOFMBAOLJO.Count < ShopSlots && candidates.Count > 0)
             {
                 uint row = Pick(candidates.Select(c => (c.Row, c.Weight)).ToList());
@@ -713,6 +878,7 @@ namespace Griffin.GameServer.Services
                 shop.BIOFMBAOLJO.Add(new EGAKDODPHBE { Id = row, LJJEFHEDHLB = 1 });
             }
 
+            shop.MMLBPEDNDKE = (uint)shop.BIOFMBAOLJO.Count;
             return shop;
         }
 
@@ -738,7 +904,7 @@ namespace Griffin.GameServer.Services
             {
                 if (shop.BBLDDJBCMHL >= TalentEffect(season, state.Talents, 1))
                     return HNINDAOJCKP.RougeNodeInteractShopRefreshLimit;
-                node.Content = new KGDBIAMOCCO { Shop = NewShop(node.ANJHKELIAFF, shop.BBLDDJBCMHL + 1) };
+                node.Content = new KGDBIAMOCCO { Shop = NewShop(season, map, node.ANJHKELIAFF, shop.BBLDDJBCMHL + 1) };
                 return null;
             }
 
@@ -816,7 +982,7 @@ namespace Griffin.GameServer.Services
             pack.MCNBGCDDEOP = new ONBFLDJMOPL { IHIDHNBBBBN = used };
             foreach (uint id in options)
                 if (PresetOf(uid, id) is { } gun)
-                    pack.HFEIPLDDHIN.Add(ToStageGun(gun));
+                    pack.HFEIPLDDHIN.Add(ToStageGun(gun, OwnedCostume(uid, gun.GunId)));
             return pack;
         }
 
@@ -911,7 +1077,7 @@ namespace Griffin.GameServer.Services
             return null;
         }
 
-        /// <summary>A pool of the event table: characters if it is a character pool, plugins otherwise.</summary>
+        /// <summary>A pool of the event table: offers a 3-character pack if it is a gun pool, or a 3-chip pack if it is a chip pool (matching official capture).</summary>
         private void GrantFromPool(uint uid, uint plan, RougeState state, PLPBPIBDGNB map, uint pool, List<Google.Protobuf.IMessage> messages)
         {
             if (pool == 0)
@@ -919,26 +1085,31 @@ namespace Griffin.GameServer.Services
 
             var guns = Rows<RougeGunPoolData>().Where(row => TableFields.U(row, 2) == pool)
                 .Select(row => (Gun: TableFields.U(row, 3), Weight: TableFields.U(row, 4)))
-                .Where(entry => map.NDKGOAHEAMJ.All(g => g.GunId != entry.Gun) && PresetOf(uid, entry.Gun) is not null).ToList();
+                .Where(entry => map.NDKGOAHEAMJ.All(g => g.GunId != entry.Gun) && PresetOf(uid, entry.Gun) is not null)
+                .GroupBy(entry => entry.Gun).Select(g => g.First()).ToList();
             if (guns.Count > 0)
             {
-                uint gun = Pick(guns.Select(entry => (entry.Gun, entry.Weight)).ToList());
-                map.NDKGOAHEAMJ.Add(ToStageGun(PresetOf(uid, gun)!));
+                var pickedGuns = new List<uint>();
+                while (pickedGuns.Count < OptionCount && guns.Count > 0)
+                {
+                    uint gun = Pick(guns.Select(entry => (entry.Gun, entry.Weight)).ToList());
+                    pickedGuns.Add(gun);
+                    guns.RemoveAll(c => c.Gun == gun);
+                }
+                if (pickedGuns.Count > 0)
+                {
+                    state.GunOptions = pickedGuns;
+                    map.HIOLNHOOLOE = GunPackOf(uid, pickedGuns, state.GunRefreshUsed);
+                    messages.Add(new SC_RougePackOp { IELOGFIINGN = map.IELOGFIINGN, HIOLNHOOLOE = map.HIOLNHOOLOE, PlanId = plan });
+                }
                 return;
             }
 
-            var chips = Rows<RougeRandomPoolData>().Where(row => TableFields.U(row, 2) == pool)
-                .Select(row => (Chip: TableFields.U(row, 3), Weight: TableFields.U(row, 4))).ToList();
-            var fresh = chips.Where(entry => !map.AMMLMKFDGDK.Contains(entry.Chip)).ToList();
-            if (fresh.Count == 0)
-                fresh = chips;
-            if (fresh.Count > 0)
+            List<uint> pickedChips = PickChipsFromPool(SeasonOf(plan), map, pool, OptionCount, allowOwnedFallback: true);
+            if (pickedChips.Count > 0)
             {
-                uint chip = Pick(fresh.Select(entry => (entry.Chip, entry.Weight)).ToList());
-                map.AMMLMKFDGDK.Add(chip);
-                if (!state.Collection.Contains(chip))
-                    state.Collection.Add(chip);
-                messages.Add(new SC_RougeMapChipList { AMMLMKFDGDK = { map.AMMLMKFDGDK }, PlanId = plan });
+                map.IELOGFIINGN = ChipPackOf(pickedChips, state.ChipRefreshUsed);
+                messages.Add(new SC_RougePackOp { IELOGFIINGN = map.IELOGFIINGN, HIOLNHOOLOE = map.HIOLNHOOLOE, PlanId = plan });
             }
         }
 
@@ -974,30 +1145,37 @@ namespace Griffin.GameServer.Services
         }
 
         /// <summary>
-        /// What winning (or quick-finishing) a battle node gives. ASSUMPTION A-125 (no table): coins and reinforcement terminals by node type
-        /// (normal 30/20, dangerous 50/30, omen 80/40, special 50/30, final 0/0) and a pack of three plugins to choose from
-        /// (random pool RougeRandomPoolData 1002, or 2002 in season 3, without the plugins the squad has).
+        /// What winning (or quick-finishing) a battle node gives: coins from RougeMapLayerData col 7 (or fallback by node type),
+        /// reinforcement terminals, and a 3-chip pack from RougeMapLayerData col 6 (matching official capture).
         /// </summary>
-        private void BattleReward(uint uid, uint plan, RougeState state, PLPBPIBDGNB map, ODFMONHCBIO node, List<Google.Protobuf.IMessage> messages)
+        private void BattleReward(uint uid, uint plan, RougeState state, PLPBPIBDGNB map, ODFMONHCBIO node, List<Google.Protobuf.IMessage> messages, IList<UserDropCache>? drops = null)
         {
             uint season = SeasonOf(plan);
-            (int coins, int points) = node.AIODFHGMBME switch { 1 => (30, 20), 2 => (50, 30), 3 => (80, 40), 8 => (50, 30), _ => (0, 0) };
-            AddCoins(uid, CoinItem(season), coins, messages);
-            AddCoins(uid, PointItem(season), points, messages);
+            RougeMapLayerData? layerRow = Rows<RougeMapLayerData>().FirstOrDefault(r => r.Id == node.KCIMLBLCCHP);
+            List<uint> coinRange = layerRow is null ? [] : TableFields.List(layerRow, 7).ToList();
+            int coins = coinRange.Count >= 2
+                ? Random.Shared.Next((int)coinRange[0], (int)Math.Max(coinRange[0], coinRange[1]) + 1)
+                : node.AIODFHGMBME switch { 1 => 20, 2 => 30, 3 => 100, 8 => 40, _ => 0 };
+            int points = node.AIODFHGMBME switch { 1 => 30, 2 => 45, 3 => 60, 8 => 40, _ => 0 };
+            uint coinItem = CoinItem(season);
+            uint pointItem = PointItem(season);
+            AddCoins(uid, coinItem, coins, messages);
+            AddCoins(uid, pointItem, points, messages);
+            if (drops is not null)
+            {
+                if (coinItem != 0 && coins > 0)
+                    drops.Add(new UserDropCache { ItemId = coinItem, ItemNum = (uint)coins });
+                if (pointItem != 0 && points > 0)
+                    drops.Add(new UserDropCache { ItemId = pointItem, ItemNum = (uint)points });
+            }
             if (node.AIODFHGMBME == 4)
                 return;
 
-            uint pool = season == 2 ? 1002u : 2002u;
-            var chips = Rows<RougeRandomPoolData>().Where(row => TableFields.U(row, 2) == pool && !map.AMMLMKFDGDK.Contains(TableFields.U(row, 3)))
-                .Select(row => (Chip: TableFields.U(row, 3), Weight: TableFields.U(row, 4))).GroupBy(e => e.Chip).Select(g => g.First()).ToList();
-            var picked = new List<uint>();
-            while (picked.Count < OptionCount && chips.Count > 0)
-            {
-                uint chip = Pick(chips.Select(c => (c.Chip, c.Weight)).ToList());
-                picked.Add(chip);
-                chips.RemoveAll(c => c.Chip == chip);
-            }
-
+            uint fallbackPool = season == 2 ? 1002u : 2002u;
+            uint pool = layerRow is not null && TableFields.U(layerRow, 6) != 0
+                ? TableFields.U(layerRow, 6)
+                : fallbackPool;
+            List<uint> picked = PickChipsFromPool(season, map, pool, OptionCount, fallbackPool: fallbackPool);
             if (picked.Count == 0)
                 return;
 
@@ -1048,9 +1226,10 @@ namespace Griffin.GameServer.Services
                             if (state.ChipRefreshUsed >= TalentEffect(season, state.Talents, 10))
                                 return HNINDAOJCKP.RougeNodeInteractShopRefreshLimit;
                             state.ChipRefreshUsed++;
-                            uint pool = season == 2 ? 1002u : 2002u;
-                            var again = Rows<RougeRandomPoolData>().Where(row => TableFields.U(row, 2) == pool && !map.AMMLMKFDGDK.Contains(TableFields.U(row, 3)))
-                                .Select(row => TableFields.U(row, 3)).Distinct().OrderBy(_ => Random.Shared.Next()).Take(OptionCount).ToList();
+                            uint fallbackPool = season == 2 ? 1002u : 2002u;
+                            RougeMapLayerData? curLayer = map.NOIMLDFHELK != 0 ? Rows<RougeMapLayerData>().FirstOrDefault(r => r.Id == map.NOIMLDFHELK) : null;
+                            uint pool = curLayer is not null && TableFields.U(curLayer, 6) != 0 ? TableFields.U(curLayer, 6) : fallbackPool;
+                            List<uint> again = PickChipsFromPool(season, map, pool, OptionCount, fallbackPool: fallbackPool);
                             map.IELOGFIINGN = ChipPackOf(again.Count > 0 ? again : pack.PKOFBGMKLLC, state.ChipRefreshUsed);
                             messages.Add(new SC_RougePackOp { IELOGFIINGN = map.IELOGFIINGN, HIOLNHOOLOE = map.HIOLNHOOLOE, PlanId = plan });
                             break;
@@ -1068,7 +1247,7 @@ namespace Griffin.GameServer.Services
                     return HNINDAOJCKP.RougeChooseChipNoPack;
 
                 ODFMONHCBIO? node = NodeOf(map, map.NOIMLDFHELK);
-                if (node is null || node.AIODFHGMBME != 9 || node.JONLCAGBGJE || state.GunOptions.Count == 0)
+                if (state.GunOptions.Count == 0 || map.HIOLNHOOLOE is null)
                     return HNINDAOJCKP.RougeChooseChipNoPack;
 
                 switch (op)
@@ -1077,13 +1256,16 @@ namespace Griffin.GameServer.Services
                     {
                         if (!state.GunOptions.Contains(id) || PresetOf(uid, id) is not { } gun)
                             return HNINDAOJCKP.RougeChooseChipNotInPack;
-                        map.NDKGOAHEAMJ.Add(ToStageGun(gun));
+                        StageEnemy added = ToStageGun(gun, OwnedCostume(uid, gun.GunId));
+                        if (map.NDKGOAHEAMJ.All(g => g.GunId != added.GunId))
+                            map.NDKGOAHEAMJ.Add(added);
                         state.GunOptions = [];
                         map.HIOLNHOOLOE = null;
                         var layerMessages = new List<Google.Protobuf.IMessage>();
-                        FinishNode(plan, map, node, layerMessages);
+                        if (node is not null)
+                            FinishNode(plan, map, node, layerMessages);
                         messages.Add(new SC_RougePackOp { IELOGFIINGN = map.IELOGFIINGN, PlanId = plan });
-                        messages.Add(new SC_RougeNodeInteract { GCMADDJNGMI = node, PlanId = plan });
+                        messages.Add(new SC_RougeMapGunModify { Gun = added, PlanId = plan });
                         messages.AddRange(layerMessages);
                         break;
                     }
@@ -1091,16 +1273,17 @@ namespace Griffin.GameServer.Services
                         state.GunOptions = [];
                         map.HIOLNHOOLOE = null;
                         var giveupMessages = new List<Google.Protobuf.IMessage>();
-                        FinishNode(plan, map, node, giveupMessages);
+                        if (node is not null)
+                            FinishNode(plan, map, node, giveupMessages);
                         messages.Add(new SC_RougePackOp { IELOGFIINGN = map.IELOGFIINGN, PlanId = plan });
-                        messages.Add(new SC_RougeNodeInteract { GCMADDJNGMI = node, PlanId = plan });
                         messages.AddRange(giveupMessages);
                         break;
                     case CS_RougePackOp.Types.AAOPFMBDJHO.OpTypeRefresh:
                         if (state.GunRefreshUsed >= TalentEffect(season, state.Talents, 9))
                             return HNINDAOJCKP.RougeNodeInteractShopRefreshLimit;
                         state.GunRefreshUsed++;
-                        state.GunOptions = GunOptionsOf(uid, map, node);
+                        if (node is not null)
+                            state.GunOptions = GunOptionsOf(uid, map, node);
                         map.HIOLNHOOLOE = GunPackOf(uid, state.GunOptions, state.GunRefreshUsed);
                         messages.Add(new SC_RougePackOp { IELOGFIINGN = map.IELOGFIINGN, HIOLNHOOLOE = map.HIOLNHOOLOE, PlanId = plan });
                         break;
@@ -1146,12 +1329,47 @@ namespace Griffin.GameServer.Services
                     return [];
 
                 return map.NDKGOAHEAMJ
-                    .Select(g => PresetOf(uid, g.GunId))
+                    .Select(g => PresetAtGrade(uid, g.GunId, g.MNNKMKJFABP))
                     .Where(gun => gun is not null).Select(gun => gun!).ToList();
             }
         }
 
-        public ODFMONHCBIO? EndBattle(uint uid, uint plan, uint nodeId, bool won, List<Google.Protobuf.IMessage> messages)
+        public IReadOnlyList<uint> ActiveChips(uint uid, uint plan)
+        {
+            lock (AccountLock.For(uid))
+            {
+                PLPBPIBDGNB? map = MapOf(uid, plan, Load(uid, plan));
+                return map is null ? [] : map.AMMLMKFDGDK.ToList();
+            }
+        }
+
+        public uint BattleLevelOf(uint uid, uint plan, uint nodeId)
+        {
+            lock (AccountLock.For(uid))
+            {
+                RougeState state = Load(uid, plan);
+                PLPBPIBDGNB? map = MapOf(uid, plan, state);
+                if (map is null)
+                    return 30;
+                uint layer = Math.Max(1u, map.BCCLAJIJJOA);
+                ODFMONHCBIO? node = NodeOf(map, nodeId);
+                uint depth = nodeId == 0 ? 1u : Math.Max(1u, DepthOf(nodeId));
+                // Official Capture #7 progression (diff 1): L1=30..32, L2=35..40, L3=42..47, L4=50..60
+                uint baseLv = layer switch
+                {
+                    1 => depth <= 1 ? 30u : 32u,
+                    2 => node?.AIODFHGMBME == 3 ? 40u : (depth <= 2 ? 35u : 37u),
+                    3 => depth <= 2 ? 42u : (depth <= 4 ? 45u : 47u),
+                    _ => node?.AIODFHGMBME == 4 ? 60u : (depth <= 1 ? 50u : depth <= 3 ? 52u : 55u),
+                };
+                uint season = SeasonOf(plan);
+                RougeDifficultyData? diffRow = Difficulties(season).FirstOrDefault(r => TableFields.U(r, 3) == Math.Max(1u, map.IFNEDNHKBJN));
+                uint diffBonus = diffRow is null ? 0u : TableFields.U(diffRow, 11) / 4u;
+                return Math.Min(65u, baseLv + diffBonus);
+            }
+        }
+
+        public ODFMONHCBIO? EndBattle(uint uid, uint plan, uint nodeId, bool won, List<Google.Protobuf.IMessage> messages, IList<UserDropCache>? drops = null)
         {
             lock (AccountLock.For(uid))
             {
@@ -1167,7 +1385,7 @@ namespace Griffin.GameServer.Services
                     var done = node.Clone();
                     done.JONLCAGBGJE = true;
                     messages.Add(new SC_RougeNodeInteract { GCMADDJNGMI = done, PlanId = plan });
-                    BattleReward(uid, plan, state, map, node, messages);
+                    BattleReward(uid, plan, state, map, node, messages, drops);
                     FinishNode(plan, map, node, messages);
                     state.Map = Encode(map);
                     Save(uid, plan, state);
@@ -1227,52 +1445,62 @@ namespace Griffin.GameServer.Services
                 RougeState state = Load(uid, plan);
                 PLPBPIBDGNB? map = MapOf(uid, plan, state);
                 if (map is null)
-                    return HNINDAOJCKP.RougeFinishNoMap;
+                {
+                    // Never trap the player if Finish is requested without an active map: reset prepare state and return an empty settlement.
+                    state.Trend = 0;
+                    state.Chip = 0;
+                    state.ChipOptions = [];
+                    state.Guns = [];
+                    state.GunOptions = [];
+                    Save(uid, plan, state);
+                    result = new SC_RougeFinish { PlanId = plan, Reason = reason };
+                    return null;
+                }
 
                 uint season = SeasonOf(plan);
-                // ASSUMPTION A-120: the run is a success when its last node (no successor in RougeMapLayerData) is finished; the client reports "manual quit"
-                // both for the quit button and for a finished map, and "battle failure" when the squad lost.
                 List<ODFMONHCBIO> nodes = map.GILKCKNOBGM.SelectMany(layer => layer.NNHPACALJEI.Values).ToList();
                 bool complete = map.BCCLAJIJJOA == map.GILKCKNOBGM.Count
                     && map.GILKCKNOBGM[^1].NNHPACALJEI.Values.Any(node => node.JONLCAGBGJE && NextOf(node.KCIMLBLCCHP).Count == 0);
                 CDPCJHMOCPM outcome = reason == CDPCJHMOCPM.RougeFinishOptionBattleFailure ? reason
                     : complete ? CDPCJHMOCPM.RougeFinishReasonSuccessQuit : reason;
 
-                // settlement rows (RougeSettlementData ids): 1 sections explored, 2 events, 3 normal / 4 hard / 5 boss / 6 final battles
-                // ASSUMPTION A-120: the score of each row is its count times a fixed value (no table gives it).
-                var rows = new Dictionary<uint, (uint Count, uint Score)>
-                {
-                    [1] = ((uint)map.GILKCKNOBGM.Count(layer => layer.NNHPACALJEI.Values.Any(n => n.JONLCAGBGJE)), 100),
-                    [2] = (0, 50),
-                    [3] = (0, 50),
-                    [4] = (0, 100),
-                    [5] = (0, 200),
-                    [6] = (0, 300),
-                    [7] = (0, 50),
-                    [8] = (0, 50),
-                };
-                foreach (ODFMONHCBIO node in nodes.Where(node => node.JONLCAGBGJE))
-                {
-                    uint row = node.AIODFHGMBME switch { 1 => 3u, 2 => 4u, 3 => 5u, 4 => 6u, 5 => 2u, 8 => 8u, 7 => 7u, _ => 0u };
-                    if (row == 0)
-                        continue;
-                    (uint count, uint score) = rows[row];
-                    rows[row] = (count + 1, score);
-                }
+                // Official Capture #7 settlement weights: 1 layers (5), 2 nodes (2), 3 normal (4), 4 hard (6), 5 boss (15), 6 chips (3), 8 final (40)
+                uint layersCleared = (uint)map.GILKCKNOBGM.Count(layer => layer.NNHPACALJEI.Values.Any(n => n.JONLCAGBGJE && NextOf(n.KCIMLBLCCHP).Count == 0));
+                uint nodesDone = (uint)nodes.Count(n => n.JONLCAGBGJE);
+                uint normalWon = (uint)nodes.Count(n => n.JONLCAGBGJE && n.AIODFHGMBME == 1);
+                uint hardWon = (uint)nodes.Count(n => n.JONLCAGBGJE && n.AIODFHGMBME == 2);
+                uint bossWon = (uint)nodes.Count(n => n.JONLCAGBGJE && n.AIODFHGMBME == 3);
+                uint finalWon = (uint)nodes.Count(n => n.JONLCAGBGJE && n.AIODFHGMBME == 4);
+                uint chipCount = (uint)map.AMMLMKFDGDK.Count;
+
+                (uint Type, uint Count, uint Unit)[] rowSpecs =
+                [
+                    (1, layersCleared, 5),
+                    (2, nodesDone, 2),
+                    (3, normalWon, 4),
+                    (4, hardWon, 6),
+                    (5, bossWon, 15),
+                    (6, chipCount, 3),
+                    (8, finalWon, 40),
+                ];
 
                 var settlement = new SC_RougeFinish { PlanId = plan, Reason = outcome, NAIHOEJOHDE = state.Started == 0 ? 0 : Math.Max(0, DateTimeOffset.UtcNow.ToUnixTimeSeconds() - state.Started) };
                 uint total = 0;
-                foreach ((uint type, (uint count, uint unit)) in rows)
+                foreach ((uint type, uint count, uint unit) in rowSpecs)
                 {
                     uint score = count * unit;
                     total += score;
                     settlement.PLDHFBFAKDI.Add(new NGIAKMJGMLG { Type = type, Count = count, Score = score });
                 }
 
+                RougeDifficultyData? diffRow = Difficulties(season).FirstOrDefault(r => TableFields.U(r, 3) == Math.Max(1u, map.IFNEDNHKBJN));
+                uint expPct = diffRow is null ? 100u : Math.Max(1u, TableFields.U(diffRow, 7));
+                uint ptPct = diffRow is null ? 100u : Math.Max(1u, TableFields.U(diffRow, 8));
+                uint talentBonusPct = TalentEffect(season, state.Talents, 5);
+
                 settlement.Score = total;
-                settlement.Exp = total + total * TalentEffect(season, state.Talents, 5) / 100;
-                settlement.Point = total / 10;
-                // ASSUMPTION A-127: the settlement's "point" is paid as talent points (特别情报); the tables give no other source for them
+                settlement.Exp = (uint)Math.Round(total * (expPct + talentBonusPct) / 100.0);
+                settlement.Point = (uint)Math.Round(total * ptPct / 100.0);
                 AddCoins(uid, TalentItem(season), (int)settlement.Point, messages);
                 state.Exp += settlement.Exp;
                 if (outcome == CDPCJHMOCPM.RougeFinishReasonSuccessQuit && map.IFNEDNHKBJN != 0 && !state.Cleared.Contains(map.IFNEDNHKBJN))
@@ -1288,7 +1516,7 @@ namespace Griffin.GameServer.Services
                 state.GunOptions = [];
                 Save(uid, plan, state);
                 result = settlement;
-                Log.Information("Rouge: account {Uid} finished plan {Plan} ({Reason}), score {Score}.", uid, plan, outcome, total);
+                Log.Information("Rouge: account {Uid} finished plan {Plan} ({Reason}), score {Score}, exp {Exp}, point {Point}.", uid, plan, outcome, total, settlement.Exp, settlement.Point);
                 return null;
             }
         }

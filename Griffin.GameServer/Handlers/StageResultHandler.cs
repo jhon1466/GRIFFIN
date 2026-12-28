@@ -197,15 +197,23 @@ namespace Griffin.GameServer.Handlers
                 return;
             }
 
-            if (pending?.StartOther is { Length: > 0 } searchOther
-                && TryParseOther(searchOther)?.GuildwarSearch is { HDLCONKPONP: not 0 } search)
+            if (pending?.StartOther is { Length: > 0 } searchOther)
             {
-                // a fight started from the exploration board (R-105): the board update comes before the result, as on the official server
-                foreach (SC_GuildWarExploreOpV2 update in guildWarExplore.ManualResult(uid, search.EPCCANNLACO, search.BHMNCEGODIO, search.HDLCONKPONP, battleResult == BattleResult.Win))
-                    connection.Send(update);
-                connection.Send(new SC_StageResult { StageId = stage.Id, BattleResult = battleResult, StageOther = new StageOther { GuildwarSearch = search } });
-                accountState.Set<StageHandler.PendingStage?>(uid, "stage.pending", null);
-                return;
+                StageOther? parsedOther = TryParseOther(searchOther);
+                if (parsedOther?.GuildwarSearch is { HDLCONKPONP: not 0 } search)
+                {
+                    // a fight started from the exploration board (R-105): the board update comes before the result, as on the official server
+                    foreach (SC_GuildWarExploreOpV2 update in guildWarExplore.ManualResult(uid, search.EPCCANNLACO, search.BHMNCEGODIO, search.HDLCONKPONP, battleResult == BattleResult.Win))
+                        connection.Send(update);
+                    connection.Send(new SC_StageResult { StageId = stage.Id, BattleResult = battleResult, StageOther = new StageOther { GuildwarSearch = search } });
+                    accountState.Set<StageHandler.PendingStage?>(uid, "stage.pending", null);
+                    return;
+                }
+                if (parsedOther?.GuildwarBossrush is { EPCCANNLACO: not 0 } bossrush)
+                {
+                    ResolveGuildWarBossrush(connection, uid, stage, battleResult, bossrush, stageProgress);
+                    return;
+                }
             }
 
             if (guildBattle.MissionOfStage(stage.Id) is not null)
@@ -429,13 +437,27 @@ namespace Griffin.GameServer.Handlers
         {
             bool won = battleResult == BattleResult.Win;
             var extra = new List<Google.Protobuf.IMessage>();
-            rouge.EndBattle(uid, pending.RougePlan, pending.RougeNode, won, extra);
-            connection.Send(new SC_StageResult
+            var drops = new List<UserDropCache>();
+            StageOther other;
+            if (rouge2.IsPlan(pending.RougePlan))
+            {
+                rouge2.EndBattle(uid, pending.RougePlan, pending.RougeNode, won, extra);
+                other = new StageOther { RougeV2 = rouge2.BuildBattleOther(uid, pending.RougePlan, pending.RougeNode) };
+            }
+            else
+            {
+                rouge.EndBattle(uid, pending.RougePlan, pending.RougeNode, won, extra, drops);
+                other = new StageOther { Rouge = new GPNFHGOODHA { PMFFONMEDCP = pending.RougeNode, PlanId = pending.RougePlan } };
+            }
+
+            var result = new SC_StageResult
             {
                 StageId = stage.Id,
                 BattleResult = battleResult,
-                StageOther = new StageOther { Rouge = new GPNFHGOODHA { PMFFONMEDCP = pending.RougeNode, PlanId = pending.RougePlan } },
-            });
+                StageOther = other,
+            };
+            result.OtherDrop.AddRange(drops);
+            connection.Send(result);
             if (extra.Count > 0)
                 connection.SendAutoEncrypted(extra.ToArray());
             accountState.Set<StageHandler.PendingStage?>(uid, "stage.pending", null);
@@ -478,6 +500,37 @@ namespace Griffin.GameServer.Handlers
         {
             try { return StageOther.Parser.ParseFrom(Convert.FromBase64String(base64)); }
             catch (Exception e) when (e is FormatException or Google.Protobuf.InvalidProtocolBufferException) { return null; }
+        }
+
+        private void ResolveGuildWarBossrush(Connection connection, uint uid, StageData stage, BattleResult battleResult, MOOPPIDGBNP bossrush, StageProgress? stageProgress)
+        {
+            var push = new List<Google.Protobuf.IMessage>();
+            Services.Darkov.PbMsg? row = Services.Darkov.RawTables.Rows("GuildwarBossrushData").FirstOrDefault(r => r.U(6) == stage.Id);
+            uint score = battleResult == BattleResult.Win || stageProgress is not null ? SimCombatWeekService.PhaseFacts.FromProgress(stageProgress).Score : 0;
+            int grade = 0;
+            if (row is not null)
+            {
+                foreach (ulong threshold in row.Nums(18))
+                    if (score >= threshold)
+                        grade++;
+                using (RewardDrops drops = RewardDrops.Begin())
+                {
+                    foreach (Services.Darkov.PbMsg rew in row.Msgs(19 + Math.Min(grade, 4)))
+                        if (rew.U(1) != 0 && rew.U(2) != 0)
+                            rewardService.Grant(uid, (uint)rew.U(1), (int)rew.U(2), push);
+                    drops.Finish(push);
+                }
+            }
+            connection.Send(new SC_StageResult
+            {
+                StageId = stage.Id,
+                BattleResult = battleResult,
+                StageOther = new StageOther { GuildwarBossrush = bossrush },
+            });
+            foreach (Google.Protobuf.IMessage message in push)
+                connection.Send(message);
+            accountState.Set<StageHandler.PendingStage?>(uid, "stage.pending", null);
+            Log.Information("GuildWar Bossrush: account {Uid} {Result} stage {Stage}, score {Score}, grade {Grade}.", uid, battleResult, stage.Id, score, grade);
         }
 
         private void ResolveGuildBattle(Connection connection, uint uid, StageHandler.PendingStage pending, StageData stage, BattleResult battleResult, StageProgress? stageProgress)

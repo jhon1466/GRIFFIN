@@ -84,7 +84,9 @@ namespace Griffin.GameServer.Services.Darkov
                     return EnableSeasonTalent(request, profile);
                 case 26037:
                     return GetTalentInfo(profile);
-                case 26033 or 26107 or 26028 or 26086:
+                case 26028:
+                    return ClaimLevelRewards(request, profile);
+                case 26033 or 26107 or 26086:
                     return ([((ushort)(id + 1), payloadOf(request))], false);
                 case GetTechInfo:
                     return ([(GetTechInfoReply, TechInfoPayload(profile))], false);
@@ -358,31 +360,54 @@ namespace Griffin.GameServer.Services.Darkov
 
         private static (List<(ushort, byte[])>, bool) Sell(PbMsg request, DarkovProfile profile)
         {
-            PbMsg? sale = request.Msg(2);
-            if (sale is null)
+            // Official CS_DarkovStoreSell (26018): f1 = storeId, repeated f2 = {1: containerType, 2: uid, 3: slot, 4: count}
+            var sales = request.Msgs(2).ToList();
+            if (sales.Count == 0)
                 return Refuse();
-            uint type = (uint)sale.U(1);
-            ulong uid = sale.U(2);
-            uint count = (uint)Math.Max(1, sale.U(3));
-            int slot = (int)sale.U(4);
-            var container = Container(profile, type);
-            if (container is null || slot >= container.Count || container[slot] is not { } item || item.Uid != uid)
-                return Refuse();
-            count = Math.Min(count, item.Count);
-            uint unit = (uint)(RawTables.ById("EsItemData").GetValueOrDefault(item.Cfg)?.U(9) ?? 1);
-            item.Count -= count;
-            DItem? remaining = item.Count == 0 ? null : item;
-            container[slot] = remaining;
-            profile.Ammo[Money] = profile.Ammo.GetValueOrDefault(Money) + unit * count;
 
-            var money = new PbW();
+            var itemTbl = RawTables.ById("EsItemData");
+            var changedSlots = new List<PbW>();
+            var soldEcho = new PbW().V(1, request.U(1));
+            int soldAny = 0;
+
+            foreach (PbMsg sale in sales)
+            {
+                uint type = (uint)sale.U(1);
+                ulong uid = sale.U(2);
+                int slot = (int)sale.U(3);
+                uint count = (uint)Math.Max(1, sale.U(4));
+                var container = Container(profile, type);
+                if (container is null)
+                    continue;
+                if (slot < 0 || slot >= container.Count || container[slot] is not { } item || (uid != 0 && item.Uid != uid))
+                {
+                    int byUid = uid != 0 ? container.FindIndex(i => i is not null && i.Uid == uid) : -1;
+                    if (byUid < 0)
+                        continue;
+                    slot = byUid;
+                    item = container[slot]!;
+                }
+
+                count = Math.Min(count, item.Count);
+                uint unit = (uint)(itemTbl.GetValueOrDefault(item.Cfg)?.U(9) ?? 1);
+                item.Count -= count;
+                DItem? remaining = item.Count == 0 ? null : item;
+                container[slot] = remaining;
+                profile.Ammo[Money] = profile.Ammo.GetValueOrDefault(Money) + unit * count;
+                changedSlots.Add(Slot(type, slot, remaining));
+                soldEcho.M(2, new PbW().V(1, type).V(2, item.Uid).V(3, (ulong)slot).V(4, count));
+                soldAny++;
+            }
+
+            if (soldAny == 0)
+                return Refuse();
+
             foreach ((uint cfg, uint amount) in profile.Ammo.OrderBy(p => p.Key))
-                money.M(3, new PbW().V(1, cfg).V(2, amount));
-            var reply = new PbW().V(1, request.U(1)).M(2, new PbW().V(1, type).V(2, uid).V(3, count).V(4, (ulong)slot));
+                soldEcho.M(3, new PbW().V(1, cfg).V(2, amount));
             var packets = new List<(ushort, byte[])>
             {
-                (ItemUpdate, Update([Slot(type, slot, remaining)], profile, [Money])),
-                (StoreSellReply, reply.ToArray().Concat(money.ToArray()).ToArray()),
+                (ItemUpdate, Update(changedSlots, profile, [Money])),
+                (StoreSellReply, soldEcho.ToArray()),
             };
             return (packets, true);
         }
@@ -391,35 +416,126 @@ namespace Griffin.GameServer.Services.Darkov
 
         private static (List<(ushort, byte[])>, bool) Mend(PbMsg request, DarkovProfile profile)
         {
-            PbMsg? target = request.Msg(1);
-            if (target is null)
+            // Official CS_DarkovRepair (26026): repeated f1 = {1: uid, 2?: {1: slot}(equip), 3?: {1: heroId}(hero weapon), 4: targetType (5=equip, 9=heroWeapon)}
+            var targets = request.Msgs(1).ToList();
+            if (targets.Count == 0)
                 return Refuse();
-            ulong uid = target.U(1);
-            DItem? found = null;
-            uint type = 0;
-            int slot = -1;
-            foreach ((uint t, List<DItem?> list) in new (uint, List<DItem?>)[] { (0, profile.Bag), (3, profile.Stash), (5, profile.Equip) })
+
+            var itemTbl = RawTables.ById("EsItemData");
+            var changedSlots = new List<PbW>();
+            long totalCost = 0;
+
+            foreach (PbMsg target in targets)
             {
-                int index = list.FindIndex(i => i is not null && i.Uid == uid);
-                if (index >= 0)
+                ulong uid = target.U(1);
+                uint targetType = (uint)target.U(4);
+
+                if (targetType == 9)
                 {
-                    found = list[index];
-                    type = t;
-                    slot = index;
-                    break;
+                    uint heroId = (uint)(target.Msg(3)?.U(1) ?? 0);
+                    DHero? hero = heroId != 0
+                        ? profile.Heroes.FirstOrDefault(h => h.HeroId == heroId)
+                        : profile.Heroes.FirstOrDefault(h => h.WeaponUid == uid);
+                    if (hero is null)
+                        continue;
+                    uint missing = hero.WeaponDurMax - Math.Min(hero.WeaponDurCur, hero.WeaponDurMax);
+                    long cost = missing == 0 ? 0 : Math.Max(1, (long)missing / 500);
+                    if (totalCost + cost > profile.Ammo.GetValueOrDefault(Money))
+                        cost = Math.Max(0, (long)profile.Ammo.GetValueOrDefault(Money) - totalCost);
+                    totalCost += cost;
+                    hero.WeaponDurCur = hero.WeaponDurMax;
+                    changedSlots.Add(new PbW().V(1, 9).V(2, hero.HeroId).M(6, hero.WriteWeapon()));
+                    continue;
+                }
+
+                DItem? found = null;
+                uint type = targetType;
+                int slot = -1;
+                if (targetType == 5)
+                {
+                    int eqSlot = (int)(target.Msg(2)?.U(1) ?? 0);
+                    if (eqSlot >= 0 && eqSlot < profile.Equip.Count && profile.Equip[eqSlot] is { } eq && (uid == 0 || eq.Uid == uid))
+                    {
+                        found = eq;
+                        slot = eqSlot;
+                    }
+                }
+                if (found is null)
+                {
+                    foreach ((uint t, List<DItem?> list) in new (uint, List<DItem?>)[] { (5, profile.Equip), (0, profile.Bag), (3, profile.Stash) })
+                    {
+                        int index = list.FindIndex(i => i is not null && i.Uid == uid);
+                        if (index >= 0)
+                        {
+                            found = list[index];
+                            type = t;
+                            slot = index;
+                            break;
+                        }
+                    }
+                }
+
+                if (found is null)
+                    continue;
+                if (found.DurMax == 0)
+                    found.DurMax = Math.Max(10000u, found.DurCur);
+                uint eqMissing = found.DurMax - Math.Min(found.DurCur, found.DurMax);
+                uint price = (uint)(itemTbl.GetValueOrDefault(found.Cfg)?.U(9) ?? 100);
+                long eqCost = eqMissing == 0 ? 0 : Math.Max(1, (long)price * eqMissing / Math.Max(1, found.DurMax) / 2);
+                if (totalCost + eqCost > profile.Ammo.GetValueOrDefault(Money))
+                    eqCost = Math.Max(0, (long)profile.Ammo.GetValueOrDefault(Money) - totalCost);
+                totalCost += eqCost;
+                found.DurCur = found.DurMax;
+                changedSlots.Add(Slot(type, slot, found));
+            }
+
+            if (changedSlots.Count == 0)
+                return Refuse();
+
+            profile.Ammo[Money] = (uint)Math.Max(0L, (long)profile.Ammo.GetValueOrDefault(Money) - totalCost);
+            return ([(RepairReply, []), (ItemUpdate, Update(changedSlots, profile, [Money]))], true);
+        }
+
+        // ---- account level-up rewards (26028 / 26029) -----------------------------------------------------------------------------------------------
+
+        private static (List<(ushort, byte[])>, bool) ClaimLevelRewards(PbMsg request, DarkovProfile profile)
+        {
+            var levelIds = request.Nums(1);
+            var levelTbl = RawTables.ById("EsLevelData");
+            var changedSlots = new List<PbW>();
+            var changedMoney = new HashSet<uint>();
+            bool changed = false;
+
+            foreach (ulong rawLv in levelIds)
+            {
+                uint lv = (uint)rawLv;
+                if (lv == 0 || profile.ClaimedLevelRewards.Contains(lv))
+                    continue;
+                profile.ClaimedLevelRewards.Add(lv);
+                changed = true;
+                if (!levelTbl.TryGetValue(lv, out PbMsg? row))
+                    continue;
+                foreach (PbMsg rew in row.Msgs(3))
+                {
+                    uint cfg = (uint)rew.U(1), cnt = (uint)rew.U(2);
+                    if (cfg == 0 || cnt == 0) continue;
+                    if (cfg is 3041001 or 3041002 or 3041006)
+                    {
+                        profile.Ammo[cfg] = profile.Ammo.GetValueOrDefault(cfg) + cnt;
+                        changedMoney.Add(cfg);
+                    }
+                    else
+                    {
+                        GiveBagThenStash(profile, cfg, cnt, changedSlots);
+                    }
                 }
             }
 
-            if (found is null || !found.HasDur)
-                return Refuse();
-            uint missing = found.DurMax - Math.Min(found.DurCur, found.DurMax);
-            uint price = (uint)(RawTables.ById("EsItemData").GetValueOrDefault(found.Cfg)?.U(9) ?? 100);
-            long cost = Math.Max(1, (long)price * missing / Math.Max(1, found.DurMax) / 2);
-            if (cost > profile.Ammo.GetValueOrDefault(Money))
-                return Refuse();
-            profile.Ammo[Money] = (uint)(profile.Ammo.GetValueOrDefault(Money) - cost);
-            found.DurCur = found.DurMax;
-            return ([(ItemUpdate, Update([Slot(type, slot, found)], profile, [Money])), (RepairReply, [])], true);
+            var reply = new PbW().Packed(1, profile.ClaimedLevelRewards.Select(x => (ulong)x));
+            var packets = new List<(ushort, byte[])> { (26029, reply.ToArray()) };
+            if (changedSlots.Count > 0 || changedMoney.Count > 0)
+                packets.Add((ItemUpdate, Update(changedSlots, profile, changedMoney)));
+            return (packets, changed);
         }
 
         // ---- workbench -------------------------------------------------------------------------------------------------------------------------------

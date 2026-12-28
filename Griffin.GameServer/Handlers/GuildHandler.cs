@@ -14,7 +14,7 @@ namespace Griffin.GameServer.Handlers
     /// another player is pushed to them when they are online (<c>SC_GuildSync</c>, <c>SC_GuildKick</c>).
     /// </summary>
     public sealed class GuildHandler(IGuildService guilds, IPlayerLevelService playerLevel, IItemUseService items, IRewardService rewards,
-        ITableService tables, IGuildBattleService battle) : GuildHandlerBase
+        ITableService tables, IGuildBattleService battle, IGuildWarService war) : GuildHandlerBase
     {
         private const int Leader = (int)BLPACHOMKPJ.JobLeader;
         private const int Manager = (int)BLPACHOMKPJ.JobManager;
@@ -25,12 +25,18 @@ namespace Griffin.GameServer.Handlers
         public override void HandleGuildInfo(CS_GuildInfo request, Connection connection)
         {
             Guild? guild = connection.Account is null ? null : guilds.Of(connection.Account.Uid);
-            SC_GuildInfo reply = new() { QuestId = 10004, SeasonId = 10032, ONBCNAAHJMA = 60 };
+            uint planId = war.Plan()?.Id ?? 10003u;
+            uint battleSeason = battle.ActiveSeasonId();
+            if (guild is not null && connection.Account is not null)
+                war.ForceOf(connection.Account.Uid, planId); // ensure default force is initialized for solo guilds
+            guild = connection.Account is null ? null : guilds.Of(connection.Account.Uid);
+            // Capture #8 (4.0.5171): during 拓界征途 (10003), QuestId=10003 and SeasonId=0 (omitted) so the client shows 拓界征途
+            // instead of an expired 尘烟前线 season (sending expired SeasonId 10039 hid 拓界征途 and caused a 1s CS_GuildInfo poll loop).
+            SC_GuildInfo reply = new() { QuestId = planId, SeasonId = battleSeason, ONBCNAAHJMA = 60 };
             if (guild is not null)
             {
                 reply.EGACCPJBFAD = guilds.Info(guild);
-                // the official server sends true here for a member (capture of 2026-12-17)
-                reply.MDDICHKNEPE = true;
+                reply.MDDICHKNEPE = battleSeason != 0;
             }
             connection.Send(reply);
             // the guild chat channel lives on the chat node: tell the client where it is (R-85)
@@ -118,6 +124,8 @@ namespace Griffin.GameServer.Handlers
                     CreatedAt = Now(),
                 };
                 guild.Members[uid] = new Member { Job = Leader, JoinedAt = guild.CreatedAt };
+                if (war.Plan() is { } activePlan && war.DefaultForce(activePlan.Id) is var defaultForce and not 0)
+                    guild.WarForce[activePlan.Id] = new WarChoice { Force = defaultForce, Uid = uid, Time = guild.CreatedAt };
                 AddTrend(guild, 1, guilds.Name(uid), guild.Name);
                 guilds.EnsureDaily(guild);
                 foreach (Guild other in all.Values)
@@ -277,7 +285,8 @@ namespace Griffin.GameServer.Handlers
             SC_GuildMemberList reply = new();
             if (connection.Account is not null && guilds.Of(connection.Account.Uid) is { } guild)
             {
-                reply.PEFCJOKNJCN = guild.Id;
+                // Capture #8 [0028]/[0042]: field 2 (PEFCJOKNJCN) is the Leader UID, NOT guild.Id!
+                reply.PEFCJOKNJCN = guild.Leader;
                 foreach ((uint member, Member state) in guild.Members.OrderBy(m => m.Value.Job).ThenBy(m => m.Value.JoinedAt))
                     reply.LLEPAHIHEBE.Add(new IOFPLLMGFNF
                     {
@@ -727,7 +736,7 @@ namespace Griffin.GameServer.Handlers
 
         public override void HandleGetGuildBattleMissionInfo(CS_GetGuildBattleMissionInfo request, Connection connection)
         {
-            if (connection.Account is null)
+            if (connection.Account is null || battle.ActiveSeasonId() == 0)
             {
                 connection.Send(new SC_GetGuildBattleMissionInfo());
                 return;

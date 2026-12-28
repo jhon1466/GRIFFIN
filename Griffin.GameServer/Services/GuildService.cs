@@ -305,13 +305,17 @@ namespace Griffin.GameServer.Services
             ENPCEGHDOGP = (uint)guild.Members.Count,
             CPAHOGDFLFH = guild.FlagBg,
             NDIFIFKGALK = guild.FlagMark,
-            PBMLPPJBCHN = guild.CreatedAt,
+            // Capture #8 [0025]: PBMLPPJBCHN (field 11) is 0 (omitted) for normal guilds (disband/cooldown timestamp, NOT CreatedAt).
+            PBMLPPJBCHN = 0,
             GBJBCGBOMAC = guild.Declaration,
             FFFHMCINLBK = guild.AutoApprove,
             IDBBNMIDLAE = { guild.Tags },
             DMBCJBNCGPE = { guild.Signs },
             FKMGNLFONKO = guild.JoinType,
-            LBCCLINKDMP = guild.JoinLevel,
+            // Capture #8 (4.0.5171): field 18 carries the guild's chosen GuildWar force id (e.g. 30001)
+            LBCCLINKDMP = guild.WarForce.Count > 0
+                ? guild.WarForce.OrderByDescending(p => p.Key).First().Value.Force
+                : guild.JoinLevel,
         };
 
         public DEJFJJEOHHB Brief(Guild guild) => new()
@@ -326,7 +330,9 @@ namespace Griffin.GameServer.Services
             FKMGNLFONKO = guild.JoinType,
             Leader = guild.Leader == 0 ? new BinaryUser() : Binary(guild.Leader),
             IDBBNMIDLAE = { guild.Tags },
-            LBCCLINKDMP = guild.JoinLevel,
+            LBCCLINKDMP = guild.WarForce.Count > 0
+                ? guild.WarForce.OrderByDescending(p => p.Key).First().Value.Force
+                : guild.JoinLevel,
         };
 
         /// <summary>Tells a player that their guild changed (joined, left, kicked, renamed): the lobby and the profile show the new guild at once.</summary>

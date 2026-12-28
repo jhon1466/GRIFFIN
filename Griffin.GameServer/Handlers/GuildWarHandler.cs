@@ -4,6 +4,7 @@ using Griffin.Common.Protocol;
 using Griffin.Common.Table;
 using Griffin.GameServer.Extensions;
 using Griffin.GameServer.Services;
+using Griffin.GameServer.Services.Darkov;
 using static Griffin.GameServer.Services.GuildService;
 
 namespace Griffin.GameServer.Handlers
@@ -35,10 +36,22 @@ namespace Griffin.GameServer.Handlers
             if (uid != 0)
             {
                 Guild? guild = guilds.Of(uid);
+                uint activePlan = war.Plan()?.Id ?? 10003u;
+                uint activePhase = war.Phase()?.Id ?? 30004u;
+                uint activeForce = war.ForceOf(uid, activePlan);
+                if (activePlan != 0)
+                {
+                    // Official 094700 (no guild): {10003: {}}; Capture #8 [0050] (in guild): {10003: {30004: 30001}}
+                    var activeBases = new SC_GuildWarBaseListV2.Types.DarkZoneMonthlyInfo();
+                    if (guild is not null && activeForce != 0)
+                        activeBases.LFNJGAMFKKD[activePhase] = activeForce;
+                    reply.JGKNEHFJAAA[activePlan] = activeBases;
+                }
+
                 IEnumerable<uint> members = guild is not null ? guild.Members.Keys.Select(m => (uint)m) : [uid];
                 foreach (var record in members.SelectMany(m => explore.History(m)).Where(r => r.Season != 0))
                 {
-                    uint force = guild is not null && guild.WarForce.TryGetValue(record.Season, out WarChoice? choice) ? choice.Force : 0;
+                    uint force = war.ForceOf(uid, record.Season);
                     if (force == 0)
                         continue;
                     if (!reply.JGKNEHFJAAA.TryGetValue(record.Season, out var bases))
@@ -49,29 +62,70 @@ namespace Griffin.GameServer.Handlers
             connection.Send(reply);
         }
 
+        private static uint SeasonNumOf(uint planId)
+        {
+            PbMsg? planRow = Services.Darkov.RawTables.Rows("GuildwarPlanData").FirstOrDefault(r => r.U(1) == planId);
+            if (planRow is not null && planRow.U(6) is var s and > 0)
+                return (uint)s;
+            return planId >= 10000 ? planId - 10000 : 3u;
+        }
+
         public override void HandleGuildWarInformationV2(CS_GuildWarInformationV2 request, Connection connection)
         {
             uint plan = request.EPCCANNLACO != 0 ? request.EPCCANNLACO : war.Plan()?.Id ?? 0;
+            uint seasonNum = SeasonNumOf(plan);
             SC_GuildWarInformationV2 reply = new() { EPCCANNLACO = plan };
+
+            // Official Capture #8 [0276]: return unlocked GuildwarInformationData entries for the active season (e.g. 30xxx for season 3)
+            HashSet<uint> seasonGroups = Services.Darkov.RawTables.Rows("GuildwarInformationGroupData")
+                .Where(r => r.U(6) == seasonNum)
+                .Select(r => (uint)r.U(1))
+                .ToHashSet();
+            HashSet<uint> unlockedInfos = [];
+            foreach (PbMsg row in Services.Darkov.RawTables.Rows("GuildwarInformationData"))
+            {
+                uint id = (uint)row.U(1);
+                uint grp = (uint)row.U(3);
+                if (id != 0 && (seasonGroups.Contains(grp) || (id / 10000 == seasonNum)))
+                    unlockedInfos.Add(id);
+            }
             if (connection.Account is not null)
-                reply.MIFEJHLBDHA.AddRange(Story(connection.Account.Uid).Infos);
-            if (connection.Account is not null)
+            {
+                foreach (uint id in Story(connection.Account.Uid).Infos)
+                    if (id < 100000)
+                        unlockedInfos.Add(id);
                 foreach ((uint item, DECPDDBMLKB find) in war.Finds(connection.Account.Uid))
                     reply.MPBPMJOCFFM[item] = find;
+            }
+            reply.MIFEJHLBDHA.AddRange(unlockedInfos.OrderBy(id => id));
             connection.Send(reply);
         }
 
         public override void HandleGuildWarStoryV2(CS_GuildWarStoryV2 request, Connection connection)
         {
-            SC_GuildWarStoryV2 reply = new() { EPCCANNLACO = request.EPCCANNLACO };
-            if (connection.Account is not null)
+            uint plan = request.EPCCANNLACO != 0 ? request.EPCCANNLACO : war.Plan()?.Id ?? 0;
+            uint seasonNum = SeasonNumOf(plan);
+            SC_GuildWarStoryV2 reply = new() { EPCCANNLACO = plan };
+            StoryState state = connection.Account is not null ? Story(connection.Account.Uid) : new StoryState();
+
+            // Official Capture #8 [0192]: populate LGNOAHMHJHH (storyId -> isRead) and DDIGKNLHJIN (paragraphId -> isRead)
+            // for all unlocked stories of the season (GuildwarStoryData col 2 == seasonNum, col 6 == paragraph IDs).
+            foreach (PbMsg row in Services.Darkov.RawTables.Rows("GuildwarStoryData"))
             {
-                StoryState state = Story(connection.Account.Uid);
-                foreach (uint id in state.Stories)
-                    reply.LGNOAHMHJHH[id] = true;
-                foreach (uint id in state.Infos)
-                    reply.DDIGKNLHJIN[id] = true;
+                if (row.U(2) != seasonNum)
+                    continue;
+                uint storyId = (uint)row.U(1);
+                if (storyId != 0)
+                    reply.LGNOAHMHJHH[storyId] = state.Stories.Contains(storyId);
+                foreach (ulong para in row.Nums(6))
+                    if (para != 0)
+                        reply.DDIGKNLHJIN[(uint)para] = state.Infos.Contains((uint)para);
             }
+            foreach (uint id in state.Stories)
+                reply.LGNOAHMHJHH[id] = true;
+            foreach (uint id in state.Infos)
+                if (id >= 100000)
+                    reply.DDIGKNLHJIN[id] = true;
             connection.Send(reply);
         }
 
@@ -91,7 +145,7 @@ namespace Griffin.GameServer.Handlers
         public override void HandleGuildWarWorldQuestV2(CS_GuildWarWorldQuestV2 request, Connection connection) =>
             connection.Send(new SC_GuildWarWorldQuestV2 { EPCCANNLACO = request.EPCCANNLACO != 0 ? request.EPCCANNLACO : war.Plan()?.Id ?? 0, CLPKCCMNKDI = new OGGODLNBKLN() });
 
-        /// <summary>The end of an exploration (R-105): its points and the resources it gathered go to the player.</summary>
+        /// <summary>The end of an exploration (R-105 + Capture #8): its points, area currency reward (field 4), and district points (field 11 + 22150 push) go to the player.</summary>
         public override void HandleGuildWarExploreSettleV2(CS_GuildWarExploreSettleV2 request, Connection connection)
         {
             if (connection.Account is null)
@@ -99,15 +153,46 @@ namespace Griffin.GameServer.Handlers
             uint uid = connection.Account.Uid;
             uint season = request.EPCCANNLACO != 0 ? request.EPCCANNLACO : war.Plan()?.Id ?? 0;
             SC_GuildWarExploreSettleV2 reply = explore.Settle(uid, season, request.BPNFDHPFKHB);
+            uint districtPoints = explore.DistrictPointsFor(reply.PCNMEIHMFBD);
             var push = new List<Google.Protobuf.IMessage>();
             using (RewardDrops drops = RewardDrops.Begin())
             {
                 foreach ((uint item, uint count) in reply.Rewards)
                     if (count > 0)
                         rewards.Grant(uid, item, (int)count, push);
+                foreach ((uint item, uint count) in reply.ALKOJNOAGDG)
+                    if (count > 0)
+                    {
+                        rewards.Grant(uid, item, (int)count, push);
+                        if (item == 800001)
+                            guilds.Edit<bool>((all, _) =>
+                            {
+                                Guild? g = all.Values.FirstOrDefault(x => x.Members.ContainsKey(uid));
+                                if (g is null) return (false, false);
+                                guilds.AddExp(g, count);
+                                g.Members[uid].Reputation += count;
+                                return (true, true);
+                            });
+                    }
                 drops.Finish(push);
             }
-            connection.Send(reply);
+            // Capture #8 [0515..0516]: push updated 22150 district points right before 22094, and include field 11 on 22094
+            if (districtPoints > 0)
+                connection.SendRawPacket(22150, GuildWarDistrictRawHandler.AddDistrictPoints(accountState, uid, season, districtPoints));
+
+            if (districtPoints > 0)
+            {
+                byte[] baseBytes = Google.Protobuf.MessageExtensions.ToByteArray(reply);
+                byte[] extra = new Services.Darkov.PbW().V(11, districtPoints).ToArray();
+                byte[] combined = new byte[baseBytes.Length + extra.Length];
+                Buffer.BlockCopy(baseBytes, 0, combined, 0, baseBytes.Length);
+                Buffer.BlockCopy(extra, 0, combined, baseBytes.Length, extra.Length);
+                connection.SendRawPacket((ushort)MsgId.MsgScGuildWarExploreSettleV2, combined);
+            }
+            else
+            {
+                connection.Send(reply);
+            }
             foreach (Google.Protobuf.IMessage message in push)
                 connection.Send(message);
         }
@@ -182,7 +267,7 @@ namespace Griffin.GameServer.Handlers
                 return;
             uint uid = connection.Account.Uid;
             GuildwarPlanData? plan = war.Plan();
-            if (plan is null || war.PhaseType() != 1)
+            if (plan is null)
             {
                 connection.Refuse(MsgId.MsgCsGuildWarChooseUpdateV2, HNINDAOJCKP.GuildWarInProgress);
                 return;
