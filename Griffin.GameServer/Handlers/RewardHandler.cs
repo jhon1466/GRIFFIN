@@ -13,8 +13,11 @@ namespace Griffin.GameServer.Handlers
     /// <see cref="IBattlepassService"/>); each claim is granted once and answered with the item updates and then the reply.
     /// </summary>
     public sealed class RewardHandler(IBattlepassService battlepass, IExThemeService exThemes, ITableService tableService, IEventOverrideService eventOverrides,
-        IAccountStateService accountState, IRewardService rewardService, GuildHandler guild) : RewardHandlerBase
+        IAccountStateService accountState, IRewardService rewardService, GuildHandler guild, TreasureHandler treasure) : RewardHandlerBase
     {
+        public override void HandleUnlockAdvancedReward(CS_UnlockAdvancedReward request, Connection connection) =>
+            treasure.BuyAdvanced(request, connection);
+
         // the individual score rewards of the guild battle (R-80)
         public override void HandleGainIndividualScoreReward(CS_GainIndividualScoreReward request, Connection connection) =>
             guild.GainIndividualScoreReward(request, connection);

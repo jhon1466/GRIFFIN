@@ -1,5 +1,4 @@
 ﻿using Google.Protobuf;
-using System.Collections.Concurrent;
 using Griffin.Common.Networking;
 using Griffin.Common.Proto;
 using Griffin.Common.Protocol;
@@ -20,9 +19,7 @@ namespace Griffin.GameServer.Handlers
     {
         private const string PurchasesKey = "store.purchases";
         private const string ManualRefreshKey = "store.manual-refresh.v1";
-        private static readonly ConcurrentDictionary<uint, object> AccountLocks = new();
-
-        public static object AccountLock(uint uid) => AccountLocks.GetOrAdd(uid, static _ => new object());
+        public static object AccountLock(uint uid) => Services.AccountLock.For(uid);
 
         public override void HandleStore(CS_Store request, Connection connection)
         {
@@ -343,21 +340,7 @@ namespace Griffin.GameServer.Handlers
             long totalPrice = unitPrice * quantity;
             if (totalPrice > int.MaxValue)
                 return Reply(MANKAOBLPBJ.Types.Code.CostError);
-            Dictionary<uint, int> cost;
-            if (priceType == 11)
-            {
-                // PriceType 11 (free Credit Token) accepts free (11) first and falls back to paid (10), matching the combined UI balance.
-                int useFree = Math.Min(resourceService.GetBalance(uid, 11), (int)totalPrice);
-                int usePaid = (int)totalPrice - useFree;
-                cost = [];
-                if (useFree > 0) cost[11] = useFree;
-                if (usePaid > 0) cost[10] = usePaid;
-                if (cost.Count == 0) cost[11] = 0;
-            }
-            else
-            {
-                cost = new() { [priceType] = (int)totalPrice };
-            }
+            Dictionary<uint, int> cost = ResourceService.PurchaseCost(resourceService, uid, priceType, (int)totalPrice);
             IMessage spent;
             if (paidWithItem)
             {
