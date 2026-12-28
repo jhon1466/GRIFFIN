@@ -212,7 +212,7 @@ namespace Griffin.GameServer.Services.Darkov
                 long[] pos = RawTables.Numbers(row.Str(4));
                 if (pos.Length < 3)
                     continue;
-                uint enemyLevel = grouped ? (group.Level <= 2 ? group.Level : group.Level + (uint)rng.Next(0, 2)) : 1;
+                uint enemyLevel = grouped && group.Level > 0 ? group.Level : 1;
                 world.Units.Add(new DUnit
                 {
                     Id = world.NextId++, Enemy = true, Yaw = (uint)row.U(5), Cfg = cfg, Level = enemyLevel, X = pos[0], Y = pos[1], Z = pos[2], Depot = depot, V1 = row.U(1), Group = group.Group,
@@ -431,6 +431,8 @@ namespace Griffin.GameServer.Services.Darkov
             uint family = cfg / 100;
             (uint armorBase, uint bullet) = family switch
             {
+                1100 => (106u, 37u),
+                6111 => (106u, 37u),
                 6110 => (9u, 9u),
                 6112 => (9u, 2u),
                 6113 => (9u, 2u),
@@ -443,7 +445,7 @@ namespace Griffin.GameServer.Services.Darkov
                 8000 => (cfg == 800011 ? 116u : 114u, cfg == 800011 ? 46u : 44u),
                 _ => RawTables.ById("EsEnemyConfigData").TryGetValue(cfg, out PbMsg? ec) && ec.U(24) != 0 ? (9u, 9u) : (107u, 37u),
             };
-            uint armor = family is 6141 or 6145 or 6169 or 8000 ? armorBase : Math.Min(210u, armorBase + armorStep);
+            uint armor = family is 1100 or 6111 or 6141 or 6145 or 6169 or 8000 ? armorBase : Math.Min(210u, armorBase + armorStep);
             return ((ulong)lv << 16) | ((ulong)armor << 8) | bullet;
         }
 

@@ -7,9 +7,9 @@ using Griffin.GameServer.Services;
 namespace Griffin.GameServer.Handlers
 {
     /// <summary>
-    /// 遗珍回收 "Rouge 1" (plans 600002 and 600003); the logic is in <see cref="RougeService"/>. Plan 600004 is the other system (<c>RougeGame*</c>).
+    /// 遗珍回收 "Rouge 1" (plans 600002 and 600003) and shared season/finish/talent/grade endpoints for "Rouge 2" (plan 600004).
     /// </summary>
-    public sealed class RougeHandler(IRougeService rouge) : RougeHandlerBase
+    public sealed class RougeHandler(IRougeService rouge, IRouge2Service rouge2) : RougeHandlerBase
     {
         public override void HandleRougeAllPlans(CS_RougeAllPlans request, Connection connection)
         {
@@ -100,9 +100,13 @@ namespace Griffin.GameServer.Handlers
                 return;
 
             var messages = new List<Google.Protobuf.IMessage>();
-            if (rouge.TakeGradeReward(connection.Account.Uid, request.PlanId, request.MMADAMIMGCM, messages, out List<uint> taken) is { } error)
+            List<uint> taken;
+            HNINDAOJCKP? error = rouge2.IsPlan(request.PlanId)
+                ? rouge2.TakeGradeReward(connection.Account.Uid, request.PlanId, request.MMADAMIMGCM, messages, out taken)
+                : rouge.TakeGradeReward(connection.Account.Uid, request.PlanId, request.MMADAMIMGCM, messages, out taken);
+            if (error is not null)
             {
-                connection.RefuseRouge(MsgId.MsgCsRougeTakeGradeReward, error);
+                connection.RefuseRouge(MsgId.MsgCsRougeTakeGradeReward, error.Value);
                 return;
             }
 
@@ -116,9 +120,13 @@ namespace Griffin.GameServer.Handlers
                 return;
 
             var messages = new List<Google.Protobuf.IMessage>();
-            if (rouge.UnlockTalent(connection.Account.Uid, request.PlanId, request.TalentId, messages, out List<uint> unlocked) is { } error)
+            List<uint> unlocked;
+            HNINDAOJCKP? error = rouge2.IsPlan(request.PlanId)
+                ? rouge2.UnlockTalent(connection.Account.Uid, request.PlanId, request.TalentId, messages, out unlocked)
+                : rouge.UnlockTalent(connection.Account.Uid, request.PlanId, request.TalentId, messages, out unlocked);
+            if (error is not null)
             {
-                connection.RefuseRouge(MsgId.MsgCsRougeUnlockTalent, error);
+                connection.RefuseRouge(MsgId.MsgCsRougeUnlockTalent, error.Value);
                 return;
             }
 
@@ -132,35 +140,34 @@ namespace Griffin.GameServer.Handlers
                 return;
 
             var extra = new List<Google.Protobuf.IMessage>();
-            if (rouge.Finish(connection.Account.Uid, request.PlanId, request.Reason, out SC_RougeFinish? result, extra) is { } error)
+            SC_RougeFinish? result;
+            HNINDAOJCKP? error = rouge2.IsPlan(request.PlanId)
+                ? rouge2.Finish(connection.Account.Uid, request.PlanId, request.Reason, out result, extra)
+                : rouge.Finish(connection.Account.Uid, request.PlanId, request.Reason, out result, extra);
+            if (error is not null)
             {
-                connection.RefuseRouge(MsgId.MsgCsRougeFinish, error);
+                connection.RefuseRouge(MsgId.MsgCsRougeFinish, error.Value);
                 return;
             }
 
-            extra.Insert(0, result!);
+            // Official Capture #7 [1188-1190]: for Rouge2 (600004), SC_RougeGameUpdate pushes precede SC_RougeFinish; for Rouge1, SC_RougeFinish leads.
+            if (rouge2.IsPlan(request.PlanId))
+                extra.Add(result!);
+            else
+                extra.Insert(0, result!);
             connection.SendAutoEncrypted(extra.ToArray());
         }
 
         public override void HandleRougeSeasonInfo(CS_RougeSeasonInfo request, Connection connection)
         {
+            if (connection.Account is null)
+                return;
+
+            uint plan = request.PlanId != 0 ? request.PlanId : Rouge2Service.PlanId;
             connection.Send(new SC_RougeSeasonInfo
             {
-                PlanId = 600004,
-                KCCBNBAGLII = new BKJNOBAKFDO
-                {
-                    SeasonId = 4,
-                    LLCCGNFALPF = { },
-                    HFKBNKKKCAP = { },
-                    PJENNLFCFOI = { },
-                    CMALCHFEBMH = { },
-                    BNBIKIDMMMC = 0,
-                    MOIOMJBKIAJ = 0,
-                    Level = 0,
-                    BJAGNIJOBIL = 0,
-                    IANJJGOOLBD = 0,
-                    OFKLPJINEGI = false,
-                },
+                PlanId = plan,
+                KCCBNBAGLII = rouge2.BuildSeasonInfo(connection.Account.Uid, plan),
             });
         }
     }

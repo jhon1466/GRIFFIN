@@ -24,7 +24,10 @@ namespace Griffin.GameServer.Services.Darkov
             var grid = new PbW().V(1, (ulong)profile.Stash.Count);
             foreach (DItem? item in profile.Stash)
                 grid.M(2, item is null ? new PbW() : new PbW().M(1, item.Write()));
-            return new PbW().M(1, grid);
+            var recycle = new PbW().V(1, 200);
+            for (int i = 0; i < 200; i++)
+                recycle.M(2, new PbW());
+            return new PbW().M(1, grid).M(3, recycle);
         }
 
         /// <summary><c>SC_GetDarkovInfo</c>: storage, backpack, heroes, progress and the stages the account may enter.</summary>
@@ -40,8 +43,12 @@ namespace Griffin.GameServer.Services.Darkov
             {
                 var h = new PbW().V(1, hero.HeroId)
                     .M(2, hero.WriteWeapon())
-                    .V(7, hero.WeaponUid)
-                    .M(8, new PbW()).M(8, new PbW()).M(8, new PbW()).M(8, new PbW());
+                    .V(7, hero.WeaponUid);
+                for (int ai = 0; ai < 4; ai++)
+                {
+                    DItem? att = ai < hero.Attachments.Count ? hero.Attachments[ai] : null;
+                    h.M(8, att is null ? new PbW() : att.Write());
+                }
                 if (hero.Magazine is { Count: > 0 })
                     h.M(9, hero.Magazine.Write());
                 if (hero.AmmoCfg != 0)
@@ -51,12 +58,17 @@ namespace Griffin.GameServer.Services.Darkov
                 h.V(12, 1);
                 w.M(5, h);
             }
-            w.M(6, new PbW().V(1, profile.Exp).V(3, 1));
+            var expMsg = new PbW().V(1, profile.Exp);
+            if (profile.ClaimedLevelRewards.Count > 0)
+                expMsg.Packed(2, profile.ClaimedLevelRewards.Select(id => (ulong)id));
+            w.M(6, expMsg.V(3, 1));
             w.V(7, 29460);
             w.M(8, new PbW().Packed(1, profile.Formation.Select(f => (ulong)f)).V(2, 3230000));
             foreach (uint stage in profile.UnlockedStages)
                 w.M(10, new PbW().V(1, stage).M(2, new PbW().V(1, 1)));
             w.M(11, DarkovHub.Workbench(profile));
+            if (profile.LastDeathStage != 0 && profile.LastDeathPos is { Length: >= 3 } dp)
+                w.M(12, new PbW().V(1, profile.LastDeathStage).M(3, new PbW().S(4, dp[0]).S(5, dp[1]).S(6, dp[2])));
             w.M(13, new PbW());
             // field 14 lists cleared stages (e.g. [9964] -> [1000, 9964] -> [1000, 9963, 9964]); the prologue flow reads it to advance from 1000 to 9963 and then to the hub
             var passed = new SortedSet<ulong> { 9964 };
