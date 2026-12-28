@@ -86,14 +86,13 @@ namespace Griffin.GameServer.Handlers
             uint uid = connection.Account.Uid;
             lock (AccountLock.For(uid))
             {
-                List<IMessage> updates = [];
+                List<IMessage> updates = [new SC_TreasureTakeReward()];
                 using var transaction = db.Database.BeginTransaction();
                 SC_UpdateTreasureReward? changed = ClaimRewards(pass, uid, request.GMKOFCCPLOD, updates);
                 transaction.Commit();
                 if (changed is not null)
                     updates.Add(changed);
 
-                updates.Add(new SC_TreasureTakeReward());
                 connection.SendAutoEncrypted(updates.ToArray());
             }
         }
@@ -297,16 +296,27 @@ namespace Griffin.GameServer.Handlers
             TreasurePassState state = GetState(uid, pass);
             Dictionary<uint, ECDNJHCNDJB> changed = [];
 
-            foreach (PBILPEAFFIC requested in requestedRewards
-                .GroupBy(reward => (reward.Id, reward.NBOBFEGFAJF))
-                .Select(group => group.First()))
+            var claims = requestedRewards.Select(reward => (reward.Id, Track: (int)reward.NBOBFEGFAJF))
+                .Distinct().ToList();
+            // The CN client's Claim All sends only the pass ID.
+            if (claims.Count == 0)
             {
-                int track = (int)requested.NBOBFEGFAJF;
+                foreach ((uint rewardId, TreasureRewardStatus status) in state.Rewards)
+                {
+                    if (status.Base == (int)TreasureRewardState.Unlock)
+                        claims.Add((rewardId, 0));
+                    if (state.AdvancedPurchased && status.Advanced == (int)TreasureRewardState.Unlock)
+                        claims.Add((rewardId, 1));
+                }
+            }
+
+            foreach ((uint rewardId, int track) in claims)
+            {
                 if (track is < 0 or > 1 || (track == 1 && !state.AdvancedPurchased)
-                    || !pass.Rewards.TryGetValue(requested.Id, out TreasureRewardData? reward)
+                    || !pass.Rewards.TryGetValue(rewardId, out TreasureRewardData? reward)
                     || reward.LevelId == 0
                     || reward.LevelId > state.Level
-                    || !state.Rewards.TryGetValue(requested.Id, out TreasureRewardStatus? status)
+                    || !state.Rewards.TryGetValue(rewardId, out TreasureRewardStatus? status)
                     || (track == 0 ? status.Base : status.Advanced) != (int)TreasureRewardState.Unlock)
                     continue;
 
