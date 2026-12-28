@@ -24,7 +24,8 @@ namespace Griffin.GameServer.Handlers
         ILoveService love,
         IAchievementService achievements, ILoadingPictureService loadingPictures,
         IWeaponRepository weaponRepositoryForReset,
-        IGunListService gunList) : GunHandlerBase
+        IGunListService gunList,
+        TreasureHandler treasure) : GunHandlerBase
     {
         /// <summary>
         /// The reset event (activity type 38, "重置详情"): the character goes back to level 1, class 1, without experience, keys and core, and the weapon to level 1 and
@@ -345,6 +346,7 @@ namespace Griffin.GameServer.Handlers
                 levelUp.PDGOLKFCJFH.Add(core);
 
             connection.SendAutoEncrypted<Google.Protobuf.IMessage>(levelUp, result.Spent);
+            connection.SendAutoEncrypted(treasure.MissionUpdates(uid));
             if (achievements.NewlyCompleted(uid, achievementsBefore) is { } unlocked)
                 connection.Send(new SC_CommonQuestCountUpdate { Counters = unlocked });
             if (loadingPictures.NewlyUnlocked(uid, picturesBefore) is { } pictures)

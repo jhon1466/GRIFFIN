@@ -32,7 +32,7 @@ namespace Griffin.GameServer.Handlers
         IGuideQuestService guideQuests,
         IGuildService guilds,
         INrtPvpService nrtPvp,
-        IItemService itemService) : CommonQuestHandlerBase
+        IItemService itemService, TreasureHandler treasure) : CommonQuestHandlerBase
     {
         /// <summary>The daily activity points (DailyQuestData rewards 8000:20/8000:10): the client fills the chest bar from this balance.</summary>
         internal const uint DailyPointsItem = 8000;
@@ -46,6 +46,12 @@ namespace Griffin.GameServer.Handlers
 
             // every claim shows the client's "obtained" window and pushes the new counts live (A-206)
             using RewardDrops drops = RewardDrops.Begin();
+
+            if (request.Type == CommonQuestCounters.Types.Type.Treasure)
+            {
+                treasure.ClaimMissions(request, connection, connection.Account.Uid);
+                return;
+            }
 
             if (request.Type == CommonQuestCounters.Types.Type.Achievement)
             {

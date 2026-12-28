@@ -15,7 +15,7 @@ namespace Griffin.GameServer.Handlers
         IResourceService resourceService,
         IBattlepassService battlepass,
         IEventTaskService eventTasks,
-        IItemService itemService) : QuestCountHandlerBase
+        IItemService itemService, TreasureHandler treasure) : QuestCountHandlerBase
     {
         private const string PointsDayKey = "quest.daily.points-day";
 
@@ -71,6 +71,7 @@ namespace Griffin.GameServer.Handlers
                 }
 
                 quest.Counters.Add(daily);
+                quest.Counters.Add(treasure.Missions(connection.Account.Uid).Counters);
                 // the unlock conditions of chapters and activity stories (see IAchievementService)
                 quest.Counters.Add(achievements.Counters(connection.Account.Uid));
                 quest.Counters.Add(week.QuestCounters(connection.Account.Uid));

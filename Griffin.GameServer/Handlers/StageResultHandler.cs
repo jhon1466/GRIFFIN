@@ -29,7 +29,8 @@ namespace Griffin.GameServer.Handlers
         ISystemUnlockService systemUnlocks,
         IGuildBattleService guildBattle,
         INrtPvpService nrtPvp,
-        IGuildWarExploreService guildWarExplore) : StageResultHandlerBase
+        IGuildWarExploreService guildWarExplore,
+        TreasureHandler treasure) : StageResultHandlerBase
     {
         /// <summary>
         /// Winning the together-battle of an affection event (<c>LoveEventData</c> type 2, levels 5 to 7) completes it: the level rises and the
@@ -356,6 +357,8 @@ namespace Griffin.GameServer.Handlers
                 // event main tasks that ask for this stage (ActivityMainTaskData, counter system 43) are finished now (A-223)
                 if (firstClear)
                     push.AddRange(eventTasks.OnStageCleared(uid, stage.Id));
+                if (firstClear && stage.Type.StartsWith("DF-", StringComparison.Ordinal))
+                    push.AddRange(treasure.MissionUpdates(uid));
 
                 if (FreshStartOptions.IsEnabled)
                 {
@@ -401,7 +404,10 @@ namespace Griffin.GameServer.Handlers
                     if (!won)
                         Log.Information("Mythic stage {Stage} of account {Uid} lost.", stage.Id, uid);
                     else if (MythicProgress.OnWin(tableService, accountState, uid, mythic) is { } mythicUpdate)
+                    {
                         connection.Send(mythicUpdate);
+                        push.AddRange(treasure.MissionUpdates(uid));
+                    }
                     else
                         Log.Warning("Mythic win of account {Uid}: group {Group} level {Level} is not in SimCombatMythicGroupData/ConfigData.", uid, mythic.Floor, mythic.Level);
                 }

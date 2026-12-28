@@ -46,7 +46,7 @@ namespace Griffin.GameServer.Services
             (new Regex("^Jigsaw", RegexOptions.Compiled), HNINDAOJCKP.JigsawNotOpen),
             (new Regex("^OperationMiniGame", RegexOptions.Compiled), HNINDAOJCKP.OperationActivityNotOpen),
             (new Regex("^Collection", RegexOptions.Compiled), HNINDAOJCKP.CollectionNotStart),
-            (new Regex("^(Geopolitic|SandBox|RichMan|Monopoly|Rouge|SimCafe|KittyCafe|Bingo|OpenBingoCard|TakeBingo|OpenGrid|InteractWithGrid|FreeSkin|EventEndlessTower|Activity|TakeActivity|ActicityReset|TakeWarmUp|UnlockAdvancedReward|GainIndividualScore|GainGuildScore|RubyShop|EnterDungeon|GetDispatchReward)", RegexOptions.Compiled), HNINDAOJCKP.CmdIdIsBanned),
+            (new Regex("^(Geopolitic|SandBox|RichMan|Monopoly|Rouge|SimCafe|KittyCafe|Bingo|OpenBingoCard|TakeBingo|OpenGrid|InteractWithGrid|FreeSkin|EventEndlessTower|Activity|TakeActivity|ActicityReset|TakeWarmUp|GainIndividualScore|GainGuildScore|RubyShop|EnterDungeon|GetDispatchReward)", RegexOptions.Compiled), HNINDAOJCKP.CmdIdIsBanned),
             (new Regex("^(ActiveInspiration|AddInspirationOrder|ExchangeInspiration|RefreshInspirationOrder|ConfirmExchange)", RegexOptions.Compiled), HNINDAOJCKP.InspirationOrderNotFound),
         ];
 
