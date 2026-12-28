@@ -1,3 +1,5 @@
+using Griffin.Common.Proto;
+
 namespace Griffin.GameServer.Services.Darkov
 {
     /// <summary>
@@ -342,8 +344,13 @@ namespace Griffin.GameServer.Services.Darkov
             long cost = price is null ? 0 : (long)price.U(2) * times;
             uint limit = (uint)good.U(8);
             uint bought = profile.Bought.GetValueOrDefault(goodId);
-            if (cost > profile.Ammo.GetValueOrDefault(currency) || (cost == 0 && limit > 0 && bought + times > limit && limit < 10))
+            if (cost > profile.Ammo.GetValueOrDefault(currency))
                 return Refuse();
+            if (cost == 0 && limit > 0 && limit < 10 && (ulong)bought + times > limit)
+            {
+                var error = new PbW().V(1, StoreBuy).S(2, (int)HNINDAOJCKP.StoreCanBuyLimit);
+                return ([(StoreInfoReply, StoreList(profile, store).ToArray()), (ReportError, error.ToArray())], false);
+            }
 
             var changedSlots = new List<PbW>();
             if (!GiveBagThenStash(profile, cfg, amount, changedSlots))
@@ -353,7 +360,8 @@ namespace Griffin.GameServer.Services.Darkov
             var packets = new List<(ushort, byte[])>
             {
                 (ItemUpdate, Update(changedSlots, profile, cost > 0 ? [currency] : [])),
-                (StoreBuyReply, StoreList(profile, store).ToArray()),
+                (StoreInfoReply, StoreList(profile, store).ToArray()),
+                (StoreBuyReply, []),
             };
             return (packets, true);
         }

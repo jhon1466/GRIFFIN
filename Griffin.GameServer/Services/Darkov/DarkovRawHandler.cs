@@ -38,8 +38,16 @@ namespace Griffin.GameServer.Services.Darkov
                 var (answer, changed) = DarkovHub.Handle(rawMsgId, PbMsg.Parse(payload), profile);
                 if (changed)
                     DarkovProfiles.Save(accountState, accountUid, profile);
-                foreach ((ushort id, byte[] data) in answer)
-                    connection.SendRawPacketsWith([(id, data)]);
+                if (rawMsgId == DarkovHub.StoreBuy)
+                {
+                    // Apply the inventory and stock updates before the purchase reply closes the request.
+                    connection.SendRawPacketsWith(answer);
+                }
+                else
+                {
+                    foreach ((ushort id, byte[] data) in answer)
+                        connection.SendRawPacketsWith([(id, data)]);
+                }
                 return true;
             }
 
