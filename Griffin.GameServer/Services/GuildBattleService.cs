@@ -41,8 +41,21 @@ namespace Griffin.GameServer.Services
             public List<uint> Guns { get; set; } = [];
         }
 
+        /// <summary>The GuildBattle season currently inside its official open window (col 2 start .. col 4 end), or null when between seasons (e.g. during 拓界征途).</summary>
+        public GuildBattleBaseData? ActiveSeason()
+        {
+            ulong now = (ulong)Now();
+            return tables.GetTable<GuildBattleBaseData>()
+                .OrderBy(r => TableFields.I(r, 2))
+                .FirstOrDefault(r => TableFields.U64(r, 2) <= now && now < TableFields.U64(r, 4));
+        }
+
+        public uint ActiveSeasonId() => ActiveSeason()?.Id ?? 0;
+
         public GuildBattleBaseData? Season()
         {
+            if (ActiveSeason() is { } active)
+                return active;
             long now = Now();
             List<GuildBattleBaseData> rows = tables.GetTable<GuildBattleBaseData>().OrderBy(r => TableFields.I(r, 2)).ToList();
             return rows.LastOrDefault(r => TableFields.U64(r, 2) <= (ulong)now) ?? rows.FirstOrDefault();
@@ -107,7 +120,9 @@ namespace Griffin.GameServer.Services
 
         public SC_GetGuildBattleMissionInfo Info(uint uid)
         {
-            uint season = SeasonId();
+            uint season = ActiveSeasonId();
+            if (season == 0)
+                return new SC_GetGuildBattleMissionInfo();
             SC_GetGuildBattleMissionInfo reply = new() { SeasonId = season, IOLHEKBEICG = 1 };
             guilds.Edit<bool>((all, _) =>
             {
@@ -203,7 +218,8 @@ namespace Griffin.GameServer.Services
                 foreach (IMessage row in rows)
                 {
                     uint rowId = TableFields.U(row, 1);
-                    if ((!all && rowId != id) || taken.Contains(rowId) || score < TableFields.U(row, 3))
+                    uint threshold = TableFields.U(row, 3);
+                    if ((!all && rowId != id) || taken.Contains(rowId) || score < threshold)
                         continue;
                     taken.Add(rowId);
                     claimed.Add(rowId);
@@ -255,6 +271,7 @@ namespace Griffin.GameServer.Services
 
     public interface IGuildBattleService : IGameService
     {
+        uint ActiveSeasonId();
         uint SeasonId();
         GuildBattleMissionData? MissionOfStage(uint stage);
         void DailyTickets(uint uid, List<IMessage> push);

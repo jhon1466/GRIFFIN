@@ -8,6 +8,8 @@ namespace Griffin.GameServer.Services.Darkov
         public uint Count { get; set; } = 1;
         public uint DurCur { get; set; }
         public uint DurMax { get; set; }
+        /// <summary>True for weapon attachments/mods whose durability uses field 10 instead of armor field 11.</summary>
+        public bool IsModDur { get; set; }
 
         public bool HasDur => DurMax > 0;
 
@@ -17,7 +19,12 @@ namespace Griffin.GameServer.Services.Darkov
         {
             var w = new PbW().V(1, Uid).V(2, Cfg).V(3, Count);
             if (HasDur)
-                w.M(11, new PbW().V(1, DurCur).V(2, DurMax).Packed(3, [0UL]));
+            {
+                if (IsModDur || Cfg / 1000000 == 306)
+                    w.M(10, new PbW().V(1, DurCur).V(2, DurMax));
+                else
+                    w.M(11, new PbW().V(1, DurCur).V(2, DurMax).Packed(3, [0UL]));
+            }
             return w;
         }
 
@@ -26,7 +33,13 @@ namespace Griffin.GameServer.Services.Darkov
             if (m is null || !m.Has(2))
                 return null;
             var item = new DItem { Uid = m.U(1), Cfg = (uint)m.U(2), Count = (uint)m.U(3) };
-            if (m.Msg(11) is { } dur)
+            if (m.Msg(10) is { } modDur)
+            {
+                item.IsModDur = true;
+                item.DurCur = (uint)modDur.U(1);
+                item.DurMax = (uint)modDur.U(2);
+            }
+            else if (m.Msg(11) is { } dur)
             {
                 item.DurCur = (uint)dur.U(1);
                 item.DurMax = (uint)dur.U(2);
@@ -70,6 +83,7 @@ namespace Griffin.GameServer.Services.Darkov
         public uint WeaponDurCur { get; set; } = 45000;
         public uint WeaponDurMax { get; set; } = 45000;
         public DItem? Magazine { get; set; }
+        public List<DItem?> Attachments { get; set; } = [null, null, null, null];
         public uint AmmoCfg { get; set; }
         public uint Exp { get; set; }
 
@@ -77,7 +91,9 @@ namespace Griffin.GameServer.Services.Darkov
         {
             HeroId = HeroId, WeaponUid = WeaponUid, WeaponCfg = WeaponCfg, WeaponLevel = WeaponLevel,
             WeaponDurCur = WeaponDurCur, WeaponDurMax = WeaponDurMax,
-            Magazine = Magazine?.Clone(), AmmoCfg = AmmoCfg, Exp = Exp,
+            Magazine = Magazine?.Clone(),
+            Attachments = Attachments.Select(a => a?.Clone()).ToList(),
+            AmmoCfg = AmmoCfg, Exp = Exp,
         };
 
         public PbW WriteWeapon() => new PbW()
@@ -120,6 +136,11 @@ namespace Griffin.GameServer.Services.Darkov
         public Dictionary<uint, uint> SeasonTalents { get; set; } = [];
         /// <summary>Enabled general talent node ids.</summary>
         public List<uint> GeneralTalents { get; set; } = [];
+        /// <summary>Claimed Darkov account level-up rewards (<c>EsLevelData</c> ids via 26028/26029).</summary>
+        public List<uint> ClaimedLevelRewards { get; set; } = [];
+        /// <summary>Last defeat/death stage &amp; coordinates for corpse recovery marker (<c>26001.f12</c>).</summary>
+        public uint LastDeathStage { get; set; }
+        public long[]? LastDeathPos { get; set; }
         /// <summary>Day (days since 1970, changing at 05:00 UTC like the store) on which the free part of the quick supply was last given.</summary>
         public long QuickSupplyDay { get; set; }
 

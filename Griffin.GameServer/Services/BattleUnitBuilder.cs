@@ -25,7 +25,7 @@ namespace Griffin.GameServer.Services
     /// without level, class, weapon or module scaling (the tutorial units are level 1).
     /// </summary>
     /// <summary>What the account adds to the stats of a character besides its own tables (A-73): the character, the control room level and the stages passed.</summary>
-    public sealed record StatInputs(GunEntity Gun, uint ControlRoomLevel, IReadOnlySet<uint> PassedStages, IReadOnlyList<(int Property, int Value)> ModAffixes, IReadOnlyList<(uint Stc, ulong Affixes)> PublicKeys, IReadOnlyList<uint> PluginAffixes, IReadOnlyList<uint> FoodRows, IReadOnlyList<uint> SupportRows, IReadOnlyList<(uint Skill, int[] Values)>? ModSkills = null, IReadOnlyList<uint>? ModSkins = null, IReadOnlyList<uint>? PresetSkills = null, IReadOnlyList<uint>? PresetKeys = null, IReadOnlyList<GunWeaponMod>? WeaponMods = null, IReadOnlyList<GunRemouldingPlugin>? Plugins = null);
+    public sealed record StatInputs(GunEntity Gun, uint ControlRoomLevel, IReadOnlySet<uint> PassedStages, IReadOnlyList<(int Property, int Value)> ModAffixes, IReadOnlyList<(uint Stc, ulong Affixes)> PublicKeys, IReadOnlyList<uint> PluginAffixes, IReadOnlyList<uint> FoodRows, IReadOnlyList<uint> SupportRows, IReadOnlyList<(uint Skill, int[] Values)>? ModSkills = null, IReadOnlyList<uint>? ModSkins = null, IReadOnlyList<uint>? PresetSkills = null, IReadOnlyList<uint>? PresetKeys = null, IReadOnlyList<GunWeaponMod>? WeaponMods = null, IReadOnlyList<GunRemouldingPlugin>? Plugins = null, IReadOnlyList<uint>? PresetExtraSkills = null);
 
     public static class BattleUnitBuilder
     {
@@ -92,15 +92,37 @@ namespace Griffin.GameServer.Services
 
         private static readonly object StatRowsLock = new();
 
-        /// <summary>The camp message of one side from already encoded units (each one a complete oneof wrapper).</summary>
-        public static OPADLDPIIKL Camp(FMMHAOHCKFN side, IEnumerable<byte[]> units)
+        /// <summary>The camp message of one side from already encoded units (each one a complete oneof wrapper), with optional Rouge camp-level chips (field 13) and enemy affixes (field 14).</summary>
+        public static OPADLDPIIKL Camp(FMMHAOHCKFN side, IEnumerable<byte[]> units, IEnumerable<uint>? campBuffs = null, IReadOnlyList<(uint Key, uint Value)>? campAffixes = null)
         {
+            uint[] buffs = campBuffs?.Where(id => id != 0).ToArray() ?? [];
             byte[] bytes = Encode(output =>
             {
                 output.WriteTag(1, WireFormat.WireType.Varint);
                 output.WriteEnum((int)side);
                 foreach (byte[] unit in units)
                     WriteBytes(output, 2, unit);
+                if (buffs.Length > 0)
+                {
+                    WriteBytes(output, 13, Encode(packed =>
+                    {
+                        foreach (uint b in buffs)
+                            packed.WriteUInt32(b);
+                    }));
+                }
+                if (campAffixes is { Count: > 0 })
+                {
+                    foreach ((uint k, uint v) in campAffixes)
+                    {
+                        WriteBytes(output, 14, Encode(entry =>
+                        {
+                            entry.WriteTag(1, WireFormat.WireType.Varint);
+                            entry.WriteUInt32(k);
+                            entry.WriteTag(2, WireFormat.WireType.Varint);
+                            entry.WriteUInt32(v);
+                        }));
+                    }
+                }
             });
             return OPADLDPIIKL.Parser.ParseFrom(bytes);
         }
@@ -118,7 +140,7 @@ namespace Griffin.GameServer.Services
                 output.WriteUInt32(pointId);
                 WriteBytes(output, 3, System.Text.Encoding.UTF8.GetBytes(rotation));
                 WriteBytes(output, 10, []);
-                WriteBytes(output, 11, SkillMessage(tables, gunId, character.Grade, weapon?.WeaponId ?? DefaultWeaponOf(tables, gunId), (uint)Math.Max(1, weapon?.BreakTimes ?? 1), CoreSkills(tables, inputs), KeySkills(tables, inputs), inputs?.ModSkills, inputs?.Gun.PrivateTalentSkillItems, inputs?.PresetSkills, inputs?.PresetKeys));
+                WriteBytes(output, 11, SkillMessage(tables, gunId, character.Grade, weapon?.WeaponId ?? DefaultWeaponOf(tables, gunId), (uint)Math.Max(1, weapon?.BreakTimes ?? 1), CoreSkills(tables, inputs), KeySkills(tables, inputs), inputs?.ModSkills, inputs?.Gun.PrivateTalentSkillItems, inputs?.PresetSkills, inputs?.PresetKeys, inputs?.PresetExtraSkills));
                 WriteBytes(output, 12, []);
                 WriteBytes(output, 22, PropertyMap(StatsOf(tables, gunId, weapon, character.Level, character.GunClass, inputs)));
                 WriteBytes(output, 23, []);
@@ -617,14 +639,31 @@ namespace Griffin.GameServer.Services
             return list.Count > 0 ? list : TableFields.U(row, column) is var single and not 0 ? [single] : [];
         }
 
-        /// <summary>The skills a GunPresetData row defines for its unit (columns 9, 47 and 48 that name BattleSkillData rows); empty when it has none (A-288).</summary>
+        /// <summary>Reads a GunPresetData skill column that may be stored as a packed repeated list (multi-value) or a single scalar varint.</summary>
+        private static IEnumerable<uint> PresetColumn(Google.Protobuf.IMessage preset, int column)
+        {
+            IReadOnlyList<uint> list = TableFields.List(preset, column);
+            if (list.Count > 0)
+                return list;
+            uint single = TableFields.U(preset, column);
+            return single != 0 ? [single] : [];
+        }
+
+        /// <summary>The main skills a GunPresetData row defines for its unit (column 9 basic + column 47 actives/passive that name BattleSkillData rows); empty when it has none (A-288).</summary>
         public static IReadOnlyList<uint> PresetSkills(ITableService tables, Google.Protobuf.IMessage preset)
         {
             HashSet<uint> known = tables.GetTable<BattleSkillData>().Select(row => TableFields.U(row, 1)).ToHashSet();
-            return new[] { 9, 47, 48 }.Select(column => TableFields.U(preset, column)).Where(id => id != 0 && known.Contains(id)).Distinct().ToList();
+            return new[] { 9, 47 }.SelectMany(column => PresetColumn(preset, column)).Where(id => id != 0 && known.Contains(id)).Distinct().ToList();
         }
 
-        private static byte[] SkillMessage(ITableService tables, uint gunId, uint grade, uint weaponId = 0, uint breaks = 1, IReadOnlyList<uint>? coreSkills = null, IReadOnlyList<uint>? keySkills = null, IReadOnlyList<(uint Skill, int[] Values)>? accessories = null, IReadOnlyList<uint>? privateKeys = null, IReadOnlyList<uint>? presetSkills = null, IReadOnlyList<uint>? presetKeys = null)
+        /// <summary>The extra grade passives a GunPresetData row defines (column 48, appended after the 5 main skills just like GunGradeData.add_abbr).</summary>
+        public static IReadOnlyList<uint> PresetExtraSkills(ITableService tables, Google.Protobuf.IMessage preset)
+        {
+            HashSet<uint> known = tables.GetTable<BattleSkillData>().Select(row => TableFields.U(row, 1)).ToHashSet();
+            return PresetColumn(preset, 48).Where(id => id != 0 && known.Contains(id)).Distinct().ToList();
+        }
+
+        private static byte[] SkillMessage(ITableService tables, uint gunId, uint grade, uint weaponId = 0, uint breaks = 1, IReadOnlyList<uint>? coreSkills = null, IReadOnlyList<uint>? keySkills = null, IReadOnlyList<(uint Skill, int[] Values)>? accessories = null, IReadOnlyList<uint>? privateKeys = null, IReadOnlyList<uint>? presetSkills = null, IReadOnlyList<uint>? presetKeys = null, IReadOnlyList<uint>? presetExtraSkills = null)
         {
             GunGradeData? gradeRow = tables.GetTable<GunGradeData>().FirstOrDefault(row => row.Id == gunId * 100 + grade + 1)
                 ?? tables.GetTable<GunGradeData>().FirstOrDefault(row => row.Id == gunId * 100 + 1);
@@ -680,35 +719,51 @@ namespace Griffin.GameServer.Services
                 }
             }
 
-            // a preset that brings its own skills (GunPresetData columns 9/47/48, A-288) fights with the basic attack plus those skills: they replace the
-            // doll's actives (the stage's mechanic lives in them, e.g. the dice throws that score in DA-1-5)
-            if (presetSkills is { Count: > 0 })
+            // A preset that brings its own main skills (GunPresetData cols 9 + 47) uses them in exact table order
+            // (matching Capture #7 [0047]/[1238]/[0291] byte-for-byte; keeping basic only if col 9 was omitted;
+            // if a preset only echoed the doll's own basic attack with no col 47 actives, keep the doll's grade actives).
+            bool usedPresetSkills = presetSkills is { Count: > 0 } && (presetSkills.Count > 1 || presetSkills[0] != skills.FirstOrDefault());
+            if (usedPresetSkills)
             {
                 uint basic = skills.FirstOrDefault();
-                skills = basic == 0 ? [] : [basic];
-                foreach (uint skill in presetSkills)
+                // Keep basic at slot 0 only when the preset didn't already supply a basic attack in col 9 (e.g. col 47-only presets).
+                bool hasBasicInPreset = presetSkills!.Any(s => s == basic || (s % 10000) / 100 == 1);
+                skills = !hasBasicInPreset && basic != 0 ? [basic] : [];
+                foreach (uint skill in presetSkills!)
                     if (skill != 0 && !skills.Contains(skill))
                         skills.Add(skill);
             }
+            else
+            {
+                Dictionary<uint, uint> displayOrder = [];
+                foreach (BattleSkillDisplayData display in tables.GetTable<BattleSkillDisplayData>().Where(row => skills.Contains(TableFields.U(row, 1))))
+                    displayOrder[TableFields.U(display, 1)] = TableFields.U(display, 7);
+                skills = skills.OrderBy(skill => displayOrder.GetValueOrDefault(skill)).ThenBy(skill => skill).ToList();
+            }
 
-            // the fixed keys of a preset (GunPresetData column 56, BattleSkillData ids) are added to whatever skills the unit has (A-288)
-            foreach (uint key in presetKeys ?? [])
-                if (key != 0 && !skills.Contains(key))
-                    skills.Add(key);
-
-            Dictionary<uint, uint> displayOrder = [];
-            foreach (BattleSkillDisplayData display in tables.GetTable<BattleSkillDisplayData>().Where(row => skills.Contains(TableFields.U(row, 1))))
-                displayOrder[TableFields.U(display, 1)] = TableFields.U(display, 7);
-            skills = skills.OrderBy(skill => displayOrder.GetValueOrDefault(skill)).ThenBy(skill => skill).ToList();
-
-            // The grade passives (column 5 = add_abbr) follow the main skills: the client treats every id after the fifth as an extra
-            // passive/active and they are what sets up the character's mechanics. Without them 莱妮 (1058) summoned a drone with mirage id 0
-            // (her grade row sets the variable that selects it, e.g. buff 10580497 = variable 10580401 = 587): the log showed
-            // "BattleMirageData id 0 not found" and the unit never finished its turn, so the automatic mode stalled after her.
-            if (gradeRow is not null)
+            // The extra passives follow the main 5 skills: the client treats every id after the fifth as an extra passive/active.
+            // For presets (Rouge / story), GunPresetData column 48 carries these exact passives (verified against Capture #7 [0047]/[1238]);
+            // fall back to GunGradeData column 5 (add_abbr) when the preset has none.
+            if (presetExtraSkills is { Count: > 0 })
+            {
+                foreach (uint extra in presetExtraSkills)
+                    if (extra != 0 && !skills.Contains(extra))
+                        skills.Add(extra);
+            }
+            else if (gradeRow is not null)
+            {
                 foreach (uint extra in TableFields.List(gradeRow, GradeExtraSkillsColumn))
                     if (extra != 0 && !skills.Contains(extra))
                         skills.Add(extra);
+            }
+
+            // Official Capture #7 [0047]/[1238]: preset fixed keys (GunPresetData column 56) go in Skill field 12 (keySkills),
+            // NOT in field 6 (where sorting them with displayOrder=0 displaced the active skills out of slots 1..4).
+            List<uint> mergedKeySkills = keySkills is { Count: > 0 } ? [.. keySkills] : [];
+            foreach (uint key in presetKeys ?? [])
+                if (key != 0 && !mergedKeySkills.Contains(key))
+                    mergedKeySkills.Add(key);
+            keySkills = mergedKeySkills;
 
             // The weapon (A-75), as the client's own unit builder writes it: field 9 = the weapon skill (BattleWeaponData column 2, replaced by column 4
             // of the WeaponBreakData row of its break when that one names a skill), field 13 = the extra skill of the character's own weapon

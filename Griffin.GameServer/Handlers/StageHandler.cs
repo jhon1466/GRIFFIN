@@ -22,6 +22,7 @@ namespace Griffin.GameServer.Handlers
         IItemUseService itemUse,
         IDailyQuestProgressService questProgress,
         IRougeService rouge,
+        IRouge2Service rouge2,
         ISimCombatWeekService week,
         StageResultHandler results,
         IGuildBattleService guildBattle,
@@ -58,15 +59,41 @@ namespace Griffin.GameServer.Handlers
             }
             else if (connection.Account is not null && accountState.Get<PendingStage>(connection.Account.Uid, "stage.pending") is { RougePlan: not 0 } rougePending)
             {
-                // a battle of the 遗珍回收 run (A-141): the dolls of the previous battle of the run are preselected again (the squad names GunPresetData ids, not characters);
-                // the first battle of a run preselects the whole squad
-                IReadOnlyList<RougeService.TeamGun> team = rouge.Team(connection.Account.Uid, rougePending.RougePlan);
+                // Official Capture #7 (SC_StageUsableGuns 10301): Rouge deployment pre-populates Lineup (f2) and Sequence (f4)
+                // using GunIds (e.g. 1040, 1021), NOT GunPresetData IDs (404003). Sending PresetIds caused the Rouge prep board
+                // to match 0 dolls and open empty on every battle.
+                IReadOnlyList<RougeService.TeamGun> team = rouge2.IsPlan(rougePending.RougePlan)
+                    ? rouge2.Team(connection.Account.Uid, rougePending.RougePlan)
+                    : rouge.Team(connection.Account.Uid, rougePending.RougePlan);
+                HashSet<uint> teamGunIds = team.Select(t => t.GunId).ToHashSet();
+                uint ToTeamGunId(uint id)
+                {
+                    if (teamGunIds.Contains(id))
+                        return id;
+                    if (team.FirstOrDefault(t => t.PresetId == id) is { } byPreset)
+                        return byPreset.GunId;
+                    if (id >= 100000
+                        && tableService.GetTable<GunPresetData>().FirstOrDefault(r => r.Id == id) is { } presetRow
+                        && TableFields.U(presetRow, 2) is var gid
+                        && teamGunIds.Contains(gid))
+                        return gid;
+                    return 0;
+                }
+
                 SavedLineup? last = accountState.Get<SavedLineup>(connection.Account.Uid, $"rouge.lineup.{rougePending.RougePlan}");
-                List<uint> ids = last is null ? team.Select(t => t.PresetId).ToList() : last.Lineup.Where(id => team.Any(t => t.PresetId == id || t.GunId == id)).ToList();
+                List<uint> ids = last is null
+                    ? []
+                    : last.Lineup.Select(ToTeamGunId).Where(id => id != 0).Distinct().ToList();
                 if (ids.Count == 0)
-                    ids = team.Select(t => t.PresetId).ToList();
+                    ids = team.Select(t => t.GunId).ToList();
+                List<uint> seq = last is null
+                    ? [.. ids]
+                    : last.Sequence.Select(ToTeamGunId).Where(id => id != 0 && ids.Contains(id)).Distinct().ToList();
+                foreach (uint id in ids)
+                    if (!seq.Contains(id))
+                        seq.Add(id);
                 response.Lineup.AddRange(ids);
-                response.Sequence.AddRange(last is null ? ids : last.Sequence.Where(id => team.Any(t => t.PresetId == id || t.GunId == id)));
+                response.Sequence.AddRange(seq);
             }
             else if (connection.Account is not null && accountState.Get<SavedLineup>(connection.Account.Uid, "stage.lineup") is { } saved)
             {
@@ -257,8 +284,11 @@ namespace Griffin.GameServer.Handlers
                     questProgress.AddCondition(connection.Account.Uid, conditionClass: 2, link: "1000", amount: costAmount);
             }
 
-            // a battle node of the 遗珍回收 map (A-121): the node has to be the open, unfinished battle node that holds this stage
+            // a battle node of the 遗珍回收 map (Rouge 1 plans 600002/600003 OR Rouge 2 plan 600004)
             GPNFHGOODHA? rougeOther = request.Other?.Rouge;
+            LLNGDCKAAPD? rouge2Other = request.Other?.RougeV2;
+            uint rougePlan = 0;
+            uint rougeNode = 0;
             if (rougeOther is not null && rougeOther.PlanId != 0)
             {
                 if (rouge.BeginBattle(connection.Account.Uid, rougeOther.PlanId, rougeOther.PMFFONMEDCP, stage.Id) is { } rougeError)
@@ -266,10 +296,23 @@ namespace Griffin.GameServer.Handlers
                     connection.RefuseRouge(MsgId.MsgCsStageStart, rougeError);
                     return;
                 }
+                rougePlan = rougeOther.PlanId;
+                rougeNode = rougeOther.PMFFONMEDCP;
+            }
+            else if (rouge2Other is not null && rouge2Other.PlanId != 0)
+            {
+                if (rouge2.BeginBattle(connection.Account.Uid, rouge2Other.PlanId, rouge2Other.JBEONCNOEEA, stage.Id) is { } rouge2Error)
+                {
+                    connection.RefuseRouge(MsgId.MsgCsStageStart, rouge2Error);
+                    return;
+                }
+                rougePlan = rouge2Other.PlanId;
+                rougeNode = rouge2Other.JBEONCNOEEA;
             }
             else
             {
                 rougeOther = null;
+                rouge2Other = null;
             }
 
             // a battle of the weekly mode 要塞伯爵 (A-131): the attempt has to be started and the stage has to be the one of the level
@@ -298,12 +341,16 @@ namespace Griffin.GameServer.Handlers
             if (heroOther is not { LBCHINFNBCM: true, MIELBFDOBBE: > 0 })
                 heroOther = null;
 
-            StageBattle battle = CreateBattle(stage, request.IsAuto, heroLevel: heroOther?.MIELBFDOBBE ?? 0);
+            StageBattle battle = CreateBattle(stage, request.IsAuto, connection: rougePlan != 0 ? connection : null,
+                rougePlan: rougePlan, rougeNode: rougeNode, heroLevel: heroOther?.MIELBFDOBBE ?? 0, populateUnits: rougePlan == 0);
             // the official start names the player's side too (userSides {uid: Player1}), as the entry does
             battle.UserSides[connection.Account.Uid] = BattleUnitBuilder.PlayerSide;
+            StageOther replyOther = rougePlan != 0 && rouge2.IsPlan(rougePlan)
+                ? new StageOther { RougeV2 = rouge2.BuildBattleOther(connection.Account.Uid, rougePlan, rougeNode) }
+                : request.Other?.Clone() ?? new StageOther();
             accountState.Set(connection.Account.Uid, "stage.pending",
                 new PendingStage(stage.Id, request.IsAuto, battle.Id, battle.RandomSeed, request.Other?.Together?.GunId ?? 0, request.Other?.Together?.KFIAKLNJHMB ?? 0,
-                    rougeOther?.PlanId ?? 0, rougeOther?.PMFFONMEDCP ?? 0, weeklyOther is not null, weeklyOther?.Id ?? 0, weeklyOther?.Status == SimCombatWeekly.Types.Status.Final ? weeklyOther.KNPHEBDLFFP : 0,
+                    rougePlan, rougeNode, weeklyOther is not null, weeklyOther?.Id ?? 0, weeklyOther?.Status == SimCombatWeekly.Types.Status.Final ? weeklyOther.KNPHEBDLFFP : 0,
                     request.Other is { } startOther ? Convert.ToBase64String(startOther.ToByteArray()) : null,
                     heroOther?.MIELBFDOBBE ?? 0, heroOther?.ChapterId ?? 0));
             if (resourceUpdate is not null)
@@ -315,7 +362,7 @@ namespace Griffin.GameServer.Handlers
                 connection.Send(new SC_StageStart
                 {
                     Stage = battle,
-                    Other = request.Other?.Clone() ?? new StageOther(),
+                    Other = replyOther,
                 });
             foreach (Google.Protobuf.IMessage message in guildPush)
                 connection.Send(message);
@@ -343,11 +390,21 @@ namespace Griffin.GameServer.Handlers
             if (pending!.RougePlan == 0 && !pending.Weekly && request.Guns.Values.All(id => id < 100000))
                 accountState.Set(connection.Account.Uid, "stage.lineup", new SavedLineup(request.Guns.Values.ToList(), request.ActionSequence.ToList()));
             else if (pending.RougePlan != 0 && request.Guns.Count > 0)
-                // the dolls fielded in a battle of the run are remembered for the next one (A-141)
-                accountState.Set(connection.Account.Uid, $"rouge.lineup.{pending.RougePlan}", new SavedLineup(request.Guns.OrderBy(p => p.Key).Select(p => p.Value).ToList(), request.ActionSequence.ToList()));
+            {
+                // Save fielded dolls as GunIds (not PresetIds) in wire order so SC_StageUsableGuns pre-populates the next battle
+                // cleanly even after in-run grade upgrades (verified against Capture #7 CS_StageInto -> SC_StageUsableGuns).
+                uint ResolveRougeGunId(uint id) => id < 100000
+                    ? id
+                    : tableService.GetTable<GunPresetData>().FirstOrDefault(r => r.Id == id) is { } p && TableFields.U(p, 2) is var gid and not 0
+                        ? gid : id;
+                List<uint> gunIds = request.Guns.Values.Select(ResolveRougeGunId).Where(id => id != 0).Distinct().ToList();
+                List<uint> seqIds = request.ActionSequence.Select(ResolveRougeGunId).Where(id => id != 0).Distinct().ToList();
+                accountState.Set(connection.Account.Uid, $"rouge.lineup.{pending.RougePlan}", new SavedLineup(gunIds, seqIds));
+            }
             StageBattle battle = CreateBattle(stage, pending!.IsAuto, request.Guns, connection,
                 pending.BattleId, pending.RandomSeed, pending.TogetherGun, pending.RougePlan, request.KOJIOLCLCPO, heroLevel: pending.HeroLevel,
-                enemyUnits: pending.PvpOpponent != 0 ? PvpEnemyUnits(connection.Account.Uid, stage, pending.PvpOpponent) : null);
+                enemyUnits: pending.PvpOpponent != 0 ? PvpEnemyUnits(connection.Account.Uid, stage, pending.PvpOpponent) : null,
+                rougeNode: pending.RougeNode);
             // as in the capture, the entry closes the deployment (16 = true) and carries the battle's start time (27)
             battle.PredeploymentComplated = true;
             if (pending.BattleId == 0 || pending.RandomSeed == 0)
@@ -363,6 +420,8 @@ namespace Griffin.GameServer.Handlers
                 Stage = battle,
                 Other = pending.Weekly
                     ? new StageOther { Weekly = new AEMFCIEIHLK { Id = pending.WeeklyId, Status = pending.WeeklyBoss != 0 ? SimCombatWeekly.Types.Status.Final : SimCombatWeekly.Types.Status.StepB, KNPHEBDLFFP = pending.WeeklyBoss } }
+                    : pending.RougePlan != 0 && rouge2.IsPlan(pending.RougePlan)
+                    ? new StageOther { RougeV2 = rouge2.BuildBattleOther(connection.Account.Uid, pending.RougePlan, pending.RougeNode) }
                     : pending.RougePlan != 0
                     ? new StageOther { Rouge = new GPNFHGOODHA { PMFFONMEDCP = pending.RougeNode, PlanId = pending.RougePlan } }
                     // any other case (the heroic mode's hero_chapter, A-258...) is the StageOther the client sent in CS_StageStart: the client hands
@@ -383,11 +442,19 @@ namespace Griffin.GameServer.Handlers
         private StageBattle CreateBattle(StageData stage, bool isAuto,
             Google.Protobuf.Collections.MapField<uint, uint>? requestedGuns = null,
             Connection? connection = null, long battleId = 0, long randomSeed = 0, uint togetherGun = 0, uint rougePlan = 0,
-            Google.Protobuf.Collections.MapField<uint, uint>? requestedDevices = null, uint heroLevel = 0, IReadOnlyList<byte[]>? enemyUnits = null)
+            Google.Protobuf.Collections.MapField<uint, uint>? requestedDevices = null, uint heroLevel = 0, IReadOnlyList<byte[]>? enemyUnits = null,
+            uint rougeNode = 0, bool populateUnits = true)
         {
             // a heroic battle (英雄模式) scales its enemies to the level the client names in
-            // StageOther.hero_chapter (MIELBFDOBBE), not to the stage's recommended level
-            uint battleLevel = heroLevel > 0 ? heroLevel : Math.Max(1u, stage.RecommandedPlayerlevel);
+            // StageOther.hero_chapter (MIELBFDOBBE), and 遗珍回收 scales by layer/depth/difficulty.
+            uint stageType = TableFields.U(stage, 20);
+            bool isGuildStage = stageType is 42 or 44 or 71 or 72 || guildBattle.MissionOfStage(stage.Id) is not null;
+            uint baseLevel = Math.Max(1u, stage.RecommandedPlayerlevel);
+            uint battleLevel = heroLevel > 0 ? heroLevel
+                : (rougePlan != 0 && connection?.Account is { } rAcc)
+                    ? (rouge2.IsPlan(rougePlan) ? rouge2.BattleLevelOf(rAcc.Uid, rougePlan, rougeNode) : rouge.BattleLevelOf(rAcc.Uid, rougePlan, rougeNode))
+                : isGuildStage ? GuildBattleLevel(tableService, baseLevel)
+                : baseLevel;
             var battle = new StageBattle
             {
                 Id = battleId > 0 ? battleId : Random.Shared.NextInt64(1, long.MaxValue),
@@ -406,6 +473,22 @@ namespace Griffin.GameServer.Handlers
 
             ulong uid = account.Uid;
             battle.UserSides[uid] = BattleUnitBuilder.PlayerSide;
+
+            // External Rouge 1 chips (Camp field 13) and enemy affixes (Camp field 14) must be sent on BOTH SC_StageStart and SC_StageInto!
+            IReadOnlyList<uint>? rouge1Chips = rougePlan != 0 && !rouge2.IsPlan(rougePlan)
+                ? rouge.ActiveChips(account.Uid, rougePlan)
+                : null;
+            IReadOnlyList<(uint Key, uint Value)>? rougeEnemyAffixes = rougePlan != 0
+                ? [(1u, 0u), (2u, 0u), (4u, 0u)]
+                : null;
+
+            if (!populateUnits)
+            {
+                battle.Camps.Add(BattleUnitBuilder.Camp(BattleUnitBuilder.EnemySide, [], campAffixes: rougeEnemyAffixes));
+                if (rouge1Chips is { Count: > 0 })
+                    battle.Camps.Add(BattleUnitBuilder.Camp(BattleUnitBuilder.PlayerSide, [], campBuffs: rouge1Chips));
+                return battle;
+            }
             StageConfigData? config = tableService.GetTable<StageConfigData>()
                 .FirstOrDefault(row => row.StageId == stage.StageConfig);
             if (config is null)
@@ -443,7 +526,7 @@ namespace Griffin.GameServer.Handlers
             IReadOnlyList<uint> supportRows = SupportChips.ActiveRows(tableService, accountState, account.Uid);
             IReadOnlyList<(ulong Id, uint StcId)> publicKeys = PublicTalentHandler.ItemsOf(accountState, account.Uid);
             StatInputs InputsOf(GunEntity gun) => PresetLoadouts.TryGetValue(gun, out PresetLoadout? preset)
-                ? BaseInputsOf(gun) with { ModAffixes = preset.ModAffixes, ModSkills = preset.ModSkills, PresetSkills = preset.Skills, PresetKeys = preset.Keys }
+                ? BaseInputsOf(gun) with { ModAffixes = preset.ModAffixes, ModSkills = preset.ModSkills, PresetSkills = preset.Skills, PresetKeys = preset.Keys, PresetExtraSkills = preset.ExtraSkills }
                 : BaseInputsOf(gun);
             StatInputs BaseInputsOf(GunEntity gun) => new(gun, controlRoomLevel, passedStages,
                 (WeaponOf(gun)?.EquippedModIds ?? []).Where(id => id != 0).Select(id => mods.FirstOrDefault(m => m.Id == id)).Where(m => m is not null)
@@ -456,9 +539,10 @@ namespace Griffin.GameServer.Handlers
                 WeaponMods: (WeaponOf(gun)?.EquippedModIds ?? []).Where(id => id != 0).Select(id => mods.FirstOrDefault(m => m.Id == id)).Where(m => m is not null)
                     .Select(m => ModPolarity.ToProto(tableService, allRefine, m!)).ToList(),
                 Plugins: PluginsOf(account.Uid, gun.GunId));
-            // The squad of a 遗珍回收 battle (A-121; the client names each unit by its GunPresetData id, A-123) is the preset squad of the map, not the account's own characters: a character the account
-            // does not own (or owns at another level) fights with the level and grade of its preset (GunPresetData col 6 / 16).
-            IReadOnlyList<RougeService.TeamGun> rougeTeam = rougePlan == 0 ? [] : rouge.Team((uint)uid, rougePlan);
+            // The squad of a 遗珍回收 battle (Rouge 1 & Rouge 2): the preset squad of the run (at each doll's upgraded in-run grade).
+            IReadOnlyList<RougeService.TeamGun> rougeTeam = rougePlan == 0 ? []
+                : rouge2.IsPlan(rougePlan) ? rouge2.Team((uint)uid, rougePlan)
+                : rouge.Team((uint)uid, rougePlan);
             if (rougeTeam.Count > 0)
             {
                 var chosen = requestedGuns is { Count: > 0 }
@@ -473,8 +557,17 @@ namespace Griffin.GameServer.Handlers
 
                 foreach ((uint unitId, RougeService.TeamGun? member) in chosen)
                 {
-                    GunEntity gun = RougeUnitOf(member!, ownedGuns.GetValueOrDefault(member!.GunId));
-                    // a preset member brings its own skills too (A-288)
+                    // Official behavior across all three 遗珍回收 modes (600002 更迭流转, 600003 异位紊流, 600004 烬墟轶闻):
+                    // every unit fights with its locked Lv.35 GunPresetData loadout at the run's grade (min Grade 3, or owned/upgraded Grade up to 6),
+                    // keeping only the player's equipped costume (matching Capture #7 [0047], [1152], [1238]).
+                    ownedGuns.TryGetValue(member!.GunId, out GunEntity? ownedForCosmetics);
+                    GunEntity gun = RougeUnitOf(member, null);
+                    gun.GunClass = GunService.ClassForLevel((int)Math.Max(1, gun.Level));
+                    if (ownedForCosmetics is not null)
+                    {
+                        gun.CostumeId = ownedForCosmetics.CostumeId;
+                        gun.CostumeParts = ownedForCosmetics.CostumeParts;
+                    }
                     if (member.PresetId != 0 && tableService.GetTable<GunPresetData>().FirstOrDefault(row => row.Id == member.PresetId) is { } memberPreset)
                         PresetLoadouts.AddOrUpdate(gun, LoadoutOf(memberPreset, (uint)Math.Max(1, gun.Level)));
                     playerUnits.Add(BattleUnitBuilder.GunUnit(tableService, unitId, gun.GunId, gun.ToProtoGunCharacter(), WeaponOf(gun), RotationOf(unitId), InputsOf(gun)));
@@ -573,17 +666,22 @@ namespace Griffin.GameServer.Handlers
                 }
             }
 
-            // The support formation of the battle (A-95): the teams of the formation chosen in the 备勤区, laid out like the client's own builder
-            if (togetherGun == 0 && SupportTeams.ForBattle(tableService, accountState, account.Uid) is { } support)
+            // The support formation of the battle (A-95): in GuildWar exploration (拓界征途), deploy the faction's armed squads
+            // (e.g. 1108 美食家 + 2301 兵蚁S12); otherwise use the formation chosen in 备勤区.
+            SupportTeams.Battle? support = togetherGun != 0
+                ? null
+                : (guildWarExplore.SquadForStage(account.Uid, stage.Id) is not null
+                    ? guildWarExplore.ForceSupportBattle(account.Uid) ?? SupportTeams.ForBattle(tableService, accountState, account.Uid)
+                    : SupportTeams.ForBattle(tableService, accountState, account.Uid));
+            if (support is not null)
                 playerUnits.Add(BattleUnitBuilder.SupportUnit(support, 60u));
 
             // The 4.0.5136 client's own StageBattle constructor initializes two camps (player side 1 and enemy side 2), then creates
-            // stage enemies from its own StageConfig/StageEnemy tables. Mirror both descriptors. The player's missing action flow was
-            // observed with the prior one-camp response; the empty second descriptor is a protocol-shape correction to verify in-client.
-            // Keep it empty to avoid duplicating the enemies the client creates locally.
-            battle.Camps.Add(BattleUnitBuilder.Camp(BattleUnitBuilder.PlayerSide, playerUnits));
+            // stage enemies from its own StageConfig/StageEnemy tables. Mirror both descriptors, injecting Rouge 1 camp chips (field 13)
+            // and Rouge enemy affixes (field 14) matching official Capture #7.
+            battle.Camps.Add(BattleUnitBuilder.Camp(BattleUnitBuilder.PlayerSide, playerUnits, campBuffs: rouge1Chips));
             // a PvP battle (R-83): the enemy camp is the opponent's defence, like the official SC_StageStart/SC_StageInto
-            battle.Camps.Add(BattleUnitBuilder.Camp(BattleUnitBuilder.EnemySide, enemyUnits ?? []));
+            battle.Camps.Add(BattleUnitBuilder.Camp(BattleUnitBuilder.EnemySide, enemyUnits ?? [], campAffixes: rougeEnemyAffixes));
             if (requestedDevices is { Count: > 0 })
             {
                 List<byte[]> deviceUnits = requestedDevices
@@ -599,7 +697,7 @@ namespace Griffin.GameServer.Handlers
         }
 
         /// <summary>What a preset unit brings from its GunPresetData row instead of the account's copy of the doll (A-288).</summary>
-        private sealed record PresetLoadout(WeaponEntity? Weapon, IReadOnlyList<(int Property, int Value)> ModAffixes, IReadOnlyList<(uint Skill, int[] Values)> ModSkills, IReadOnlyList<uint> Skills, IReadOnlyList<uint> Keys);
+        private sealed record PresetLoadout(WeaponEntity? Weapon, IReadOnlyList<(int Property, int Value)> ModAffixes, IReadOnlyList<(uint Skill, int[] Values)> ModSkills, IReadOnlyList<uint> Skills, IReadOnlyList<uint> Keys, IReadOnlyList<uint> ExtraSkills);
 
         /// <summary>The loadout of every preset unit built for a battle, keyed by that unit.</summary>
         private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<GunEntity, PresetLoadout> PresetLoadouts = new();
@@ -637,7 +735,7 @@ namespace Griffin.GameServer.Handlers
 
             HashSet<uint> known = tableService.GetTable<BattleSkillData>().Select(row => TableFields.U(row, 1)).ToHashSet();
             List<uint> keys = TableFields.List(preset, 56).Where(known.Contains).ToList();
-            return new PresetLoadout(weapon, affixes, powers, BattleUnitBuilder.PresetSkills(tableService, preset), keys);
+            return new PresetLoadout(weapon, affixes, powers, BattleUnitBuilder.PresetSkills(tableService, preset), keys, BattleUnitBuilder.PresetExtraSkills(tableService, preset));
         }
 
         private GunEntity PresetUnitOf(GunPresetData preset, GunEntity? owned, uint heroLevel = 0)
@@ -767,6 +865,52 @@ namespace Griffin.GameServer.Handlers
         {
             ulong[] slots = RemouldingPlugins.SlotsOf(accountState, uid, gunId);
             return PluginInventory.Catalog(tableService, accountState, uid).RemouldingPlugins.Where(plugin => slots.Contains(plugin.Id)).ToList();
+        }
+
+        /// <summary>Guild battle enemy stat divisor (1 = normal official enemy levels/stats).</summary>
+        public const uint GuildEnemyStatDivisor = 1u;
+
+        /// <summary>
+        /// Resolves the battle level for Guild stages. With <see cref="GuildEnemyStatDivisor"/> == 1 this returns the exact
+        /// official <paramref name="baseLevel"/>; if raised later for solo tuning, maps via <c>RobotLevelData</c>.
+        /// </summary>
+        public static uint GuildBattleLevel(ITableService tables, uint baseLevel, uint divisor = GuildEnemyStatDivisor)
+        {
+            if (divisor <= 1u)
+                return Math.Max(1u, baseLevel);
+
+            uint MultiplierOf(uint lv)
+            {
+                RobotLevelData? row = tables.GetTable<RobotLevelData>().FirstOrDefault(r => TableFields.U(r, 1) == lv);
+                if (row is null)
+                    return 0;
+                uint propId = TableFields.U(row, 2);
+                IReadOnlyDictionary<int, int> stats = BattleUnitBuilder.RowByDevelopProperty(tables, propId);
+                return stats.TryGetValue(1, out int pow) && pow > 0 ? (uint)pow : 0u;
+            }
+
+            uint origMult = MultiplierOf(Math.Max(1u, baseLevel));
+            if (origMult == 0)
+                return Math.Max(1u, baseLevel / divisor);
+            uint target = Math.Max(1000u, origMult / divisor);
+            uint bestLv = 1u;
+            long bestDiff = long.MaxValue;
+            foreach (RobotLevelData row in tables.GetTable<RobotLevelData>())
+            {
+                uint lv = TableFields.U(row, 1);
+                if (lv == 0 || lv > baseLevel)
+                    continue;
+                uint m = MultiplierOf(lv);
+                if (m == 0)
+                    continue;
+                long diff = Math.Abs((long)m - target);
+                if (diff < bestDiff)
+                {
+                    bestDiff = diff;
+                    bestLv = lv;
+                }
+            }
+            return bestLv;
         }
 
         /// <summary>TogetherGun/TogetherLevel: the character of a together-battle (affection event, A-55) that the client names in <c>StageOther.together</c>. HeroLevel/HeroChapterId: the enemy level a heroic chapter battle (英雄模式) scales to, named by the client in <c>StageOther.hero_chapter</c>.</summary>

@@ -25,7 +25,8 @@ namespace Griffin.GameServer.Handlers
         IPlayerLevelService playerLevel,
         IMonthCardService monthCards,
         IRewardService rewardService,
-        IGunService gunService
+        IGunService gunService,
+        IGuildWarService guildWar
         ) : LoginHandlerBase
     {
         public override void HandleLogin(CS_Login req, Connection connection)
@@ -1032,7 +1033,20 @@ namespace Griffin.GameServer.Handlers
             connection.Send(scRecordStatisticUpdate);
 
             //01 00 00 6A 09 
-            connection.SendAutoEncrypted<IMessage>(
+            List<IMessage> loginBundle = [];
+            if (guildWar.Plan() is { } warPlan && guildWar.Phase() is { } warPhase)
+            {
+                // Official login captures (094700 & 101500_3): seq=1 begins with SC_GuildWarPhaseUpdateV2 (22120)
+                // carrying active season (10003) and phase (30004). Without this push at login, the client leaves
+                // GuildWar phase=0, never queries CS_GuildWar* RPCs, and hides the 拓界征途 entrance in Guild.
+                loginBundle.Add(new SC_GuildWarPhaseUpdateV2
+                {
+                    EPCCANNLACO = warPlan.Id,
+                    PhaseId = warPhase.Id,
+                });
+            }
+            loginBundle.AddRange(
+            [
                 // no SC_ActivityBackDailyRefresh: the official server sends none and answers ActivityBackInfo empty (capture of 2026-11-26).
                 // An open "returning player" activity put the client of 2026-11-23 in its Regress mode at every login, which never switched
                 // the lobby to the chosen background: the barrack doll only appeared after opening a menu and coming back.
@@ -1043,7 +1057,9 @@ namespace Griffin.GameServer.Handlers
                 playerStatusCounterSync2,
                 scRecord,
                 scDarkZoneStep1RoomBasicInfo,
-                scHotfixNoticeSync);
+                scHotfixNoticeSync,
+            ]);
+            connection.SendAutoEncrypted(loginBundle.ToArray());
 
             SC_GetGamePlayStatus sCGetGamePlayStatus3 = new SC_GetGamePlayStatus()
             {
