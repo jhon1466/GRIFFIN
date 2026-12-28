@@ -87,12 +87,15 @@ namespace Griffin.GameServer.Handlers
             lock (AccountLock.For(uid))
             {
                 List<IMessage> updates = [new SC_TreasureTakeReward()];
+                TreasurePassState state = GetState(uid, pass);
                 using var transaction = db.Database.BeginTransaction();
-                SC_UpdateTreasureReward? changed = ClaimRewards(pass, uid, request.GMKOFCCPLOD, updates);
+                SC_UpdateTreasureReward? changed = ClaimRewards(pass, state, uid, request.GMKOFCCPLOD, updates);
                 transaction.Commit();
                 if (changed is not null)
                     updates.Add(changed);
 
+                // Refresh the CN client's pass view even on retry, when the claim is already persisted.
+                updates.Add(PassUpdate(pass, state));
                 connection.SendAutoEncrypted(updates.ToArray());
             }
         }
@@ -289,11 +292,11 @@ namespace Griffin.GameServer.Handlers
 
         private SC_UpdateTreasureReward? ClaimRewards(
             TreasurePassConfig pass,
+            TreasurePassState state,
             uint uid,
             IEnumerable<PBILPEAFFIC> requestedRewards,
             List<IMessage> updates)
         {
-            TreasurePassState state = GetState(uid, pass);
             Dictionary<uint, ECDNJHCNDJB> changed = [];
 
             var claims = requestedRewards.Select(reward => (reward.Id, Track: (int)reward.NBOBFEGFAJF))
