@@ -137,7 +137,7 @@ namespace Griffin.GameServer.Handlers
                     }
 
                     using var transaction = db.Database.BeginTransaction();
-                    Dictionary<uint, int> cost = new() { [currency] = (int)pass.Config.Price };
+                    Dictionary<uint, int> cost = ResourceService.PurchaseCost(resources, uid, currency, (int)pass.Config.Price);
                     bool paid;
                     if (item.Type == ResourceService.ResourceItemType)
                     {
