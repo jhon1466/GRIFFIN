@@ -19,7 +19,7 @@ namespace Griffin.GameServer.Services.Darkov
 
         public static readonly ushort[] Handled = [ItemExchange, SortBag, StoreInfo, StoreSell, Repair, AutoFill, StoreBuy, Craft, CraftPick, CraftCancel, Exploration,
             DarkovQuests.Get, DarkovQuests.Receive, DarkovQuests.Update, DarkovQuests.Finish,
-            26031, 26033, 26035, 26037, 26107, 26028, 26086, GetTechInfo, TechUpgrade, 26048, WeaponLevelUp, QuickSupply];
+            26031, 26033, 26035, 26039, 26107, 26028, 26086, GetTechInfo, TechUpgrade, 26048, WeaponLevelUp, QuickSupply];
 
         private const int InvalidInput = -10008;
 
@@ -47,10 +47,11 @@ namespace Griffin.GameServer.Services.Darkov
         public static (List<(ushort, byte[])> Packets, bool Changed) Handle(ushort id, PbMsg request, DarkovProfile profile)
         {
             profile.Normalize();
+            bool stockChanged = (id is StoreInfo or StoreBuy) && RefreshStock(profile);
             var (packets, changed) = Dispatch(id, request, profile);
             if (packets.Count == 1 && packets[0].Item1 == ReportError && PbMsg.Parse(packets[0].Item2).U(1) == 0)
                 packets[0] = (ReportError, new PbW().V(1, id).S(2, InvalidInput).ToArray());
-            return (packets, changed);
+            return (packets, changed || stockChanged);
         }
 
         private static (List<(ushort, byte[])> Packets, bool Changed) Dispatch(ushort id, PbMsg request, DarkovProfile profile)
@@ -84,7 +85,7 @@ namespace Griffin.GameServer.Services.Darkov
                     return EnableGeneralTalent(request, profile);
                 case 26035:
                     return EnableSeasonTalent(request, profile);
-                case 26037:
+                case 26039:
                     return GetTalentInfo(profile);
                 case 26028:
                     return ClaimLevelRewards(request, profile);
@@ -309,17 +310,41 @@ namespace Griffin.GameServer.Services.Darkov
 
         // ---- store -----------------------------------------------------------------------------------------------------------------------------------
 
+        private static DateTimeOffset StockDayStart()
+        {
+            DateTimeOffset now = DateTimeOffset.UtcNow;
+            return new DateTimeOffset(now.UtcDateTime.AddHours(-5).Date.AddHours(5), TimeSpan.Zero);
+        }
+
+        private static bool RefreshStock(DarkovProfile profile)
+        {
+            long day = StockDayStart().ToUnixTimeSeconds();
+            if (profile.BoughtDay == day)
+                return false;
+
+            // Existing saves had purchase counts but no day. Preserve those counts on first load.
+            if (profile.BoughtDay != 0)
+            {
+                var goods = RawTables.ById("EsGoodsData");
+                foreach (uint id in profile.Bought.Keys.Where(id => goods.GetValueOrDefault(id)?.U(10) == 24).ToArray())
+                    profile.Bought.Remove(id);
+            }
+            profile.BoughtDay = day;
+            return true;
+        }
+
         private static PbW StoreList(DarkovProfile profile, uint store)
         {
             var w = new PbW().V(1, store);
-            long refresh = new DateTimeOffset(DateTimeOffset.UtcNow.Date.AddDays(1).AddHours(5), TimeSpan.Zero).ToUnixTimeSeconds();
+            long refresh = StockDayStart().AddDays(1).ToUnixTimeSeconds();
+            var goods = RawTables.ById("EsGoodsData");
             foreach (uint good in StoreGoodsFor(store))
             {
                 var state = new PbW();
                 uint bought = profile.Bought.GetValueOrDefault(good);
                 if (bought > 0)
                     state.V(1, bought);
-                if (good != 1088)
+                if (goods.GetValueOrDefault(good)?.U(10) == 24)
                     state.V(3, (ulong)refresh);
                 w.M(4, new PbW().V(1, good).M(2, state.V(4, 1)));
             }
@@ -344,13 +369,13 @@ namespace Griffin.GameServer.Services.Darkov
             long cost = price is null ? 0 : (long)price.U(2) * times;
             uint limit = (uint)good.U(8);
             uint bought = profile.Bought.GetValueOrDefault(goodId);
-            if (cost > profile.Ammo.GetValueOrDefault(currency))
-                return Refuse();
-            if (cost == 0 && limit > 0 && limit < 10 && (ulong)bought + times > limit)
+            if (limit > 0 && (ulong)bought + times > limit)
             {
                 var error = new PbW().V(1, StoreBuy).S(2, (int)HNINDAOJCKP.StoreCanBuyLimit);
-                return ([(StoreInfoReply, StoreList(profile, store).ToArray()), (ReportError, error.ToArray())], false);
+                return ([(ReportError, error.ToArray()), (StoreInfoReply, StoreList(profile, store).ToArray())], false);
             }
+            if (cost > profile.Ammo.GetValueOrDefault(currency))
+                return Refuse();
 
             var changedSlots = new List<PbW>();
             if (!GiveBagThenStash(profile, cfg, amount, changedSlots))
@@ -360,8 +385,8 @@ namespace Griffin.GameServer.Services.Darkov
             var packets = new List<(ushort, byte[])>
             {
                 (ItemUpdate, Update(changedSlots, profile, cost > 0 ? [currency] : [])),
-                (StoreInfoReply, StoreList(profile, store).ToArray()),
                 (StoreBuyReply, []),
+                (StoreInfoReply, StoreList(profile, store).ToArray()),
             };
             return (packets, true);
         }
@@ -721,7 +746,7 @@ namespace Griffin.GameServer.Services.Darkov
             var w = new PbW();
             foreach ((uint depart, uint level) in profile.TechLevels.OrderBy(p => p.Key))
                 w.M(1, new PbW().V(1, depart).V(2, level));
-            return w.ToArray();
+            return new PbW().M(1, w).ToArray();
         }
 
         private static (List<(ushort, byte[])>, bool) UpgradeTech(PbMsg request, DarkovProfile profile)
@@ -740,9 +765,10 @@ namespace Griffin.GameServer.Services.Darkov
             if (cost > 0)
                 profile.Ammo[Money] = profile.Ammo.GetValueOrDefault(Money) - cost;
             profile.TechLevels[depart] = level;
-            var packets = new List<(ushort, byte[])> { (TechUpgradeReply, new PbW().M(1, new PbW().V(1, depart).V(2, level)).ToArray()) };
+            var packets = new List<(ushort, byte[])>();
             if (cost > 0)
                 packets.Add((ItemUpdate, Update([], profile, [Money])));
+            packets.Add((TechUpgradeReply, new PbW().M(1, new PbW().V(1, depart).V(2, level)).ToArray()));
             if (DarkovQuests.SyncLobbyProgress(profile))
                 packets.Add((DarkovQuests.GetReply, new PbW().B(1, DarkovQuests.List(profile)).ToArray()));
             return (packets, true);
@@ -804,24 +830,31 @@ namespace Griffin.GameServer.Services.Darkov
         {
             uint season = (uint)request.U(1), nodeId = (uint)request.U(2), level = (uint)request.U(3);
             uint current = profile.SeasonTalents.GetValueOrDefault(nodeId);
-            // every level in between is paid, and all of them must exist; lowering a node costs nothing
+            if (level <= current)
+                return ([(26036, new PbW().V(1, season).V(2, nodeId).V(3, current).ToArray())], false);
+
+            // Charge every purchased level and stage all material deductions before saving the upgrade.
             var steps = RawTables.Rows("SeasonTalentNodeData").Where(r => r.U(2) == nodeId && r.U(4) > current && r.U(4) <= level).ToList();
-            if (level > current && (uint)steps.Count != level - current)
+            if ((uint)steps.Count != level - current)
                 return Refuse();
             uint cost = (uint)steps.Sum(r => (long)r.U(8));
             if (cost > profile.Ammo.GetValueOrDefault(Money))
                 return Refuse();
             var changed = new List<PbW>();
-            foreach (PbMsg step in steps)
-                if (step.Msg(9) is { } extra && extra.U(1) != 0 && extra.U(2) != 0
-                    && !Take(profile, (uint)extra.U(1), (uint)extra.U(2), changed))
+            DarkovProfile pending = DarkovProfiles.Clone(profile);
+            foreach (PbMsg extra in steps.SelectMany(step => step.Msgs(9)))
+                if (extra.U(1) != 0 && extra.U(2) != 0
+                    && !Take(pending, (uint)extra.U(1), (uint)extra.U(2), changed))
                     return Refuse();
+            profile.Bag = pending.Bag;
+            profile.Stash = pending.Stash;
             if (cost > 0)
                 profile.Ammo[Money] = profile.Ammo.GetValueOrDefault(Money) - cost;
             profile.SeasonTalents[nodeId] = level;
-            var packets = new List<(ushort, byte[])> { (26036, request.Original) };
+            var packets = new List<(ushort, byte[])>();
             if (cost > 0 || changed.Count > 0)
                 packets.Add((ItemUpdate, Update(changed, profile, cost > 0 ? [Money] : [])));
+            packets.Add((26036, request.Original));
             if (DarkovQuests.SyncLobbyProgress(profile))
                 packets.Add((DarkovQuests.GetReply, new PbW().B(1, DarkovQuests.List(profile)).ToArray()));
             return (packets, true);
@@ -850,7 +883,7 @@ namespace Griffin.GameServer.Services.Darkov
                     season.M(1, new PbW().V(1, nodeId).V(2, level));
                 w.M(2, new PbW().V(1, 1).M(2, season));
             }
-            return ([(26038, w.ToArray())], false);
+            return ([(26040, w.ToArray())], false);
         }
 
         private static (List<(ushort, byte[])>, bool) ApplyQuickSupply(DarkovProfile profile)

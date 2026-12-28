@@ -121,6 +121,7 @@ namespace Griffin.GameServer.Services.Darkov
         public List<uint> UnlockedStages { get; set; } = [1000, 1001, 1002, 1101, 2001, 2002, 2003, 2004, 2005, 2006, 2007, 2008, 2009, 2010, 2011, 2012, 2013, 2014, 2015, 2016, 2017, 2018, 8101, 9002, 9963, 9964];
         /// <summary>Goods bought today in the store (EsGoods id -> times).</summary>
         public Dictionary<uint, uint> Bought { get; set; } = [];
+        public long BoughtDay { get; set; }
         /// <summary>Exploration of each stage the account has entered.</summary>
         public Dictionary<uint, DExplore> Stages { get; set; } = [];
         public List<DCraft?> Crafts { get; set; } = [null, null, null];

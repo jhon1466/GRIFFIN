@@ -250,11 +250,11 @@ namespace Griffin.Common.Networking
         }
 
         /// <summary>Sends a packet whose proto type is unknown to the server (raw id + raw payload).</summary>
-        public void SendRawPacket(ushort rawMsgId, byte[] payload)
+        public void SendRawPacket(ushort rawMsgId, byte[] payload, bool unsequenced = false)
         {
             BasePacket packet = BasePacket.FromIMessageBytes(rawMsgId, payload);
             ushort bodyLength = checked((ushort)(BasePacketHeader.HeaderLength + packet.Header.IMessageLength));
-            Send(new MainMessage(sendSequence, MainMessageHeader.ComputeEncryptionByte(bodyLength), packet));
+            Send(new MainMessage(unsequenced ? (ushort)0 : sendSequence, MainMessageHeader.ComputeEncryptionByte(bodyLength), packet));
         }
 
         /// <summary>
