@@ -34,6 +34,24 @@ namespace Griffin.GameServer.Services
     public sealed class ResourceService(IItemRepository itemRepository, IAccountService accountService, IServiceProvider? services = null) : IResourceService
     {
         public const int ResourceItemType = 1;
+        private const uint PaidCreditToken = 10;
+        private const uint FreeCreditToken = 11;
+
+        internal static Dictionary<uint, int> PurchaseCost(IResourceService balances, uint uid, uint currency, int amount)
+        {
+            if (currency != FreeCreditToken)
+                return new() { [currency] = amount };
+
+            // The client shows both Credit Token balances together and spends free tokens first.
+            int free = Math.Clamp(balances.GetBalance(uid, FreeCreditToken), 0, amount);
+            int paid = amount - free;
+            Dictionary<uint, int> cost = [];
+            if (free > 0 || amount == 0)
+                cost[FreeCreditToken] = free;
+            if (paid > 0)
+                cost[PaidCreditToken] = paid;
+            return cost;
+        }
 
         public int GetBalance(uint accountUid, uint itemId)
         {
