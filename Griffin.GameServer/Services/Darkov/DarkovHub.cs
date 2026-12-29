@@ -92,7 +92,7 @@ namespace Griffin.GameServer.Services.Darkov
                 case 26033 or 26107 or 26086:
                     return ([((ushort)(id + 1), payloadOf(request))], false);
                 case GetTechInfo:
-                    return ([(GetTechInfoReply, TechInfoPayload(profile))], false);
+                    return (TechStatePackets(profile), false);
                 case TechUpgrade:
                     return UpgradeTech(request, profile);
                 case 26048:
@@ -756,20 +756,32 @@ namespace Griffin.GameServer.Services.Darkov
 
         // ---- tech / facilities, weapon upgrades, formation, talents, quick supply --------------------------------------------------------------------
 
-        internal static byte[] TechInfoPayload(DarkovProfile profile)
+        internal static List<(ushort, byte[])> TechStatePackets(DarkovProfile profile)
         {
-            var w = new PbW();
-            foreach ((uint depart, uint level) in profile.TechLevels.OrderBy(p => p.Key))
-                w.M(1, new PbW().V(1, depart).V(2, level));
-            return new PbW().M(1, w).ToArray();
+            var levels = profile.TechLevels.OrderBy(pair => pair.Key).ToArray();
+            var snapshot = new PbW();
+            foreach ((uint depart, uint level) in levels)
+                snapshot.M(1, TechLevel(depart, level));
+
+            var packets = new List<(ushort, byte[])> { (GetTechInfoReply, new PbW().M(1, snapshot).ToArray()) };
+            // The CN client can leave the stations at level zero after a tech-info snapshot.
+            // Follow the snapshot with the individual level updates used by the station screen.
+            foreach ((uint depart, uint level) in levels)
+                packets.Add(TechLevelUpdate(depart, level));
+            return packets;
         }
+
+        private static PbW TechLevel(uint depart, uint level) => new PbW().V(1, depart).V(2, level);
+
+        private static (ushort, byte[]) TechLevelUpdate(uint depart, uint level) =>
+            (TechUpgradeReply, new PbW().M(1, TechLevel(depart, level)).ToArray());
 
         private static (List<(ushort, byte[])>, bool) UpgradeTech(PbMsg request, DarkovProfile profile)
         {
             uint depart = (uint)request.U(1), level = (uint)request.U(2);
             uint current = profile.TechLevels.GetValueOrDefault(depart);
             if (level <= current)
-                return ([(TechUpgradeReply, new PbW().M(1, new PbW().V(1, depart).V(2, current)).ToArray())], false);
+                return ([TechLevelUpdate(depart, current)], false);
             // every level in between is paid, and all of them must exist
             var steps = RawTables.Rows("EsTechLevelData").Where(r => r.U(2) == depart && r.U(4) > current && r.U(4) <= level).ToList();
             if ((uint)steps.Count != level - current)
@@ -783,7 +795,7 @@ namespace Griffin.GameServer.Services.Darkov
             var packets = new List<(ushort, byte[])>();
             if (cost > 0)
                 packets.Add((ItemUpdate, Update([], profile, [Money])));
-            packets.Add((TechUpgradeReply, new PbW().M(1, new PbW().V(1, depart).V(2, level)).ToArray()));
+            packets.Add(TechLevelUpdate(depart, level));
             if (DarkovQuests.SyncLobbyProgress(profile))
                 packets.Add((DarkovQuests.GetReply, new PbW().B(1, DarkovQuests.List(profile)).ToArray()));
             return (packets, true);

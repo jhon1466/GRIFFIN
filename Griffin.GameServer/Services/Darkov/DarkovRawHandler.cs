@@ -51,7 +51,7 @@ namespace Griffin.GameServer.Services.Darkov
                     var (answer, changed) = DarkovHub.Handle(rawMsgId, hubRequest, profile);
                     if (changed)
                         DarkovProfiles.Save(accountState, accountUid, profile);
-                    if (rawMsgId is DarkovHub.StoreBuy or DarkovHub.QuickSupply or DarkovHub.TechUpgrade or 26035)
+                    if (rawMsgId is DarkovHub.StoreBuy or DarkovHub.QuickSupply or DarkovHub.GetTechInfo or DarkovHub.TechUpgrade or 26035)
                     {
                         // Keep the updates and their reply together, in the order chosen by the handler.
                         connection.SendRawPacketsWith(answer);
@@ -217,8 +217,9 @@ namespace Griffin.GameServer.Services.Darkov
                 main.SendRawPacketsWith([(26001, DarkovWire.Info(profile, room.RoomId, room.Stage))]);
                 if (room.FinishedPayload is not null)
                     main.SendRawPacketsWith([(DarkovRoom.MsgFinished, room.FinishedPayload)]);
-                main.SendRawPacketsWith([(DarkovHub.GetTechInfoReply, DarkovHub.TechInfoPayload(profile)),
-                    (DarkovHub.GetTalentInfoReply, DarkovHub.TalentInfoPayload(profile))]);
+                List<(ushort, byte[])> upgrades = DarkovHub.TechStatePackets(profile);
+                upgrades.Add((DarkovHub.GetTalentInfoReply, DarkovHub.TalentInfoPayload(profile)));
+                main.SendRawPacketsWith(upgrades);
             }
 
             Log.Information("Darkov: room {Room} of account {Uid} finished ({Result}), exp now {Exp}.", room.RoomId, room.Uid, room.Win ? "won" : "lost", profile.Exp);
