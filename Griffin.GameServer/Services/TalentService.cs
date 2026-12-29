@@ -65,6 +65,17 @@ namespace Griffin.GameServer.Services
             return needed.Count > 0 && needed.All(have.Contains);
         }
 
+        /// <summary>Every point of the character's tree, key nodes (type 4 and 6) included or not.</summary>
+        public static IReadOnlyList<ulong> AllPoints(uint gunId, bool includeKeys = false)
+        {
+            Build();
+            uint tree = TreeOf(gunId);
+            if (tree == 0 || pointsOfTree is null || pointType is null || !pointsOfTree.TryGetValue(tree, out List<ulong>? points))
+                return [];
+
+            return points.Where(p => includeKeys || pointType.GetValueOrDefault(p) is not (4 or 6)).Distinct().ToList();
+        }
+
         /// <summary>The points of a character's tree that have the given type (SquadTalentGroupData column 6): 4 = public key node, 6 = Mind Spiral key node.</summary>
         public static IReadOnlyList<ulong> PointsOfType(uint gunId, uint type)
         {
