@@ -629,6 +629,85 @@ public static class GmAdminExtensions
             return Results.Ok(new { uid, kind, added, online });
         });
 
+        // GM "Neural Helix max": every owned doll (or one gunId) gets every regular node of its Neural Helix (SquadTalentGroupData) unlocked, free
+        // and without character-level conditions. It also grants the keys: the public key of each completed tree (as the key node's button does)
+        // and the affinity key of each doll (as love level 5 does), both announced live.
+        api.MapPost("/accounts/{uid}/helix-max", async (uint uid, HelixMaxRequest request,
+            GriffinDbContext db, ConnectionManager connections, IGunService guns, IGunListService gunList, IAccountStateService accountState,
+            ILoveBackfillService loveBackfill, ILoggerFactory loggerFactory) =>
+        {
+            if (!await db.Accounts.AnyAsync(a => a.Uid == uid)) return Results.NotFound(new { error = "No existe esa cuenta." });
+
+            List<GunEntity> targets;
+            int nodes = 0;
+            List<uint> completed = [];
+            List<PublicTalentHandler.ExtraItem> newKeys = [];
+            List<(uint Gun, uint Key)> publicKeys = [];
+            lock (AccountLock.For(uid))
+            {
+                targets = guns.GetPlayerGuns(uid).Where(g => (request.GunId ?? 0) == 0 || g.GunId == request.GunId).ToList();
+                if (targets.Count == 0)
+                    return Results.NotFound(new { error = (request.GunId ?? 0) == 0 ? "La cuenta no tiene personajes." : "La cuenta no tiene ese personaje." });
+
+                foreach (GunEntity gun in targets)
+                {
+                    foreach (ulong point in TalentBits.AllPoints(gun.GunId))
+                        if (!gun.TalentTree.ContainsKey(point))
+                        {
+                            gun.TalentTree[point] = 1;
+                            nodes++;
+                        }
+                    if (!gun.IsAllTalentUnlock && TalentBits.AllUnlocked(gun.GunId, gun.TalentTree.Keys))
+                    {
+                        gun.IsAllTalentUnlock = true;
+                        completed.Add(gun.GunId);
+                    }
+                }
+
+                // public key of each completed tree: same state change as HandleGetGunPublicSkillItem
+                List<PublicTalentHandler.ExtraItem> extra = accountState.Get<List<PublicTalentHandler.ExtraItem>>(uid, PublicTalentHandler.ExtraKey) ?? [];
+                foreach (GunEntity gun in targets.Where(g => !g.IsGetPublicTalentSkillItem))
+                {
+                    uint keyItem = TalentBits.KeyItemOf(gun.GunId);
+                    if (keyItem == 0 || !(gun.IsAllTalentUnlock || TalentBits.AllUnlocked(gun.GunId, gun.TalentTree.Keys)))
+                        continue;
+                    if (!extra.Any(e => e.StcId == keyItem))
+                    {
+                        PublicTalentHandler.ExtraItem received = new() { Id = 1843288605358900000UL + keyItem, StcId = keyItem };
+                        extra.Add(received);
+                        newKeys.Add(received);
+                    }
+                    gun.IsAllTalentUnlock = true;
+                    gun.IsGetPublicTalentSkillItem = true;
+                    publicKeys.Add((gun.GunId, keyItem));
+                }
+                if (newKeys.Count > 0)
+                    accountState.Set(uid, PublicTalentHandler.ExtraKey, extra);
+                guns.Save();
+            }
+
+            // affinity key of each doll (the ones love level 5 gives)
+            IReadOnlyList<PublicTalentHandler.ExtraItem> affinityKeys = loveBackfill.GrantAffinityKeys(uid, targets.Select(g => g.GunId));
+
+            List<Google.Protobuf.IMessage> live = [];
+            foreach (uint gunId in completed)
+                live.Add(new SC_GunTalnetAllUnlock { GunId = gunId });
+            foreach (PublicTalentHandler.ExtraItem key in newKeys.Concat(affinityKeys))
+                live.Add(new SC_NewPublicTalentSkillItem { PublicSkillItem = PublicTalentHandler.ToProto(key.Id, key.StcId, 0) });
+            foreach ((uint gunId, uint keyItem) in publicKeys)
+                live.Add(new SC_GetGunPublicSkillItem { PublicTalentSkill = keyItem, GunId = gunId });
+            live.Add(gunList.Build(uid));
+            Connection? connection = connections.Connections.FirstOrDefault(c => c.Account?.Uid == uid);
+            if (connection is not null)
+            {
+                try { connection.SendAutoEncrypted(live.ToArray()); }
+                catch (Exception ex) { loggerFactory.CreateLogger("GmAdmin").LogWarning(ex, "Could not push the Neural Helix update to account {Uid}.", uid); }
+            }
+
+            await AuditAsync(app, uid, "character.helix_max", new { count = targets.Count, gunId = request.GunId, nodes, publicKeys = publicKeys.Count, affinityKeys = affinityKeys.Count });
+            return Results.Ok(new { uid, updated = targets.Count, nodesUnlocked = nodes, publicKeys = publicKeys.Count, affinityKeys = affinityKeys.Count, online = connection is not null });
+        });
+
         // GM "affection max": every owned doll (or one gunId) is raised to the requested love level with its bar filled. Default level 8
         // (the cap, full bar: every affection story unlocked, the vow button available) and level 9 completes the vow as well. The level /
         // spec reward masks are marked paid so the next login does not pay the rewards of the skipped levels again, and the vow
@@ -1311,6 +1390,7 @@ public static class GmAdminExtensions
     public sealed record GrantWeaponSkinRequest(uint SkinId);
     public sealed record AddAllRequest(string? Category = "all");
     public sealed record GiveAllRequest(string? Kind, int? Count = null, bool Maxed = false);
+    public sealed record HelixMaxRequest(uint? GunId);
     public sealed record LoveMaxRequest(uint? GunId = null, uint? Level = null);
     public sealed record CleanRequest(uint ConfirmUid, string? Type);
     public sealed record CommandRequest(string Command);

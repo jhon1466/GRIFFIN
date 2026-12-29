@@ -112,6 +112,8 @@ export default function GMApp() {
   const [giveKind, setGiveKind] = createSignal<'dolls' | 'items' | 'weapons' | 'weaponSkins'>('dolls');
   const [giveCount, setGiveCount] = createSignal('9999');
   const [giveMaxed, setGiveMaxed] = createSignal(true);
+  const [helixUid, setHelixUid] = createSignal('');
+  const [helixGun, setHelixGun] = createSignal('');
   const [accounts, setAccounts] = createSignal<Account[]>([]);
   const [accountQuery, setAccountQuery] = createSignal('');
   const [accountDetail, setAccountDetail] = createSignal<Record<string, unknown>>();
@@ -440,6 +442,17 @@ export default function GMApp() {
       const current = localCatalog();
       setLocalCatalog({ ...current, characters: add(current.characters, server.characters), weapons: add(current.weapons, server.weapons), items: add(current.items, server.items) });
     } catch { /* an older server without names: the bundled catalog stays */ }
+  }
+
+  async function maxHelix(event: SubmitEvent) {
+    event.preventDefault();
+    const uid = Number(helixUid());
+    const raw = helixGun().trim();
+    const gunId = raw === '' ? undefined : Number(raw);
+    if (!Number.isInteger(uid) || uid <= 0) return notify(t('uidInvalid'), true);
+    if (gunId !== undefined && (!Number.isInteger(gunId) || gunId <= 0)) return notify(t('helixGunInvalid'), true);
+    if (!window.confirm(t('helixConfirm').replace('{uid}', String(uid)))) return;
+    await runAction(`accounts/${uid}/helix-max`, { gunId }, t('helixDone'));
   }
 
   async function giveAll(event: SubmitEvent) {
@@ -859,6 +872,12 @@ export default function GMApp() {
               <Show when={giveKind() === 'items' || giveKind() === 'weapons'}><Field label={t('giveAllCount')}><input class="input-field" inputmode="numeric" value={giveCount()} onInput={(e) => setGiveCount(e.currentTarget.value)}/><p class="mt-1 text-xs text-ice-300/70">{giveKind() === 'items' ? t('giveAllCountItemsHint') : t('giveAllCountWeaponsHint')}</p></Field></Show>
               <Show when={giveKind() === 'dolls'}><label class="mt-2 flex items-center gap-2 text-sm"><input type="checkbox" checked={giveMaxed()} onChange={(e) => setGiveMaxed(e.currentTarget.checked)}/>{t('giveAllMaxed')}</label></Show>
               <button type="submit" class="primary-button mt-3 w-full" disabled={!connected() || busy()}><Sparkles size={14}/> {t('giveAllButton')}</button>
+            </form>
+
+            <form class="surface-card operation-card" onSubmit={maxHelix}><OperationHeading icon={Zap} title={t('helixTitle')} subtitle={t('helixHint')} number="★" tone="aqua"/>
+              <Field label={t('accountUid')}><input class="input-field" inputmode="numeric" placeholder="100001" value={helixUid()} onInput={(e) => setHelixUid(e.currentTarget.value)}/></Field>
+              <Field label={t('helixGun')}><input class="input-field" inputmode="numeric" placeholder={t('helixGunPlaceholder')} value={helixGun()} onInput={(e) => setHelixGun(e.currentTarget.value)}/></Field>
+              <button type="submit" class="primary-button mt-3 w-full" disabled={!connected() || busy()}><Zap size={14}/> {t('helixButton')}</button>
             </form>
 
             <form class="surface-card operation-card danger-card" onSubmit={cleanInventory}><OperationHeading icon={Trash2} title={t('resetAmounts')} subtitle={t('resetHint')} number="04" tone="rose"/><Field label={t('accountUid')}><input class="input-field" inputmode="numeric" placeholder="100001" value={cleanUid()} onInput={(e) => setCleanUid(e.currentTarget.value)}/></Field><Field label={t('group')}><select class="input-field" value={cleanType()} onChange={(e) => setCleanType(e.currentTarget.value)}><option value="items">{t('allItems')}</option><option value="resources">{t('resources')}</option></select></Field><button class="danger-button mt-4 w-full" disabled={!connected() || busy()}><Trash2 size={15}/>{t('resetButton')}</button></form>

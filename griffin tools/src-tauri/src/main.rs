@@ -362,7 +362,7 @@ fn is_allowed_route(method: &Method, path: &str) -> bool {
         (&Method::POST, ["commands"]) => true,
         (&Method::POST, ["accounts", uid, operation]) => {
             uid.parse::<u32>().is_ok_and(|id| id > 0)
-                && matches!(*operation, "items" | "characters" | "weapons" | "costumes" | "weapon-skins" | "clean" | "give-all" | "commander-level" | "password" | "love-max")
+                && matches!(*operation, "items" | "characters" | "weapons" | "costumes" | "weapon-skins" | "clean" | "give-all" | "commander-level" | "password" | "love-max" | "helix-max")
         }
         (&Method::POST, ["accounts", uid, "inventory", "add-all"]) => {
             uid.parse::<u32>().is_ok_and(|id| id > 0)
@@ -490,6 +490,7 @@ mod tests {
         ));
         assert!(is_allowed_route(&Method::POST, "accounts/123/clean"));
         assert!(is_allowed_route(&Method::POST, "accounts/123/love-max"));
+        assert!(is_allowed_route(&Method::POST, "accounts/123/helix-max"));
         assert!(is_allowed_route(&Method::POST, "accounts/123/remoulding/core-level"));
         assert!(is_allowed_route(&Method::GET, "accounts/123/remoulding/characters"));
         assert!(is_allowed_route(&Method::GET, "accounts/123/remoulding/slots/1074"));
