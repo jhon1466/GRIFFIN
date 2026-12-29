@@ -49,9 +49,15 @@ namespace Griffin.GameServer.Services.Darkov
                 var s = new PbW().V(1, step);
                 uint state = quest.Steps.GetValueOrDefault(step);
                 if (ConditionFor(step) is { } condition && condition.U(2) == 5)
-                    // The client unlocks the reward when the hand-in target is marked complete (1).
-                    state = WasSubmitted(quest, step, condition) ? 1u : 0u;
-                if (state != 0)
+                {
+                    uint submitted = WasSubmitted(quest, step, condition) ? Goal(condition) : 0;
+                    if (submitted != 0)
+                    {
+                        // The target and its condition each carry the actual progress count.
+                        s.V(2, submitted).M(3, new PbW().V(1, condition.U(1)).V(2, submitted));
+                    }
+                }
+                else if (state != 0)
                     s.V(2, state);
                 w.M(2, s);
             }
