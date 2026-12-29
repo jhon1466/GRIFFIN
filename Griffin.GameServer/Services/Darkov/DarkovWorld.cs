@@ -213,6 +213,10 @@ namespace Griffin.GameServer.Services.Darkov
                 if (pos.Length < 3)
                     continue;
                 uint enemyLevel = grouped && group.Level > 0 ? group.Level : 1;
+                if (stage == 9002)
+                {
+                    enemyLevel = cfg switch { 800007 => 5u, 800008 => 15u, 800009 => 25u, _ => enemyLevel };
+                }
                 world.Units.Add(new DUnit
                 {
                     Id = world.NextId++, Enemy = true, Yaw = (uint)row.U(5), Cfg = cfg, Level = enemyLevel, X = pos[0], Y = pos[1], Z = pos[2], Depot = depot, V1 = row.U(1), Group = group.Group,
@@ -234,13 +238,18 @@ namespace Griffin.GameServer.Services.Darkov
                     continue;
                 (uint State, uint Count) learned = ((uint)inter.U(14), inter.U(7) == ulong.MaxValue ? 0 : (uint)inter.U(7));
                 string rawParam = row.Str(8);
-                string[] plan = rawParam.Split(';');
-                double chance = 1, percent0 = 0;
-                if (plan.Length >= 3 && uint.TryParse(plan[0], out _) && double.TryParse(plan[2], out double percent) && percent > 0 && kind < 200)
-                {
+                string lootSpec = !string.IsNullOrEmpty(rawParam) ? rawParam : inter.Str(3);
+                string[] plan = lootSpec.Split(';');
+                uint parsedPlanId = 0, parsedRolls = 0;
+                double percent = 0, chance = 1;
+                bool isLootContainer = plan.Length >= 3
+                    && uint.TryParse(plan[0], out parsedPlanId)
+                    && DarkovTables.IsDropPlan(parsedPlanId)
+                    && uint.TryParse(plan[1], out parsedRolls)
+                    && double.TryParse(plan[2], System.Globalization.CultureInfo.InvariantCulture, out percent)
+                    && percent > 0;
+                if (isLootContainer)
                     chance = percent / 100.0;
-                    percent0 = percent;
-                }
                 if (rng.NextDouble() > chance)
                     continue;
                 long[] pos = RawTables.Numbers(row.Str(5));
@@ -250,10 +259,16 @@ namespace Griffin.GameServer.Services.Darkov
                 {
                     Id = world.NextId++, Cfg = (uint)row.U(2), X = pos[0], Y = pos[1], Z = pos[2], State = learned.State, Count = learned.Count, V1 = row.U(1), Kind = kind, Param = rawParam,
                 };
-                if (plan.Length >= 3 && uint.TryParse(plan[0], out uint planId) && uint.TryParse(plan[1], out uint rolls) && percent0 > 0)
+                if (isLootContainer)
                 {
-                    unit.DropPlan = planId;
-                    unit.Rolls = rolls;
+                    unit.DropPlan = parsedPlanId;
+                    unit.Rolls = Math.Max(1u, parsedRolls);
+                }
+                else if (DarkovTables.IsContainerKind(kind))
+                {
+                    // Fallback drop plan for container kinds whose depot row omitted explicit plan params
+                    unit.DropPlan = 10001u;
+                    unit.Rolls = 4u;
                 }
 
                 world.Units.Add(unit);
@@ -422,30 +437,48 @@ namespace Griffin.GameServer.Services.Darkov
         /// <summary>
         /// Computes <c>Comp 8</c> enemy <c>field 6</c>: <c>(Level &lt;&lt; 16) | (ArmorConfigId &lt;&lt; 8) | BulletConfigId</c>
         /// (<c>DarkovEnemyArmorConfigData</c> id 1..210 and <c>DarkovEnemyBulletConfigData</c> id 1..70).
-        /// When omitted (0), the client enemy has no bullet config and cannot fire.
+        /// Verified across Capture #11 Depth 1 (lv 1..5), Depth 2 (lv 6..10), and Shooting Range 9002 (800007/800008/800009/800011/800013):
+        /// every 5 levels (+1 depth tier) advances both ArmorConfigId and BulletConfigId by +1, while within-tier level 3 adds +21 and 4..5 adds +42 to armor.
         /// </summary>
         public static ulong ComputeEnemyField6(uint cfg, uint level)
         {
             uint lv = Math.Max(1u, Math.Min(level, 255u));
-            uint armorStep = lv >= 4 ? 42u : lv == 3 ? 21u : 0u;
             uint family = cfg / 100;
-            (uint armorBase, uint bullet) = family switch
+            if (family == 8000)
             {
-                1100 => (106u, 37u),
-                6111 => (106u, 37u),
-                6110 => (9u, 9u),
-                6112 => (9u, 2u),
-                6113 => (9u, 2u),
-                6114 => (16u, 9u),
-                6116 => (9u, 30u),
-                6141 => (72u, 16u),
-                6145 => (72u, 23u),
-                6169 => (100u, 2u),
-                6213 => (107u, 37u),
-                8000 => (cfg == 800011 ? 116u : 114u, cfg == 800011 ? 46u : 44u),
-                _ => RawTables.ById("EsEnemyConfigData").TryGetValue(cfg, out PbMsg? ec) && ec.U(24) != 0 ? (9u, 9u) : (107u, 37u),
+                (uint a, uint b) = cfg switch
+                {
+                    800007 => (114u, 44u),
+                    800008 => (116u, 46u),
+                    800009 => (118u, 48u),
+                    800011 or 800013 => (116u, 46u),
+                    _ => (114u, 44u),
+                };
+                return ((ulong)lv << 16) | ((ulong)a << 8) | b;
+            }
+            uint tierOffset = (lv - 1) / 5;
+            uint inTier = (lv - 1) % 5 + 1;
+            uint armorStep = inTier >= 4 ? 42u : inTier == 3 ? 21u : 0u;
+            (uint armorBase, uint bulletBase, bool scalesStep) = family switch
+            {
+                1100 => (106u, 37u, false),
+                6110 => (9u, 9u, true),
+                6111 => (2u, 23u, true),
+                6112 => (9u, 2u, true),
+                6113 => (9u, 2u, true),
+                6114 => (16u, 9u, true),
+                6115 => (2u, 9u, true),
+                6116 => (9u, 30u, true),
+                6141 => (72u, 16u, false),
+                6143 => (65u, 9u, false),
+                6144 => (79u, 2u, false),
+                6145 => (72u, 23u, false),
+                6169 => (100u, 2u, false),
+                6213 => (107u, 37u, true),
+                _ => RawTables.ById("EsEnemyConfigData").TryGetValue(cfg, out PbMsg? ec) && ec.U(24) != 0 ? (9u, 9u, true) : (107u, 37u, true),
             };
-            uint armor = family is 1100 or 6111 or 6141 or 6145 or 6169 or 8000 ? armorBase : Math.Min(210u, armorBase + armorStep);
+            uint armor = Math.Min(210u, armorBase + tierOffset + (scalesStep ? armorStep : 0u));
+            uint bullet = Math.Min(70u, bulletBase + tierOffset);
             return ((ulong)lv << 16) | ((ulong)armor << 8) | bullet;
         }
 

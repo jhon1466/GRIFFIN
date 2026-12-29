@@ -1,8 +1,6 @@
-using Google.Protobuf;
-using Griffin.Database.Core;
-using Microsoft.EntityFrameworkCore;
 using System.Collections.Concurrent;
 using System.Text.Json;
+using Google.Protobuf;
 using Griffin.Common.Networking;
 using Griffin.Common.Packets;
 using Serilog;
@@ -25,43 +23,70 @@ namespace Griffin.GameServer.Services.Darkov
     /// The client plays the room on a second connection of its own (the "DarKov channel", opened at the address the march answer gives), where no login happens: the room
     /// is found by its id (start, loaded, heartbeat) and then by the connection.
     /// </summary>
-    public sealed class DarkovRawHandler(IAccountStateService accountState, ConnectionManager connections,
-        IRewardService rewards, GriffinDbContext db) : IRawPacketHandler
+    public sealed class DarkovRawHandler(IAccountStateService accountState, ConnectionManager connections, IRewardService? rewardService = null, IDarkovSeasonService? darkovSeason = null) : IRawPacketHandler
     {
+        private const ushort GetInfo = 26000, GetInfoReply = 26001;
         private const ushort March = 26002, Exit = 26004, Start = 26006, Loaded = 26008, Heartbeat = 26010, Op = 26012, RoomEnd = 26114;
         private const ushort ExitReply = 26005, RoomEndReply = 26115;
 
+        /// <summary>Single source of truth for sending <c>26001 SC_GetDarkovInfo</c> + <c>26111</c> quick-supply state (used by both raw 26000 and login push).</summary>
+        public static void SendInfo(IAccountStateService accountState, Connection connection)
+        {
+            if (connection.Account is null)
+                return;
+            DarkovProfile profile = DarkovProfiles.Load(accountState, connection.Account.Uid);
+            connection.SendRawPacketsWith(DarkovWire.LobbyPackets(profile));
+        }
+
         public bool TryHandle(Connection connection, ushort rawMsgId, byte[] payload)
         {
-            if (rawMsgId == DarkovHub.LevelReward || DarkovHub.Handled.Contains(rawMsgId))
+            if (rawMsgId == GetInfo)
             {
                 if (connection.Account is null)
                     return false;
-                uint accountUid = connection.Account.Uid;
+                SendInfo(accountState, connection);
+                return true;
+            }
+
+            if (DarkovHub.Handled.Contains(rawMsgId))
+            {
+                // Setting/layout packets (e.g. 26086, 26112) can also be sent from the in-match room channel where connection.Account is null.
+                uint? resolvedUid = connection.Account?.Uid ?? Find(connection, 0)?.Uid;
+                if (resolvedUid is not { } accountUid)
+                    return false;
+                List<(ushort, byte[])> answer;
+                var mainRewards = new List<IMessage>();
+                bool changed;
                 lock (AccountLock.For(accountUid))
                 {
                     DarkovProfile profile = DarkovProfiles.Load(accountState, accountUid);
-                    PbMsg hubRequest = PbMsg.Parse(payload);
-                    if (rawMsgId == DarkovHub.LevelReward)
-                    {
-                        ClaimLevelRewards(connection, accountUid, hubRequest, profile);
-                        return true;
-                    }
-
-                    var (answer, changed) = DarkovHub.Handle(rawMsgId, hubRequest, profile);
+                    Action<uint, uint>? grantMain = rewardService is null
+                        ? null
+                        : (cfg, cnt) =>
+                        {
+                            if (cfg > 0 && cnt > 0)
+                                rewardService.Grant(accountUid, cfg, (int)Math.Min(cnt, int.MaxValue), mainRewards);
+                        };
+                    (answer, changed) = DarkovHub.Handle(rawMsgId, PbMsg.Parse(payload), profile, grantMain);
                     if (changed)
                         DarkovProfiles.Save(accountState, accountUid, profile);
-                    if (rawMsgId is DarkovHub.StoreBuy or DarkovHub.QuickSupply or DarkovHub.GetTechInfo or DarkovHub.TechUpgrade or DarkovQuests.Update or 26035)
-                    {
-                        // Keep the updates and their reply together, in the order chosen by the handler.
-                        connection.SendRawPacketsWith(answer);
-                    }
-                    else
-                    {
-                        foreach ((ushort id, byte[] data) in answer)
-                            connection.SendRawPacketsWith([(id, data)]);
-                    }
                 }
+                if (mainRewards.Count > 0)
+                {
+                    var latestItems = new Dictionary<uint, int>();
+                    foreach (IMessage m in mainRewards)
+                        if (m is Griffin.Common.Proto.SC_Items scItems)
+                            foreach (var kv in scItems.Items)
+                                latestItems[kv.Key] = kv.Value;
+                    foreach (var kv in latestItems)
+                        mainRewards.Add(new Griffin.Common.Proto.SC_UpdateItem { ItemId = kv.Key, ItemNum = kv.Value });
+                }
+                // Pack all raw reply/update packets AND main-account reward deltas into ONE sequenced MainMessage
+                // (verified in Capture #11 seq=420: [11216?, 26029, 10377, 11202] — sending separate frames with duplicate seq caused the client to drop follow-up 10377/11202 updates).
+                if (answer.Count > 0 || mainRewards.Count > 0)
+                    connection.SendRawPacketsWith(answer, mainRewards.ToArray());
+                if (changed && darkovSeason is not null && connection.Account is not null)
+                    darkovSeason.PushTaskSync(connection, accountUid);
                 return true;
             }
 
@@ -149,27 +174,6 @@ namespace Griffin.GameServer.Services.Darkov
             return true;
         }
 
-        private void ClaimLevelRewards(Connection connection, uint uid, PbMsg request, DarkovProfile profile)
-        {
-            DarkovProfile pending = DarkovProfiles.Clone(profile);
-            var (packets, changed, collapsePieces) = DarkovHub.ClaimLevelRewards(request, pending);
-            var updates = new List<IMessage>();
-            if (collapsePieces > 0)
-            {
-                using var transaction = db.Database.BeginTransaction();
-                if (!rewards.Grant(uid, DarkovHub.CollapsePieceId, collapsePieces, updates).Granted)
-                    throw new InvalidOperationException("Could not grant the account currency for a Darkov level reward.");
-                DarkovProfiles.Save(accountState, uid, pending);
-                transaction.Commit();
-            }
-            else if (changed)
-            {
-                DarkovProfiles.Save(accountState, uid, pending);
-            }
-
-            connection.SendRawPacketsWith(packets, updates.ToArray());
-        }
-
         private DarkovRoom? Find(Connection connection, ulong roomId)
         {
             if (roomId != 0 && DarkovRooms.ById.TryGetValue(roomId, out DarkovRoom? byId))
@@ -198,11 +202,13 @@ namespace Griffin.GameServer.Services.Darkov
         private void Commit(DarkovRoom room)
         {
             DarkovProfile profile;
+            int bagBefore;
             lock (AccountLock.For(room.Uid))
             {
                 if (room.Committed)
                     return;
                 profile = DarkovProfiles.Clone(DarkovProfiles.Load(accountState, room.Uid));
+                bagBefore = profile.EffectiveBagSlots();
                 room.Settle(profile);
                 DarkovProfiles.Save(accountState, room.Uid, profile);
                 room.Committed = true;
@@ -210,6 +216,8 @@ namespace Griffin.GameServer.Services.Darkov
             Connection? main = connections.Connections.FirstOrDefault(c => c.Account?.Uid == room.Uid);
             if (main is not null)
             {
+                if (profile.EffectiveBagSlots() != bagBefore)
+                    main.SendRawPacketsWith([DarkovHub.ContainerCapSync(0, profile)]);
                 if (room.Win && room.Preset == 0)
                     main.SendRawPacketsWith([(26030, new PbW().V(1, profile.Exp).ToArray())]);
                 main.SendRawPacketsWith([(DarkovQuests.GetReply, new PbW().B(1, DarkovQuests.List(profile)).ToArray())]);
@@ -218,8 +226,9 @@ namespace Griffin.GameServer.Services.Darkov
                 if (room.FinishedPayload is not null)
                     main.SendRawPacketsWith([(DarkovRoom.MsgFinished, room.FinishedPayload)]);
                 List<(ushort, byte[])> upgrades = DarkovHub.TechStatePackets(profile);
-                upgrades.Add((DarkovHub.GetTalentInfoReply, DarkovHub.TalentInfoPayload(profile)));
+                upgrades.Add((DarkovHub.GetTalentReply, DarkovHub.TalentInfoPayload(profile)));
                 main.SendRawPacketsWith(upgrades);
+                darkovSeason?.PushTaskSync(main, room.Uid);
             }
 
             Log.Information("Darkov: room {Room} of account {Uid} finished ({Result}), exp now {Exp}.", room.RoomId, room.Uid, room.Win ? "won" : "lost", profile.Exp);

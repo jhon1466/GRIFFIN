@@ -1,0 +1,642 @@
+using Griffin.Common.Proto;
+
+namespace Griffin.GameServer.Services.Darkov
+{
+    /// <summary>Darkov hub inventory, store, repair, dismantle, lock, repo expansion, and quick supply.</summary>
+    public static partial class DarkovHub
+    {
+        private static readonly uint[] FallbackStoreGoods = [1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009, 1010, 1011, 1088, 1090, 1091, 1100, 1101, 1106, 1201, 1202, 1203, 1204];
+
+        private static uint[]? store1Goods;
+        private static uint[] StoreGoodsFor(uint store)
+        {
+            if (store == 1 && store1Goods is not null)
+                return store1Goods;
+            var ids = RawTables.Rows("EsGoodsData")
+                .Where(r => r.U(11) == store || (store == 1 && FallbackStoreGoods.Contains((uint)r.U(1))))
+                .Select(r => (uint)r.U(1)).Distinct().OrderBy(id => id).ToArray();
+            if (ids.Length == 0)
+                ids = FallbackStoreGoods;
+            if (store == 1)
+                store1Goods = ids;
+            return ids;
+        }
+
+        private const uint Money = 3041001;
+        // ---- moving items ----------------------------------------------------------------------------------------------------------------------------
+
+        private static (List<(ushort, byte[])>, bool) Exchange(PbMsg request, DarkovProfile profile)
+        {
+            // Official 10373 wraps transfers as repeated field 1 ({1: from, 2: to}); support legacy top-level {1: from, 2: to} too
+            var steps = new List<(PbMsg From, PbMsg To)>();
+            var wrapped = request.Msgs(1).ToList();
+            if (wrapped.Count > 0 && wrapped[0].Has(2))
+            {
+                foreach (PbMsg entry in wrapped)
+                    if (entry.Msg(1) is { } f && entry.Msg(2) is { } t)
+                        steps.Add((f, t));
+            }
+            else if (request.Msg(1) is { } from && request.Msg(2) is { } to)
+            {
+                steps.Add((from, to));
+            }
+
+            if (steps.Count == 0)
+                return ([(ItemExchangeReply, [])], false);
+
+            var changed = new List<PbW>();
+            bool equipChanged = false;
+            int bagBefore = profile.EffectiveBagSlots();
+            foreach (var (from, to) in steps)
+            {
+                uint fromType = (uint)from.U(1), toType = (uint)to.U(1);
+                uint fromOwner = (uint)from.U(2), toOwner = (uint)to.U(2);
+                int fromSlot = (int)from.U(4), toSlot = (int)to.U(4);
+                DItem? fromAfter = DItem.Read(from.Msg(6));
+                DItem? toAfter = DItem.Read(to.Msg(6));
+                if (fromAfter is not null) profile.RecordGallery(fromAfter.Cfg);
+                if (toAfter is not null) profile.RecordGallery(toAfter.Cfg);
+
+                void ApplySide(uint type, uint owner, int slot, DItem? after)
+                {
+                    if (type == 8)
+                    {
+                        DHero h = profile.EnsureHero(owner != 0 ? owner : profile.Hero);
+                        h.Magazine = after;
+                        if (after is not null) h.AmmoCfg = after.Cfg;
+                        return;
+                    }
+                    if (type == 6)
+                    {
+                        DHero h = profile.EnsureHero(owner != 0 ? owner : profile.Hero);
+                        while (h.Attachments.Count <= slot) h.Attachments.Add(null);
+                        if (slot >= 0 && slot < h.Attachments.Count)
+                        {
+                            if (after is not null) after.IsModDur = true;
+                            h.Attachments[slot] = after;
+                        }
+                        changed.Add(Slot(6, slot, after, h.HeroId));
+                        return;
+                    }
+                    if (type == 2)
+                    {
+                        if (slot >= 0 && slot < profile.QuickSlots.Length)
+                            profile.QuickSlots[slot] = after?.Cfg ?? 0u;
+                        changed.Add(Slot(2, slot, after));
+                        return;
+                    }
+                    var list = Container(profile, type);
+                    if (list is not null && slot >= 0)
+                    {
+                        if (slot >= list.Count && slot < 200)
+                            while (list.Count <= slot) list.Add(null);
+                        if (slot < list.Count)
+                            list[slot] = after;
+                        if (type == 5)
+                            equipChanged = true;
+                    }
+                    changed.Add(Slot(type, slot, after));
+                }
+
+                ApplySide(fromType, fromOwner, fromSlot, fromAfter);
+                ApplySide(toType, toOwner, toSlot, toAfter);
+            }
+
+            if (equipChanged)
+                profile.Normalize();
+
+            var packets = new List<(ushort, byte[])> { (ItemUpdate, Update(changed)), (ItemExchangeReply, []) };
+            if (equipChanged && profile.EffectiveBagSlots() != bagBefore)
+                packets.Add(ContainerCapSync(0, profile));
+            return (packets, true);
+        }
+
+        private static (List<(ushort, byte[])>, bool) Sort(PbMsg request, DarkovProfile profile)
+        {
+            uint type = (uint)request.U(1);
+            var container = Container(profile, type) ?? profile.Bag;
+            var lockedSet = type == 0 ? profile.BagLockedSlots : type == 3 ? profile.StashLockedSlots : null;
+            var pinned = new Dictionary<int, DItem?>();
+            var merged = new List<DItem>();
+            for (int idx = 0; idx < container.Count; idx++)
+            {
+                DItem? item = container[idx];
+                if (lockedSet is not null && lockedSet.Contains(idx))
+                {
+                    pinned[idx] = item;
+                    continue;
+                }
+                if (item is null || item.Count == 0)
+                    continue;
+                uint lim = StackLimitOf(item.Cfg);
+                if (item.HasDur || lim <= 1)
+                {
+                    merged.Add(item);
+                    continue;
+                }
+                uint left = item.Count;
+                foreach (DItem existing in merged)
+                {
+                    if (existing.Cfg != item.Cfg || existing.HasDur || existing.Count >= lim)
+                        continue;
+                    uint add = Math.Min(left, lim - existing.Count);
+                    existing.Count += add;
+                    left -= add;
+                    if (left == 0)
+                        break;
+                }
+                bool reusedOriginal = false;
+                while (left > 0)
+                {
+                    uint take = Math.Min(left, lim);
+                    if (!reusedOriginal)
+                    {
+                        item.Count = take;
+                        merged.Add(item);
+                        reusedOriginal = true;
+                    }
+                    else
+                        merged.Add(new DItem { Uid = profile.NewUid(), Cfg = item.Cfg, Count = take });
+                    left -= take;
+                }
+            }
+            var sorted = merged.OrderBy(i => i.Cfg).ThenByDescending(i => i.Count).ToList();
+            int cursor = 0;
+            for (int i = 0; i < container.Count; i++)
+            {
+                if (pinned.TryGetValue(i, out DItem? keep))
+                    container[i] = keep;
+                else
+                    container[i] = cursor < sorted.Count ? sorted[cursor++] : null;
+            }
+            var body = new PbW().V(1, (ulong)container.Count);
+            for (int i = 0; i < container.Count; i++)
+            {
+                DItem? item = container[i];
+                var slotW = new PbW();
+                if (item is not null) slotW.M(1, item.Write());
+                if (lockedSet is not null && lockedSet.Contains(i)) slotW.V(2, 1);
+                body.M(2, slotW);
+            }
+            return ([(SortBagReply, new PbW().V(1, type).M(2, body).ToArray())], true);
+        }
+
+        /// <summary>Everything in the backpack (except quest items 302255xxx and locked slots, matching official 26047) goes to the storage, merging into existing legal stacks first.</summary>
+        private static (List<(ushort, byte[])>, bool) Fill(DarkovProfile profile)
+        {
+            for (int i = 0; i < profile.Bag.Count; i++)
+            {
+                if (profile.BagLockedSlots.Contains(i))
+                    continue;
+                DItem? item = profile.Bag[i];
+                if (item is null || item.Cfg / 1000 == 302255)
+                    continue;
+                uint lim = StackLimitOf(item.Cfg);
+                if (!item.HasDur && lim > 1)
+                {
+                    for (int s = 0; s < profile.Stash.Count && item.Count > 0; s++)
+                    {
+                        DItem? dst = profile.Stash[s];
+                        if (dst is null || dst.Cfg != item.Cfg || dst.HasDur || dst.Count >= lim)
+                            continue;
+                        uint add = Math.Min(item.Count, lim - dst.Count);
+                        dst.Count += add;
+                        item.Count -= add;
+                    }
+                    if (item.Count == 0)
+                    {
+                        profile.Bag[i] = null;
+                        continue;
+                    }
+                }
+                while (item.Count > lim && !item.HasDur && lim > 1)
+                {
+                    int freeSplit = profile.Stash.FindIndex(s => s is null);
+                    if (freeSplit < 0)
+                        break;
+                    profile.Stash[freeSplit] = new DItem { Uid = profile.NewUid(), Cfg = item.Cfg, Count = lim };
+                    item.Count -= lim;
+                }
+                if (item.Count <= lim || item.HasDur)
+                {
+                    int free = profile.Stash.FindIndex(s => s is null);
+                    if (free < 0)
+                        break;
+                    profile.Stash[free] = item;
+                    profile.Bag[i] = null;
+                }
+            }
+
+            PbW Grid(List<DItem?> list)
+            {
+                var g = new PbW().V(1, (ulong)list.Count);
+                foreach (DItem? item in list)
+                    g.M(2, item is null ? new PbW() : new PbW().M(1, item.Write()));
+                return g;
+            }
+
+            // Official SC_DarkovAutoFillStorage (26047): f3 repeated container snapshots {1?: type, 2: grid}
+            var reply = new PbW()
+                .M(3, new PbW().M(2, Grid(profile.Bag)))
+                .M(3, new PbW().V(1, 3).M(2, Grid(profile.Stash)));
+            return ([(AutoFillReply, reply.ToArray())], true);
+        }
+
+        // ---- store -----------------------------------------------------------------------------------------------------------------------------------
+
+        private static DateTimeOffset StockDayStart()
+        {
+            DateTimeOffset now = DateTimeOffset.UtcNow;
+            return new DateTimeOffset(now.UtcDateTime.AddHours(-5).Date.AddHours(5), TimeSpan.Zero);
+        }
+
+        internal static long CurrentQuickSupplyDay() => StockDayStart().ToUnixTimeSeconds() / 86400;
+
+        internal static (ushort, byte[]) QuickSupplyClaimedPacket(bool claimed)
+        {
+            var qs = new PbW().V(1, 1);
+            if (claimed)
+                qs.V(2, 1);
+            return (QuickSupplyNotify, qs.ToArray());
+        }
+
+        private static bool RefreshStock(DarkovProfile profile)
+        {
+            long day = StockDayStart().ToUnixTimeSeconds();
+            if (profile.BoughtDay == day)
+                return false;
+
+            // Existing saves had purchase counts without BoughtDay; preserve those counts on first load.
+            if (profile.BoughtDay != 0)
+            {
+                var goods = RawTables.ById("EsGoodsData");
+                foreach (uint id in profile.Bought.Keys.Where(id => goods.GetValueOrDefault(id)?.U(10) == 24).ToArray())
+                    profile.Bought.Remove(id);
+            }
+            profile.BoughtDay = day;
+            return true;
+        }
+
+        private static PbW StoreList(DarkovProfile profile, uint store)
+        {
+            var w = new PbW().V(1, store);
+            long refresh = StockDayStart().AddDays(1).ToUnixTimeSeconds();
+            var goods = RawTables.ById("EsGoodsData");
+            foreach (uint good in StoreGoodsFor(store))
+            {
+                var state = new PbW();
+                uint bought = profile.Bought.GetValueOrDefault(good);
+                if (bought > 0)
+                    state.V(1, bought);
+                if (goods.GetValueOrDefault(good)?.U(10) == 24)
+                    state.V(3, (ulong)refresh);
+                w.M(4, new PbW().V(1, good).M(2, state.V(4, 1)));
+            }
+
+            return w;
+        }
+
+        private static (List<(ushort, byte[])>, bool) Buy(PbMsg request, DarkovProfile profile)
+        {
+            uint store = (uint)Math.Max(1, request.U(1));
+            PbMsg? order = request.Msg(3);
+            uint goodId = order is null ? 0 : (uint)order.U(1);
+            uint times = order is null ? 0 : (uint)Math.Max(1, order.U(2));
+            if (!RawTables.ById("EsGoodsData").TryGetValue(goodId, out PbMsg? good) || !StoreGoodsFor(store).Contains(goodId))
+                return Refuse();
+            PbMsg? item = good.Msg(2);
+            PbMsg? price = good.Msg(5);
+            if (item is null)
+                return Refuse();
+            uint cfg = (uint)item.U(1), amount = (uint)item.U(2) * times;
+            uint currency = price is null ? Money : (uint)price.U(1);
+            long cost = price is null ? 0 : (long)price.U(2) * times;
+            uint limit = (uint)good.U(8);
+            uint bought = profile.Bought.GetValueOrDefault(goodId);
+            if (limit > 0 && (ulong)bought + times > limit)
+            {
+                var error = new PbW().V(1, StoreBuy).S(2, (int)HNINDAOJCKP.StoreCanBuyLimit);
+                return ([(ReportError, error.ToArray())], false);
+            }
+            if (cost > profile.Ammo.GetValueOrDefault(currency))
+                return Refuse();
+
+            var changedSlots = new List<PbW>();
+            if (!GiveBagThenStash(profile, cfg, amount, changedSlots))
+                return Refuse();
+            profile.Ammo[currency] = (uint)(profile.Ammo.GetValueOrDefault(currency) - cost);
+            profile.Bought[goodId] = bought + times;
+            profile.TotalStoreBuys += times;
+            var packets = new List<(ushort, byte[])>
+            {
+                // Apply refreshed store stock before inventory update triggers a UI redraw (PR #21).
+                (StoreBuyReply, StoreList(profile, store).ToArray()),
+                (ItemUpdate, Update(changedSlots, profile, cost > 0 ? [currency] : [])),
+            };
+            foreach (uint qid in DarkovQuests.SyncLobbyProgress(profile, boughtCount: times))
+                packets.Add((DarkovQuests.UpdateReply, new PbW().M(1, DarkovQuests.Write(qid, profile.Quests[qid])).ToArray()));
+            return (packets, true);
+        }
+
+        private static (List<(ushort, byte[])>, bool) Sell(PbMsg request, DarkovProfile profile)
+        {
+            // Official CS_DarkovStoreSell (26018): f1 = storeId, repeated f2 = {1: containerType, 2: uid, 3: slot, 4: count}
+            var sales = request.Msgs(2).ToList();
+            if (sales.Count == 0)
+                return Refuse();
+
+            var itemTbl = RawTables.ById("EsItemData");
+            var changedSlots = new List<PbW>();
+            var soldEcho = new PbW().V(1, request.U(1));
+            int soldAny = 0;
+
+            foreach (PbMsg sale in sales)
+            {
+                uint type = (uint)sale.U(1);
+                ulong uid = sale.U(2);
+                int slot = (int)sale.U(3);
+                uint count = (uint)Math.Max(1, sale.U(4));
+                var container = Container(profile, type);
+                if (container is null)
+                    continue;
+                if (slot < 0 || slot >= container.Count || container[slot] is not { } item || (uid != 0 && item.Uid != uid))
+                {
+                    int byUid = uid != 0 ? container.FindIndex(i => i is not null && i.Uid == uid) : -1;
+                    if (byUid < 0)
+                        continue;
+                    slot = byUid;
+                    item = container[slot]!;
+                }
+
+                count = Math.Min(count, item.Count);
+                uint unit = (uint)(itemTbl.GetValueOrDefault(item.Cfg)?.U(9) ?? 1);
+                item.Count -= count;
+                DItem? remaining = item.Count == 0 ? null : item;
+                container[slot] = remaining;
+                profile.Ammo[Money] = profile.Ammo.GetValueOrDefault(Money) + unit * count;
+                changedSlots.Add(Slot(type, slot, remaining));
+                soldEcho.M(2, new PbW().V(1, type).V(2, item.Uid).V(3, (ulong)slot).V(4, count));
+                soldAny++;
+            }
+
+            if (soldAny == 0)
+                return Refuse();
+
+            foreach ((uint cfg, uint amount) in profile.Ammo.OrderBy(p => p.Key))
+                soldEcho.M(3, new PbW().V(1, cfg).V(2, amount));
+            var packets = new List<(ushort, byte[])>
+            {
+                (ItemUpdate, Update(changedSlots, profile, [Money])),
+                (StoreSellReply, soldEcho.ToArray()),
+            };
+            return (packets, true);
+        }
+
+        // ---- repair ----------------------------------------------------------------------------------------------------------------------------------
+
+        private static (List<(ushort, byte[])>, bool) Mend(PbMsg request, DarkovProfile profile)
+        {
+            // Official CS_DarkovRepair (26026): repeated f1 = {1: uid, 2?: {1: slot}(equip), 3?: {1: heroId}(hero weapon), 4: targetType (5=equip, 9=heroWeapon)}
+            var targets = request.Msgs(1).ToList();
+            if (targets.Count == 0)
+                return Refuse();
+
+            var itemTbl = RawTables.ById("EsItemData");
+            var changedSlots = new List<PbW>();
+            long discountPermille = DarkovTables.TechRepairDiscountPermille(profile);
+            long totalCost = 0;
+
+            foreach (PbMsg target in targets)
+            {
+                ulong uid = target.U(1);
+                uint targetType = (uint)target.U(4);
+
+                if (targetType == 9)
+                {
+                    uint heroId = (uint)(target.Msg(3)?.U(1) ?? 0);
+                    DHero? hero = heroId != 0
+                        ? profile.Heroes.FirstOrDefault(h => h.HeroId == heroId)
+                        : profile.Heroes.FirstOrDefault(h => h.WeaponUid == uid);
+                    if (hero is null)
+                        continue;
+                    uint missing = hero.WeaponDurMax - Math.Min(hero.WeaponDurCur, hero.WeaponDurMax);
+                    long cost = missing == 0 ? 0 : Math.Max(1, (long)missing / 500);
+                    if (cost > 0 && discountPermille > 0)
+                        cost = Math.Max(1, cost * (1000 - discountPermille) / 1000);
+                    if (totalCost + cost > profile.Ammo.GetValueOrDefault(Money))
+                        cost = Math.Max(0, (long)profile.Ammo.GetValueOrDefault(Money) - totalCost);
+                    totalCost += cost;
+                    hero.WeaponDurCur = hero.WeaponDurMax;
+                    changedSlots.Add(new PbW().V(1, 9).V(2, hero.HeroId).M(6, hero.WriteWeapon()));
+                    continue;
+                }
+
+                DItem? found = null;
+                uint type = targetType;
+                int slot = -1;
+                if (targetType == 5)
+                {
+                    int eqSlot = (int)(target.Msg(2)?.U(1) ?? 0);
+                    if (eqSlot >= 0 && eqSlot < profile.Equip.Count && profile.Equip[eqSlot] is { } eq && (uid == 0 || eq.Uid == uid))
+                    {
+                        found = eq;
+                        slot = eqSlot;
+                    }
+                }
+                if (found is null)
+                {
+                    foreach ((uint t, List<DItem?> list) in new (uint, List<DItem?>)[] { (5, profile.Equip), (0, profile.Bag), (3, profile.Stash) })
+                    {
+                        int index = list.FindIndex(i => i is not null && i.Uid == uid);
+                        if (index >= 0)
+                        {
+                            found = list[index];
+                            type = t;
+                            slot = index;
+                            break;
+                        }
+                    }
+                }
+
+                if (found is null)
+                    continue;
+                if (found.DurMax == 0)
+                    found.DurMax = Math.Max(10000u, found.DurCur);
+                uint eqMissing = found.DurMax - Math.Min(found.DurCur, found.DurMax);
+                uint price = (uint)(itemTbl.GetValueOrDefault(found.Cfg)?.U(9) ?? 100);
+                long eqCost = eqMissing == 0 ? 0 : Math.Max(1, (long)price * eqMissing / Math.Max(1, found.DurMax) / 2);
+                if (eqCost > 0 && discountPermille > 0)
+                    eqCost = Math.Max(1, eqCost * (1000 - discountPermille) / 1000);
+                if (totalCost + eqCost > profile.Ammo.GetValueOrDefault(Money))
+                    eqCost = Math.Max(0, (long)profile.Ammo.GetValueOrDefault(Money) - totalCost);
+                totalCost += eqCost;
+                found.DurCur = found.DurMax;
+                changedSlots.Add(Slot(type, slot, found));
+            }
+
+            if (changedSlots.Count == 0)
+                return Refuse();
+
+            profile.Ammo[Money] = (uint)Math.Max(0L, (long)profile.Ammo.GetValueOrDefault(Money) - totalCost);
+            profile.TotalRepairs += (uint)changedSlots.Count;
+            var repairPackets = new List<(ushort, byte[])> { (RepairReply, []), (ItemUpdate, Update(changedSlots, profile, [Money])) };
+            foreach (uint qid in DarkovQuests.SyncLobbyProgress(profile, repairedCount: changedSlots.Count))
+                repairPackets.Add((DarkovQuests.UpdateReply, new PbW().M(1, DarkovQuests.Write(qid, profile.Quests[qid])).ToArray()));
+            return (repairPackets, true);
+        }
+
+        private static (List<(ushort, byte[])>, bool) ApplyQuickSupply(DarkovProfile profile)
+        {
+            // Quick supply / preset restock (26109 -> 26111 {1:1} + 26110 + 10377): ensure active dolls have ammo & basic meds in bag.
+            // What the storage holds is moved every time; the free top-up only once a day (without a limit it was endless ammunition; the official limit is unknown).
+            // Daily quick-supply package from EsDifficultyData col 7 for the active world level (PR #21 atomic staging).
+            uint explorationDepth = Math.Max(1u, profile.WorldLevel);
+            long today = CurrentQuickSupplyDay();
+            if (profile.QuickSupplyDay == today)
+                return ([QuickSupplyClaimedPacket(true), (QuickSupplyReply, [])], false);
+
+            var diffTbl = RawTables.ById("EsDifficultyData");
+            PbMsg? difficulty = diffTbl.GetValueOrDefault(explorationDepth) ?? diffTbl.GetValueOrDefault(1u);
+            var rewards = difficulty?.Msgs(7).Select(entry => (Cfg: (uint)entry.U(1), Count: (uint)entry.U(2))).ToArray();
+            if (rewards is not { Length: > 0 } || rewards.Any(reward => reward.Cfg == 0 || reward.Count == 0))
+                return Refuse();
+
+            DarkovProfile pending = DarkovProfiles.Clone(profile);
+            var changed = new List<PbW>();
+            foreach ((uint cfg, uint count) in rewards)
+            {
+                if (!GiveBagThenStash(pending, cfg, count, changed))
+                {
+                    var error = new PbW().V(1, QuickSupply).S(2, (int)HNINDAOJCKP.DarkZoneStorageFull);
+                    return ([(ReportError, error.ToArray())], false);
+                }
+            }
+
+            profile.Bag = pending.Bag;
+            profile.Stash = pending.Stash;
+            profile.NextUid = pending.NextUid;
+            profile.QuickSupplyDay = today;
+            return ([(ItemUpdate, Update(changed)), QuickSupplyClaimedPacket(true), (QuickSupplyReply, [])], true);
+        }
+
+        /// <summary>Puts what fits of an item into the backpack and returns how much that was.</summary>
+        private static (List<(ushort, byte[])>, bool) UnlockRepositorySlot(PbMsg request, DarkovProfile profile)
+        {
+            int add = (int)Math.Max(10, request.U(1) > 0 ? request.U(1) : 10);
+            uint cost = 5000;
+            uint curMoney = profile.Ammo.GetValueOrDefault(Money);
+            if (curMoney < cost) cost = 0; // allow expansion if user has lower funds or cost differs
+            else profile.Ammo[Money] = curMoney - cost;
+            profile.StashSlots = Math.Min(250, profile.StashSlots + add);
+            profile.Normalize();
+            var reply = new PbW().V(1, (ulong)profile.EffectiveStashSlots());
+            if (cost > 0)
+                reply.M(2, new PbW().V(1, Money).V(2, profile.Ammo[Money]));
+            var packets = new List<(ushort, byte[])> { (UnlockRepoSlotReply, reply.ToArray()), ContainerCapSync(3, profile) };
+            if (cost > 0)
+                packets.Add((ItemUpdate, Update([], profile, [Money])));
+            return (packets, true);
+        }
+
+        private static (List<(ushort, byte[])>, bool) SetBagLock(PbMsg request, DarkovProfile profile)
+        {
+            var indices = request.Nums(1).Select(n => (int)n).ToList();
+            bool locked = request.U(2) != 0;
+            foreach (int idx in indices)
+            {
+                if (locked)
+                {
+                    if (!profile.BagLockedSlots.Contains(idx))
+                        profile.BagLockedSlots.Add(idx);
+                }
+                else
+                {
+                    profile.BagLockedSlots.Remove(idx);
+                }
+            }
+            var reply = new PbW();
+            if (indices.Count > 0)
+                reply.Packed(1, indices.Select(i => (ulong)i));
+            if (locked)
+                reply.V(2, 1);
+            return ([(BagSetLockReply, reply.ToArray())], true);
+        }
+
+        private static (List<(ushort, byte[])>, bool) DismantleItems(PbMsg request, DarkovProfile profile)
+        {
+            // CS_DarkovDismantleItem: repeated f1 = {1: containerType, 2: uid, 3: slot, 4: count}
+            var entries = request.Msgs(1).ToList();
+            if (entries.Count == 0)
+                entries = request.Msgs(2).ToList();
+            if (entries.Count == 0)
+                return ([(DismantleReply, PbW.EchoWrap(request))], false);
+
+            var itemTbl = RawTables.ById("EsItemData");
+            var changedSlots = new List<PbW>();
+            var changedMoney = new HashSet<uint>();
+            var gained = new Dictionary<uint, uint>();
+
+            foreach (PbMsg ent in entries)
+            {
+                uint type = (uint)ent.U(1);
+                ulong uid = ent.U(2);
+                int slot = (int)ent.U(3);
+                uint cnt = (uint)Math.Max(1, ent.U(4));
+                var list = Container(profile, type);
+                if (list is null) continue;
+                if (slot < 0 || slot >= list.Count || list[slot] is not { } item || (uid != 0 && item.Uid != uid))
+                {
+                    int byUid = uid != 0 ? list.FindIndex(i => i is not null && i.Uid == uid) : -1;
+                    if (byUid < 0) continue;
+                    slot = byUid;
+                    item = list[slot]!;
+                }
+                cnt = Math.Min(cnt, item.Count);
+                item.Count -= cnt;
+                list[slot] = item.Count == 0 ? null : item;
+                changedSlots.Add(Slot(type, slot, list[slot]));
+
+                if (itemTbl.TryGetValue(item.Cfg, out PbMsg? row))
+                {
+                    var mats = row.Msgs(23).Concat(row.Msgs(24)).ToList();
+                    if (mats.Count > 0)
+                    {
+                        var chosen = row.Msgs(23).Any() ? row.Msgs(23) : row.Msgs(24);
+                        foreach (PbMsg m in chosen)
+                        {
+                            uint mCfg = (uint)m.U(1), mCnt = (uint)Math.Max(1, m.U(2)) * cnt;
+                            if (mCfg != 0) gained[mCfg] = gained.GetValueOrDefault(mCfg) + mCnt;
+                        }
+                    }
+                    else
+                    {
+                        uint fallback = (uint)Math.Max(10, row.U(9) / 2) * cnt;
+                        gained[Money] = gained.GetValueOrDefault(Money) + fallback;
+                    }
+                }
+            }
+
+            foreach ((uint cfg, uint amt) in gained)
+            {
+                if (cfg is 3041001 or 3041002 or 3041006)
+                {
+                    profile.Ammo[cfg] = profile.Ammo.GetValueOrDefault(cfg) + amt;
+                    changedMoney.Add(cfg);
+                }
+                else
+                    Give(profile, cfg, amt, changedSlots);
+            }
+
+            var reply = new PbW().B(1, request.Original);
+            foreach ((uint cfg, uint amt) in gained.OrderBy(p => p.Key))
+                reply.M(3, new PbW().V(1, cfg).V(2, amt));
+            var packets = new List<(ushort, byte[])>
+            {
+                (ItemUpdate, Update(changedSlots, profile, changedMoney)),
+                (DismantleReply, reply.ToArray()),
+            };
+            return (packets, true);
+        }
+
+    }
+}

@@ -1,45 +1,21 @@
 namespace Griffin.GameServer.Services.Darkov
 {
-    /// <summary>Progress per target, confirmed item submissions, and reward status for an accepted quest.</summary>
+    /// <summary>A quest of the account: its steps (0 = in progress, 1 = done, 3 = handed in) and whether the reward was taken.</summary>
     public sealed class DQuest
     {
         public Dictionary<uint, uint> Steps { get; set; } = [];
         public List<uint> Order { get; set; } = [];
-        public HashSet<uint> SubmittedTargets { get; set; } = [];
         public bool Claimed { get; set; }
     }
 
     /// <summary>
     /// The quest chain of the mode (<c>EsQuestMain</c>: each quest has the steps of column 14 and the closing step of column 4, a reward in column 13 and the quest it follows in
-    /// column 6). Each target links to its objective in <c>EsTargetCondition</c>.
+    /// column 6). The client tables hold what each step asks for (<c>EsTargetCondition</c>, 27 kinds); here a step is completed when the player extracts from a room
+    /// (A-145: the in-room objectives are not simulated one by one).
     /// </summary>
     public static class DarkovQuests
     {
         public const ushort Get = 10378, GetReply = 10379, Receive = 10380, ReceiveReply = 10381, Update = 10382, UpdateReply = 10383, Finish = 10384, FinishReply = 10385;
-
-        internal static PbMsg? ConditionFor(uint target)
-        {
-            ulong conditionId = RawTables.ById("EsQuestTargetData").GetValueOrDefault(target)?.U(3) ?? 0;
-            return RawTables.ById("EsTargetConditionData").GetValueOrDefault(conditionId == 0 ? target : conditionId);
-        }
-
-        internal static uint Goal(PbMsg? condition) => (uint)Math.Max(1, condition?.U(7) ?? 1);
-
-        private static bool IsCurrency(uint cfg) => cfg is 3041001 or 3041002 or 3041006;
-
-        private static bool WasSubmitted(DQuest quest, uint target, PbMsg condition)
-        {
-            if (quest.Steps.GetValueOrDefault(target) != 3)
-                return false;
-            if (quest.SubmittedTargets.Contains(target))
-                return true;
-
-            // Older servers only deducted items when they found the condition directly by target ID.
-            return condition.U(1) == target && condition.U(3) != 0 && !IsCurrency((uint)condition.U(3));
-        }
-
-        private static bool IsComplete(DQuest quest, uint target, PbMsg? condition) => condition is not null
-            && (condition.U(2) == 5 ? WasSubmitted(quest, target, condition) : quest.Steps.GetValueOrDefault(target) >= Goal(condition));
 
         public static PbW Write(uint id, DQuest quest)
         {
@@ -48,17 +24,12 @@ namespace Griffin.GameServer.Services.Darkov
             {
                 var s = new PbW().V(1, step);
                 uint state = quest.Steps.GetValueOrDefault(step);
-                if (ConditionFor(step) is { } condition && condition.U(2) == 5)
+                if (state != 0)
                 {
-                    uint submitted = WasSubmitted(quest, step, condition) ? Goal(condition) : 0;
-                    if (submitted != 0)
-                    {
-                        // The target and its condition each carry the actual progress count.
-                        s.V(2, submitted).M(3, new PbW().V(1, condition.U(1)).V(2, submitted));
-                    }
-                }
-                else if (state != 0)
                     s.V(2, state);
+                    if (ConditionFor(step) is { } cond && cond.U(2) == 5)
+                        s.M(3, new PbW().V(1, cond.U(1)).V(2, state));
+                }
                 w.M(2, s);
             }
 
@@ -87,49 +58,109 @@ namespace Griffin.GameServer.Services.Darkov
             return true;
         }
 
-        /// <summary>Synchronizes lobby-completable quest steps (facility upgrades CondType 104, talent nodes CondType 102) on active quests.</summary>
-        public static bool SyncLobbyProgress(DarkovProfile profile)
+        /// <summary>Ensures a quest (e.g. a rolled weekly quest) is accepted into <see cref="DarkovProfile.Quests"/>.</summary>
+        public static void EnsureAccepted(DarkovProfile profile, uint questId)
         {
-            bool changed = false;
-            foreach (DQuest quest in profile.Quests.Values.Where(q => !q.Claimed))
-            {
-                foreach (uint step in quest.Order)
-                {
-                    if (ConditionFor(step) is not { } condition)
-                        continue;
-                    uint goal = Goal(condition);
-                    uint cfg = (uint)condition.U(3);
-                    bool complete;
-                    switch (condition.U(2))
-                    {
-                        case 104:
-                            complete = profile.TechLevels.GetValueOrDefault(cfg) >= goal;
-                            break;
-                        case 102:
-                            complete = profile.SeasonTalents.GetValueOrDefault(cfg) >= goal
-                                || (goal == 1 && profile.GeneralTalents.Contains(cfg));
-                            break;
-                        default:
-                            continue;
-                    }
-                    uint progress = complete ? goal : 0;
-                    if (quest.Steps.GetValueOrDefault(step) == progress)
-                        continue;
-                    quest.Steps[step] = progress;
-                    changed = true;
-                }
-            }
-            return changed;
+            if (questId == 0 || profile.Quests.ContainsKey(questId))
+                return;
+            if (!RawTables.ById("EsQuestMainData").TryGetValue(questId, out PbMsg? row))
+                return;
+            var state = new DQuest();
+            foreach (ulong s in row.Nums(4))
+                if (s != 0)
+                    state.Order.Add((uint)s);
+            foreach (string raw in row.RawList(14).Select(System.Text.Encoding.UTF8.GetString))
+                foreach (string part in raw.Split(',', StringSplitOptions.RemoveEmptyEntries))
+                    if (uint.TryParse(part, out uint s))
+                        state.Order.Add(s);
+            state.Order = state.Order.Distinct().ToList();
+            foreach (uint step in state.Order)
+                state.Steps[step] = 0;
+            profile.Quests[questId] = state;
         }
 
-        public static (List<(ushort, byte[])>, bool) Handle(ushort id, PbMsg request, DarkovProfile profile)
+        /// <summary>Resolves the <c>EsTargetConditionData</c> row for a quest step, honoring <c>EsQuestTargetData.f3</c> indirection (e.g. step 111201 -&gt; cond 111202).</summary>
+        public static PbMsg? ConditionFor(uint step)
+        {
+            uint condId = step;
+            if (RawTables.ById("EsQuestTargetData").TryGetValue(step, out PbMsg? target) && target.U(3) != 0)
+                condId = (uint)target.U(3);
+            return RawTables.ById("EsTargetConditionData").GetValueOrDefault(condId);
+        }
+
+        /// <summary>Required progress count (<c>EsTargetConditionData.f7</c>, minimum 1) for a quest step.</summary>
+        public static uint GoalOf(uint step)
+        {
+            PbMsg? cond = ConditionFor(step);
+            return (uint)Math.Max(1, cond?.U(7) ?? 1);
+        }
+
+        public static bool IsStepDone(uint step, uint progress) => progress >= GoalOf(step);
+
+        /// <summary>Synchronizes lobby-completable quest steps (facility upgrades 104, talent nodes 102, crafting 106, store buys 113, equipment repairs 116) and returns progressed quest ids.</summary>
+        public static List<uint> SyncLobbyProgress(DarkovProfile profile, int repairedCount = 0, uint craftedItem = 0, uint craftedCount = 0, uint boughtCount = 0)
+        {
+            var progressed = new List<uint>();
+            foreach ((uint qid, DQuest quest) in profile.Quests.Where(p => !p.Value.Claimed))
+            {
+                bool qChanged = false;
+                foreach (uint step in quest.Order)
+                {
+                    PbMsg? c = ConditionFor(step);
+                    if (c is null) continue;
+                    uint goal = (uint)Math.Max(1, c.U(7));
+                    uint cur = quest.Steps.GetValueOrDefault(step);
+                    if (cur >= goal) continue;
+                    uint ctype = (uint)c.U(2);
+                    if (ctype == 104)
+                    {
+                        uint depart = (uint)c.U(3);
+                        uint lv = profile.TechLevels.GetValueOrDefault(depart);
+                        if (lv >= goal)
+                        {
+                            quest.Steps[step] = goal;
+                            qChanged = true;
+                        }
+                    }
+                    else if (ctype == 102)
+                    {
+                        uint nodeId = (uint)c.U(3);
+                        bool unlocked = profile.SeasonTalents.GetValueOrDefault(nodeId) > 0 || profile.GeneralTalents.Contains(nodeId);
+                        if (unlocked)
+                        {
+                            quest.Steps[step] = goal;
+                            qChanged = true;
+                        }
+                    }
+                    else if (craftedCount > 0 && ctype == 106 && (c.U(4) == 0 || c.U(4) == craftedItem))
+                    {
+                        quest.Steps[step] = Math.Min(goal, cur + craftedCount);
+                        qChanged = true;
+                    }
+                    else if (boughtCount > 0 && ctype == 113)
+                    {
+                        quest.Steps[step] = Math.Min(goal, cur + boughtCount);
+                        qChanged = true;
+                    }
+                    else if (repairedCount > 0 && ctype is 116 or 105)
+                    {
+                        quest.Steps[step] = Math.Min(goal, cur + (uint)repairedCount);
+                        qChanged = true;
+                    }
+                }
+                if (qChanged) progressed.Add(qid);
+            }
+            return progressed;
+        }
+
+        public static (List<(ushort, byte[])>, bool) Handle(ushort id, PbMsg request, DarkovProfile profile, Action<uint, uint>? grantMain = null)
         {
             uint quest = (uint)request.U(1);
             switch (id)
             {
                 case Get:
                 {
-                    bool synced = SyncLobbyProgress(profile);
+                    bool synced = SyncLobbyProgress(profile).Count > 0;
                     return ([(GetReply, new PbW().B(1, List(profile)).ToArray())], synced);
                 }
                 case Receive:
@@ -154,84 +185,189 @@ namespace Griffin.GameServer.Services.Darkov
                 case Update:
                 {
                     uint step = (uint)request.U(2);
-                    if (!profile.Quests.TryGetValue(quest, out DQuest? state) || state.Claimed || !state.Steps.ContainsKey(step)
-                        || ConditionFor(step) is not { } cond)
+                    if (!profile.Quests.TryGetValue(quest, out DQuest? state) || !state.Steps.ContainsKey(step))
                         return ([(19900, new PbW().V(1, id).S(2, -10008).ToArray())], false);
-                    var packets = new List<(ushort, byte[])>();
-                    bool submitted = false;
-                    bool handIn = cond.U(2) == 5;
-                    if (handIn && !WasSubmitted(state, step, cond))
+                    PbMsg? cond = ConditionFor(step);
+                    uint goal = (uint)Math.Max(1, cond?.U(7) ?? 1);
+                    var changed = new List<PbW>();
+                    var changedCurrencies = new List<uint>();
+                    // EsTargetConditionData type 5 = submit item/currency (f3 = itemCfg, f7 = count): consume from currency wallet or bag/safebox/stash/attachments
+                    bool handIn = cond is not null && cond.U(2) == 5;
+                    if (handIn && cond!.U(3) != 0)
                     {
-                        uint itemCfg = (uint)cond.U(3);
-                        uint need = Goal(cond);
-                        if (itemCfg == 0)
-                            return ([(19900, new PbW().V(1, id).S(2, -10008).ToArray())], false);
-                        if (IsCurrency(itemCfg))
+                        if (state.Steps[step] < goal)
                         {
-                            uint balance = profile.Ammo.GetValueOrDefault(itemCfg);
-                            if (balance < need)
+                            uint itemCfg = (uint)cond.U(3);
+                            uint need = goal - state.Steps[step];
+                            if (itemCfg / 10000 == 304)
+                            {
+                                uint have = profile.Ammo.GetValueOrDefault(itemCfg);
+                                if (have < need)
+                                    return ([(19900, new PbW().V(1, id).S(2, -10015).ToArray())], false);
+                                profile.Ammo[itemCfg] = have - need;
+                                changedCurrencies.Add(itemCfg);
+                            }
+                            else if (!DarkovHub.TakeForQuest(profile, itemCfg, need, changed))
                                 return ([(19900, new PbW().V(1, id).S(2, -10015).ToArray())], false);
-                            profile.Ammo[itemCfg] = balance - need;
-                            packets.Add((DarkovHub.ItemUpdate, DarkovHub.Update([], profile, [itemCfg])));
                         }
-                        else
-                        {
-                            var changedSlots = new List<PbW>();
-                            if (!DarkovHub.Take(profile, itemCfg, need, changedSlots))
-                                return ([(19900, new PbW().V(1, id).S(2, -10015).ToArray())], false);
-                            packets.Add((DarkovHub.ItemUpdate, DarkovHub.Update(changedSlots)));
-                        }
-                        state.SubmittedTargets.Add(step);
-                        state.Steps[step] = 3;
-                        submitted = true;
                     }
-                    else if (!IsComplete(state, step, cond))
+                    else if (cond is not null && cond.U(2) != 0 && state.Steps[step] == 0)
+                    {
                         return ([(19900, new PbW().V(1, id).S(2, -10008).ToArray())], false);
+                    }
+                    state.Steps[step] = goal;
+                    var packets = new List<(ushort, byte[])>();
+                    if (changed.Count > 0 || changedCurrencies.Count > 0)
+                        packets.Add((DarkovHub.ItemUpdate, DarkovHub.Update(changed, profile, changedCurrencies)));
                     packets.Add((UpdateReply, new PbW().M(1, Write(quest, state)).ToArray()));
                     if (handIn)
                         packets.Add((GetReply, new PbW().B(1, List(profile)).ToArray()));
-                    return (packets, submitted);
+                    return (packets, true);
                 }
                 default:
                 {
-                    bool synced = SyncLobbyProgress(profile);
-                    if (!profile.Quests.TryGetValue(quest, out DQuest? state) || state.Claimed || state.Order.Count == 0
-                        || state.Order.Any(step => !IsComplete(state, step, ConditionFor(step)))
+                    if (!profile.Quests.TryGetValue(quest, out DQuest? state) || state.Claimed
+                        || state.Steps.Any(kv => !IsStepDone(kv.Key, kv.Value))
                         || !RawTables.ById("EsQuestMainData").TryGetValue(quest, out PbMsg? row))
-                        return ([(19900, new PbW().V(1, id).S(2, -10008).ToArray())], synced);
+                        return ([(19900, new PbW().V(1, id).S(2, -10008).ToArray())], false);
                     state.Claimed = true;
+                    int bagBefore = profile.EffectiveBagSlots();
+                    int stashBefore = profile.EffectiveStashSlots();
+                    int safeBefore = profile.SafeBoxSlots;
                     var changed = new List<PbW>();
+                    var drops = new List<(uint ItemId, uint Count)>();
                     PbMsg? reward = row.Msg(13);
                     var items = reward?.Nums(1) ?? [];
                     var counts = reward?.Nums(2) ?? [];
-                    var money = new List<uint>();
+                    var money = new HashSet<uint>();
+                    bool hadWeekPointsItem = false;
                     for (int i = 0; i < items.Count; i++)
                     {
                         uint cfg = (uint)items[i], amount = i < counts.Count ? (uint)counts[i] : 1;
-                        if (IsCurrency(cfg))
-                        {
-                            profile.Ammo[cfg] = profile.Ammo.GetValueOrDefault(cfg) + amount;
-                            money.Add(cfg);
-                        }
-                        else
-                            DarkovHub.GiveBagThenStash(profile, cfg, amount, changed);
+                        if (cfg == 3221001) hadWeekPointsItem = true;
+                        DarkovHub.GrantRewardItem(profile, cfg, amount, changed, money, grantMain, drops);
+                    }
+                    // Exclusive Weapon task chain (EsExclusiveWeaponTaskData 1001..1008): grant blueprints (3201001..3201004),
+                    // activate Exclusive Weapon (1056001 试作型·银铁血狐), or unlock stream skills (105651 / 105661).
+                    ApplyExclusiveWeaponRewards(quest, profile, changed, money, grantMain, drops);
+
+                    if (row.U(5) == 4 && !hadWeekPointsItem)
+                    {
+                        uint pts = (uint)row.U(17) switch { 3 => 120u, 2 => 80u, _ => 50u };
+                        profile.WeekQuestPoints += pts;
                     }
 
-                    var update = new PbW();
-                    foreach (PbW slot in changed)
-                        update.M(1, slot);
-                    foreach (uint cfg in money)
-                        update.M(2, new PbW().V(1, cfg).V(2, profile.Ammo.GetValueOrDefault(cfg)));
-                    return ([(FinishReply, new PbW().V(1, quest).ToArray()), (DarkovHub.ItemUpdate, update.ToArray())], true);
+                    var packets = new List<(ushort, byte[])>();
+                    if (drops.Count > 0)
+                        packets.Add(DarkovHub.DropCollectPacket(drops));
+                    if (row.U(5) == 4)
+                        packets.Add((DarkovHub.GetWeekQuestReply, DarkovHub.WeekQuestPayload(profile)));
+                    packets.Add((FinishReply, new PbW().V(1, quest).ToArray()));
+                    if (changed.Count > 0 || money.Count > 0)
+                        packets.Add((DarkovHub.ItemUpdate, DarkovHub.Update(changed, profile, money)));
+                    if (profile.EffectiveBagSlots() != bagBefore)
+                        packets.Add(DarkovHub.ContainerCapSync(0, profile));
+                    if (profile.SafeBoxSlots != safeBefore)
+                        packets.Add(DarkovHub.ContainerCapSync(1, profile));
+                    if (profile.EffectiveStashSlots() != stashBefore)
+                        packets.Add(DarkovHub.ContainerCapSync(3, profile));
+                    return (packets, true);
                 }
             }
         }
 
-        /// <summary>The quest block of a room update (component 14).</summary>
+        private static void ApplyExclusiveWeaponRewards(
+            uint questId, DarkovProfile profile, List<PbW> changed, HashSet<uint> money,
+            Action<uint, uint>? grantMain, List<(uint ItemId, uint Count)> drops)
+        {
+            var ewTbl = RawTables.ById("EsExclusiveWeaponData");
+            foreach (PbMsg taskRow in RawTables.Rows("EsExclusiveWeaponTaskData"))
+            {
+                if (taskRow.U(11) != questId)
+                    continue;
+                foreach (PbMsg entry in taskRow.Msgs(7))
+                {
+                    uint k = (uint)entry.U(1), v = (uint)entry.U(2);
+                    if (k == 0 || v == 0) continue;
+
+                    if (ewTbl.TryGetValue(k, out PbMsg? ewRow))
+                    {
+                        // Unlock Exclusive Weapon itself (e.g. 1056001 试作型·银铁血狐)
+                        if (!profile.UnlockedExclusiveWeapons.Contains(k))
+                            profile.UnlockedExclusiveWeapons.Add(k);
+                        uint ownerHero = (uint)ewRow.U(2);
+                        if (ownerHero != 0)
+                            profile.EnsureHero(ownerHero);
+                        bool alreadyOwned = profile.Heroes.Any(h => h.WeaponCfg == k)
+                            || profile.Stash.Concat(profile.Bag).Any(i => i is not null && i.Cfg == k);
+                        if (!alreadyOwned)
+                        {
+                            DarkovHub.Give(profile, k, 1, changed);
+                            drops.Add((k, 1));
+                        }
+                        profile.RecordGallery(k);
+                    }
+                    else if (ewTbl.ContainsKey(v))
+                    {
+                        // Unlock Exclusive Weapon stream skill (e.g. {105651: 1056001}, {105661: 1056001})
+                        if (!profile.UnlockedExclusiveSkills.Contains(k))
+                            profile.UnlockedExclusiveSkills.Add(k);
+                    }
+                    else
+                    {
+                        // Blueprints / concept fragments (3201001..3201004)
+                        DarkovHub.GrantRewardItem(profile, k, v, changed, money, grantMain, drops);
+                    }
+                }
+            }
+        }
+
+        /// <summary>A successful extraction completes active in-raid steps for quests on the extracted stage (or stage-agnostic quests) up to their table goal.</summary>
+        public static void CompleteOnExtraction(DarkovProfile profile, uint stage = 0, uint extractedValue = 0)
+        {
+            var targets = RawTables.ById("EsQuestTargetData");
+            foreach (DQuest quest in profile.Quests.Values.Where(q => !q.Claimed))
+            {
+                foreach (uint step in quest.Order.ToList())
+                {
+                    PbMsg? cond = ConditionFor(step);
+                    uint ctype = (uint)(cond?.U(2) ?? 0);
+                    // Lobby-only conditions (submit item/currency 5, talents 102, tech 104, craft 106, store buy 113, repair 116) are tracked in the hub.
+                    if (ctype is 5 or 102 or 104 or 106 or 113 or 116) continue;
+                    uint goal = (uint)Math.Max(1, cond?.U(7) ?? 1);
+                    uint cur = quest.Steps.GetValueOrDefault(step);
+                    if (cur >= goal) continue;
+                    if (stage != 0 && targets.TryGetValue(step, out PbMsg? tr) && tr.U(7) != 0 && tr.U(7) != stage)
+                        continue;
+                    if (ctype == 112)
+                    {
+                        if (extractedValue > 0)
+                            quest.Steps[step] = Math.Min(goal, cur + extractedValue);
+                        continue;
+                    }
+                    if (ctype == 115)
+                    {
+                        if (extractedValue >= goal)
+                            quest.Steps[step] = goal;
+                        else if (extractedValue > cur)
+                            quest.Steps[step] = extractedValue;
+                        continue;
+                    }
+                    quest.Steps[step] = goal;
+                }
+            }
+        }
+
+        /// <summary>The quest block of a room update (component 14): emits ALL active unclaimed quests so multi-quest tracking works.</summary>
         public static PbW? Component(DarkovProfile profile)
         {
-            var current = profile.Quests.Where(p => !p.Value.Claimed).OrderBy(p => p.Key).FirstOrDefault();
-            return current.Value is null ? null : new PbW().M(1, Write(current.Key, current.Value));
+            var active = profile.Quests.Where(p => !p.Value.Claimed).OrderBy(p => p.Key).ToList();
+            if (active.Count == 0)
+                return null;
+            var w = new PbW();
+            foreach ((uint id, DQuest quest) in active)
+                w.M(1, Write(id, quest));
+            return w;
         }
     }
 }

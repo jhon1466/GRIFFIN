@@ -94,6 +94,25 @@ namespace Griffin.GameServer.Handlers
             connection.SendAutoEncrypted(messages.ToArray());
         }
 
+        public override void HandleRougeChooseChip(CS_RougeChooseChip request, Connection connection)
+        {
+            if (connection.Account is null)
+                return;
+
+            var messages = new List<Google.Protobuf.IMessage>();
+            if (rouge.PackOp(connection.Account.Uid, request.PlanId, CS_RougePackOp.Types.AAOPFMBDJHO.OpTypePick, CS_RougePackOp.Types.JAJGPMKINOD.OpTargetChip, request.ODMEICDCEDP, messages) is { } error)
+            {
+                connection.RefuseRouge(MsgId.MsgCsRougeChooseChip, error);
+                return;
+            }
+
+            var packOp = messages.OfType<SC_RougePackOp>().FirstOrDefault();
+            if (packOp is not null)
+                messages.Remove(packOp);
+            messages.Insert(0, new SC_RougeChooseChip { IELOGFIINGN = packOp?.IELOGFIINGN, PlanId = request.PlanId });
+            connection.SendAutoEncrypted(messages.ToArray());
+        }
+
         public override void HandleRougeTakeGradeReward(CS_RougeTakeGradeReward request, Connection connection)
         {
             if (connection.Account is null)

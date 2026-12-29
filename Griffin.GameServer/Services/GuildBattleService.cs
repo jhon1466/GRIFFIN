@@ -186,7 +186,11 @@ namespace Griffin.GameServer.Services
                 {
                     granted.Add((item, (int)count));
                     if (item == 800001)
+                    {
                         guilds.AddExp(guild, count);
+                        if (guild.Members.TryGetValue(uid, out Member? m))
+                            m.Reputation += count;
+                    }
                 }
                 return (true, true);
             });
@@ -230,7 +234,11 @@ namespace Griffin.GameServer.Services
                         {
                             granted.Add((ids[i], (int)counts[i]));
                             if (ids[i] == 800001)
+                            {
                                 guilds.AddExp(guild, counts[i]);
+                                if (guild.Members.TryGetValue(uid, out Member? m))
+                                    m.Reputation += counts[i];
+                            }
                         }
                     }
                 }

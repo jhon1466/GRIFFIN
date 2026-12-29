@@ -59,11 +59,22 @@ namespace Griffin.GameServer.Services
             {
                 IBattlepassService? pass = itemId is BattlepassService.ExpItem or BattlepassService.LevelItem ? services.GetService(typeof(IBattlepassService)) as IBattlepassService : null;
                 uint passLevel = pass?.CurrentLevel(accountUid) ?? 0;
+                Services.Darkov.IDarkovSeasonService? dkSeason = itemId is Services.Darkov.DarkovSeasonService.ExpItem
+                    or Services.Darkov.DarkovSeasonService.LevelItem
+                    or Services.Darkov.DarkovSeasonService.ExtraExpItem
+                    ? services.GetService(typeof(Services.Darkov.IDarkovSeasonService)) as Services.Darkov.IDarkovSeasonService
+                    : null;
+                uint dkLevel = dkSeason?.CurrentLevel(accountUid) ?? 1;
                 GrantResult result = GrantCore(accountUid, itemId, count, messages);
                 if (result.Granted)
+                {
                     pass?.AddLevelUp(accountUid, passLevel, messages);
+                    dkSeason?.OnExpOrLevelGranted(accountUid, dkLevel);
+                }
                 if (result.Granted && itemId is BattlepassService.PassItem68 or BattlepassService.PassItem128 or BattlepassService.RestartPassItem68)
                     (services.GetService(typeof(IBattlepassService)) as IBattlepassService)?.Upgrade(accountUid, itemId, messages);
+                if (result.Granted && itemId is Services.Darkov.DarkovSeasonService.PassItemBase or Services.Darkov.DarkovSeasonService.PassItemAdv)
+                    (services.GetService(typeof(Services.Darkov.IDarkovSeasonService)) as Services.Darkov.IDarkovSeasonService)?.Upgrade(accountUid, itemId, messages);
                 if (result.Granted && RewardDrops.depth == 1)
                     RewardDrops.current?.Add((itemId, count));
                 return result;

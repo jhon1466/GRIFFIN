@@ -49,18 +49,29 @@ namespace Griffin.GameServer.Services.Darkov
         }
     }
 
-    /// <summary>What the account has done on a stage: first entered, extractions, bosses beaten, exploration counters, and one-time collectibles/POIs.</summary>
+    /// <summary>What the account has done on a stage: first entered, extractions, exploration counters (EsExplorationEnumData 1..9), and permanent world states (repaired bridges, permanent doors, green balls).</summary>
     public sealed class DExplore
     {
         public long Since { get; set; }
         public uint Extractions { get; set; }
+        /// <summary><c>EsExplorationEnumData</c> 1: 高级物资点 (密藏箱/配件箱/装备箱).</summary>
+        public uint Supplies { get; set; }
+        /// <summary><c>EsExplorationEnumData</c> 7: 头目 (Boss).</summary>
         public uint Bosses { get; set; }
+        /// <summary><c>EsExplorationEnumData</c> 2: 迁移点.</summary>
         public uint Teleports { get; set; }
+        /// <summary><c>EsExplorationEnumData</c> 3/6: 挑战/谜题.</summary>
         public uint Puzzles { get; set; }
+        /// <summary><c>EsExplorationEnumData</c> 4: 据点.</summary>
         public uint Strongholds { get; set; }
+        /// <summary><c>EsExplorationEnumData</c> 5: 区域事务.</summary>
+        public uint SideQuests { get; set; }
+        /// <summary><c>EsExplorationEnumData</c> 9: 走失格琳球.</summary>
         public uint GreenBalls { get; set; }
         public uint Flags { get; set; }
         public List<uint> CollectedIobjs { get; set; } = [];
+        /// <summary>Permanent cross-raid interactive object states on this stage (object cfg -> settled state, e.g. repaired bridges 209, unlocked permanent doors 298/308/315, green balls 614).</summary>
+        public Dictionary<uint, uint> PersistentIobjStates { get; set; } = [];
         public List<ulong> CompletedPois { get; set; } = [];
     }
 
@@ -73,13 +84,17 @@ namespace Griffin.GameServer.Services.Darkov
         public Dictionary<uint, uint> Materials { get; set; } = [];
     }
 
-    /// <summary>One owned doll in Darkov mode: its weapon, weapon level, durability, loaded magazine and hero experience.</summary>
+    /// <summary>One owned doll in Darkov mode: its weapon, weapon level, star, skill, skin, costume, durability, loaded magazine and hero experience.</summary>
     public sealed class DHero
     {
         public uint HeroId { get; set; }
         public ulong WeaponUid { get; set; }
         public uint WeaponCfg { get; set; }
         public uint WeaponLevel { get; set; } = 1;
+        public uint WeaponStar { get; set; }
+        public uint SelectedSkill { get; set; }
+        public uint WeaponSkin { get; set; }
+        public uint Costume { get; set; }
         public uint WeaponDurCur { get; set; } = 45000;
         public uint WeaponDurMax { get; set; } = 45000;
         public DItem? Magazine { get; set; }
@@ -90,15 +105,23 @@ namespace Griffin.GameServer.Services.Darkov
         public DHero Clone() => new()
         {
             HeroId = HeroId, WeaponUid = WeaponUid, WeaponCfg = WeaponCfg, WeaponLevel = WeaponLevel,
+            WeaponStar = WeaponStar, SelectedSkill = SelectedSkill, WeaponSkin = WeaponSkin, Costume = Costume,
             WeaponDurCur = WeaponDurCur, WeaponDurMax = WeaponDurMax,
             Magazine = Magazine?.Clone(),
             Attachments = Attachments.Select(a => a?.Clone()).ToList(),
             AmmoCfg = AmmoCfg, Exp = Exp,
         };
 
-        public PbW WriteWeapon() => new PbW()
-            .V(1, WeaponUid).V(2, WeaponCfg).V(3, 1)
-            .M(12, new PbW().V(1, WeaponDurCur).V(2, WeaponDurMax).V(3, Math.Max(1u, WeaponLevel)).M(6, new PbW()).M(6, new PbW()));
+        public PbW WriteWeapon()
+        {
+            var meta = new PbW().V(1, WeaponDurCur).V(2, WeaponDurMax).V(3, Math.Max(1u, WeaponLevel));
+            if (WeaponStar > 0)
+                meta.V(4, WeaponStar);
+            meta.M(6, new PbW()).M(6, new PbW());
+            if (SelectedSkill > 0)
+                meta.V(7, SelectedSkill);
+            return new PbW().V(1, WeaponUid).V(2, WeaponCfg).V(3, 1).M(12, meta);
+        }
     }
 
     /// <summary>
@@ -107,27 +130,58 @@ namespace Griffin.GameServer.Services.Darkov
     /// </summary>
     public sealed class DarkovProfile
     {
-        public const int StashSlots = 50;
+        public const int BaseStashSlots = 50;
+        public const int BaseBagSlots = 20;
+        public const int AttachmentStorageSlots = 200;
 
         public uint Hero { get; set; } = 1009;
         public uint Level { get; set; } = 1;
         public uint Exp { get; set; }
         public ulong NextUid { get; set; } = 1877919000000000000;
+        public int StashSlots { get; set; } = BaseStashSlots;
+        /// <summary>Permanent backpack slot bonuses from <c>33800001</c> (背包扩容模块).</summary>
+        public int ExtraBagSlots { get; set; }
+        public int SafeBoxSlots { get; set; } = 1;
         public List<DItem?> Stash { get; set; } = [];
         public List<DItem?> Bag { get; set; } = [];
+        /// <summary>Safe-box / lock-bag (<c>PlayerLockBag = 1</c>): preserved on death in raid.</summary>
+        public List<DItem?> SafeBox { get; set; } = [];
+        /// <summary>Attachment storage (<c>PlayerAttachmentStorage = 11</c>, 200 slots in <c>26001.f2.f3</c>).</summary>
+        public List<DItem?> AttachmentStorage { get; set; } = [];
         public List<DItem?> Equip { get; set; } = [null, null, null, null];
         public uint[] QuickSlots { get; set; } = new uint[6];
         public Dictionary<uint, uint> Ammo { get; set; } = [];
+        /// <summary>Locked slot indices in backpack/stash (<c>CS_DarkovBagSetLock</c> 26044).</summary>
+        public List<int> BagLockedSlots { get; set; } = [];
+        public List<int> StashLockedSlots { get; set; } = [];
+        /// <summary>Discovered item configuration ids for the item gallery (<c>26058/26059</c>).</summary>
+        public List<uint> GalleryItems { get; set; } = [];
         public List<uint> UnlockedStages { get; set; } = [1000, 1001, 1002, 1101, 2001, 2002, 2003, 2004, 2005, 2006, 2007, 2008, 2009, 2010, 2011, 2012, 2013, 2014, 2015, 2016, 2017, 2018, 8101, 9002, 9963, 9964];
         /// <summary>Goods bought today in the store (EsGoods id -> times).</summary>
         public Dictionary<uint, uint> Bought { get; set; } = [];
         public long BoughtDay { get; set; }
         /// <summary>Exploration of each stage the account has entered.</summary>
         public Dictionary<uint, DExplore> Stages { get; set; } = [];
+        /// <summary>Claimed stage exploration milestone rewards (<c>26056/26057</c>: stageId -> rewardIds).</summary>
+        public Dictionary<uint, List<uint>> ClaimedExplorationRewards { get; set; } = [];
+        /// <summary>Claimed training stage/chapter rewards (<c>26088/26089</c>).</summary>
+        public List<uint> ClaimedTrainRewards { get; set; } = [];
+        /// <summary>Weekly quest progress, active weekly quest tiers (1..3 -> questIds), reset timestamp &amp; claimed milestone points (<c>26074..26079</c>).</summary>
+        public uint WeekQuestPoints { get; set; }
+        public List<uint> ClaimedWeekPointRewards { get; set; } = [];
+        public uint WeekQuestRefreshCount { get; set; }
+        public long WeekQuestResetAt { get; set; }
+        public Dictionary<uint, List<uint>> WeekQuestGroups { get; set; } = [];
         public List<DCraft?> Crafts { get; set; } = [null, null, null];
         public Dictionary<uint, DQuest> Quests { get; set; } = [];
         public Dictionary<string, uint> Settings { get; set; } = [];
+        /// <summary>Darkov settings per platform (<c>CS_DarkovSetSetting</c> 26086: platform -> (settingId -> base64 raw value bytes)).</summary>
+        public Dictionary<uint, Dictionary<uint, string>> SettingGroups { get; set; } = [];
+        /// <summary>Mobile custom HUD/keybind layouts (<c>CS_DarkovSetSettingOptionLayouts</c> 26112: optionId (24=two-finger, 25=multi-finger) -> base64 raw layout map bytes).</summary>
+        public Dictionary<uint, string> OptionLayouts { get; set; } = [];
         public uint CurrentPoi { get; set; } = 10010001;
+        public uint WorldLevel { get; set; } = 1;
+        public uint KillEffect { get; set; } = 3230000;
         public uint HeroHp { get; set; } = 45000;
         public List<DHero> Heroes { get; set; } = [];
         public uint[] Formation { get; set; } = [1009, 0, 0];
@@ -139,13 +193,117 @@ namespace Griffin.GameServer.Services.Darkov
         public List<uint> GeneralTalents { get; set; } = [];
         /// <summary>Claimed Darkov account level-up rewards (<c>EsLevelData</c> ids via 26028/26029).</summary>
         public List<uint> ClaimedLevelRewards { get; set; } = [];
-        /// <summary>Last defeat/death stage &amp; coordinates for corpse recovery marker (<c>26001.f12</c>).</summary>
+        /// <summary>Last defeat/death stage, dropped loot snapshot &amp; coordinates for corpse recovery (<c>26001.f12</c>).</summary>
         public uint LastDeathStage { get; set; }
         public long[]? LastDeathPos { get; set; }
+        public List<DItem?> LastDeathLoot { get; set; } = [];
         /// <summary>Day (days since 1970, changing at 05:00 UTC like the store) on which the free part of the quick supply was last given.</summary>
         public long QuickSupplyDay { get; set; }
+        /// <summary>Season-long statistics tracked for <c>EsSeasonTaskData</c> (56 tasks in 荒途札记).</summary>
+        public uint TotalExtractedValue { get; set; }
+        public uint TotalContainersOpened { get; set; }
+        public uint TotalRepairs { get; set; }
+        public uint TotalCrafts { get; set; }
+        public uint TotalMedicalCrafts { get; set; }
+        public uint TotalStoreBuys { get; set; }
+        public uint ModsLootedR2 { get; set; }
+        public uint ModsLootedR3 { get; set; }
+        public uint ModsLootedR4 { get; set; }
+        public uint ModsLootedR5 { get; set; }
+        public Dictionary<uint, uint> HeroDepthKills { get; set; } = [];
+        public uint Depth5SheepLizardKills { get; set; }
+        /// <summary>Unlocked Exclusive Weapons (e.g. 1056001 试作型·银铁血狐) and their unlocked stream skills (105651/105661).</summary>
+        public List<uint> UnlockedExclusiveWeapons { get; set; } = [];
+        public List<uint> UnlockedExclusiveSkills { get; set; } = [];
+
+        /// <summary>Computes the current Darkov account level (<c>EsLevelData</c> Lv.1..50) from <see cref="Exp"/>.</summary>
+        public uint AccountLevel()
+        {
+            uint lv = 1;
+            foreach (PbMsg row in RawTables.Rows("EsLevelData").OrderBy(r => r.U(1)))
+            {
+                uint id = (uint)row.U(1);
+                uint req = (uint)row.U(2);
+                if (id >= 2 && Exp >= req)
+                    lv = id;
+            }
+            return lv;
+        }
 
         public ulong NewUid() => ++NextUid;
+
+        public void RecordGallery(uint cfg)
+        {
+            if (cfg >= 3000000 && !GalleryItems.Contains(cfg))
+                GalleryItems.Add(cfg);
+        }
+
+        public void SyncGalleryFromInventory()
+        {
+            foreach (DItem? it in Bag) if (it is not null) RecordGallery(it.Cfg);
+            foreach (DItem? it in Stash) if (it is not null) RecordGallery(it.Cfg);
+            foreach (DItem? it in SafeBox) if (it is not null) RecordGallery(it.Cfg);
+            foreach (DItem? it in Equip) if (it is not null) RecordGallery(it.Cfg);
+            foreach (DItem? it in AttachmentStorage) if (it is not null) RecordGallery(it.Cfg);
+            foreach (DHero h in Heroes)
+            {
+                if (h.Magazine is not null) RecordGallery(h.Magazine.Cfg);
+                foreach (DItem? att in h.Attachments) if (att is not null) RecordGallery(att.Cfg);
+            }
+            foreach (uint cfg in Ammo.Keys) RecordGallery(cfg);
+        }
+
+        /// <summary>Effective backpack capacity: base 20 + permanent <see cref="ExtraBagSlots"/> + equipped backpack (<c>EsEquipData.f6[9002]</c>) + season/general talent expansions.</summary>
+        public int EffectiveBagSlots(int minBase = BaseBagSlots)
+        {
+            int slots = Math.Max(BaseBagSlots, minBase) + Math.Max(0, ExtraBagSlots);
+            var equipTbl = RawTables.ById("EsEquipData");
+            foreach (DItem? eq in Equip)
+            {
+                if (eq is null || !equipTbl.TryGetValue(eq.Cfg, out PbMsg? row)) continue;
+                foreach (PbMsg bonus in row.Msgs(6))
+                    if (bonus.U(1) == 9002)
+                        slots += (int)bonus.U(2);
+            }
+            // SeasonTalentNodeData f6==3, "9002:N" (e.g. 2010501 合法扩容 +5/+10)
+            if (SeasonTalents.Count > 0)
+            {
+                foreach (PbMsg row in RawTables.Rows("SeasonTalentNodeData"))
+                {
+                    if (row.U(6) != 3) continue;
+                    uint nodeId = (uint)row.U(2);
+                    uint lv = (uint)row.U(4);
+                    if (!SeasonTalents.TryGetValue(nodeId, out uint activeLv) || activeLv != lv) continue;
+                    foreach (string part in row.Str(7).Split(',', StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        string[] kv = part.Split(':');
+                        if (kv.Length == 2 && uint.TryParse(kv[0], out uint k) && k == 9002 && int.TryParse(kv[1], out int v))
+                            slots += v;
+                    }
+                }
+            }
+            // GeneralTalentData: 101005 大容量I (+10), 101021 大容量II (+10)
+            if (GeneralTalents.Contains(101005u)) slots += 10;
+            if (GeneralTalents.Contains(101021u)) slots += 10;
+            return Math.Clamp(slots, BaseBagSlots, 80);
+        }
+
+        /// <summary>Effective stash capacity: base/unlocked <see cref="StashSlots"/> + Trade Station (<c>EsTechUpgradeData</c> attr 9001) + general talent expansions (+15 each).</summary>
+        public int EffectiveStashSlots()
+        {
+            int slots = Math.Max(BaseStashSlots, StashSlots) + DarkovTables.TechStashBonus(this);
+            foreach (uint tid in new uint[] { 101005, 101006, 101021, 101022 })
+                if (GeneralTalents.Contains(tid))
+                    slots += 15;
+            return Math.Clamp(slots, BaseStashSlots, 350);
+        }
+
+        /// <summary>Effective workbench craft slots: base 3 + workshop upgrades (<c>EsTechUpgradeData</c> eff 9).</summary>
+        public int EffectiveCraftSlots()
+        {
+            int techBonus = DarkovTables.TechCraftSlotBonus(this);
+            return Math.Clamp(3 + techBonus, 3, 9);
+        }
 
         /// <summary>Default weapon and ammo configuration for a doll from <c>DarkovCharacterConfigData</c> / <c>DarkovGunConfigData</c>.</summary>
         public static (uint WeaponCfg, uint AmmoCfg, uint MagSize) DefaultGearForHero(uint heroId)
@@ -201,12 +359,25 @@ namespace Griffin.GameServer.Services.Darkov
             return created;
         }
 
-        public void Normalize(int bagSlots = 20)
+        public void Normalize(int bagSlots = BaseBagSlots)
         {
-            while (Stash.Count < StashSlots)
+            int targetStash = EffectiveStashSlots();
+            while (Stash.Count < targetStash)
                 Stash.Add(null);
-            while (Bag.Count < bagSlots)
+            int targetBag = EffectiveBagSlots(bagSlots);
+            while (Bag.Count < targetBag)
                 Bag.Add(null);
+            // Shrink trailing empty slots only when bag capacity shrinks (never discard items!)
+            while (Bag.Count > targetBag && Bag[^1] is null)
+                Bag.RemoveAt(Bag.Count - 1);
+            int targetSafe = Math.Max(1, SafeBoxSlots);
+            while (SafeBox.Count < targetSafe)
+                SafeBox.Add(null);
+            while (AttachmentStorage.Count < AttachmentStorageSlots)
+                AttachmentStorage.Add(null);
+            int targetCrafts = EffectiveCraftSlots();
+            while (Crafts.Count < targetCrafts)
+                Crafts.Add(null);
             while (Equip.Count < 4)
                 Equip.Add(null);
             if (QuickSlots.Length < 6)
@@ -222,9 +393,14 @@ namespace Griffin.GameServer.Services.Darkov
                 DHero h = EnsureHero(Hero != 0 ? Hero : 1009u);
                 h.WeaponDurCur = Math.Clamp(HeroHp, 1u, h.WeaponDurMax);
             }
+            foreach (DHero h in Heroes)
+                while (h.Attachments.Count < 4)
+                    h.Attachments.Add(null);
             if (Formation.All(f => f == 0))
                 Formation[0] = Heroes[0].HeroId;
             Hero = Formation.FirstOrDefault(f => f != 0, Heroes[0].HeroId);
+            if (WorldLevel == 0) WorldLevel = 1;
+            if (KillEffect == 0) KillEffect = 3230000;
             foreach (uint stage in new uint[] { 1000, 1001, 1002, 1101, 2001, 2002, 2003, 2004, 2005, 2006, 2007, 2008, 2009, 2010, 2011, 2012, 2013, 2014, 2015, 2016, 2017, 2018, 9002, 9963, 9964 })
                 if (!UnlockedStages.Contains(stage))
                     UnlockedStages.Add(stage);

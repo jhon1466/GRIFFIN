@@ -18,11 +18,47 @@ namespace Griffin.GameServer.Handlers
     public sealed class GuildWarHandler(IGuildWarService war, IGuildService guilds, IAccountStateService accountState, IGuildWarExploreService explore, IRewardService rewards) : GuildWarHandlerBase
     {
         private const string StoryKey = "guildwar.story.v2";
+        public const string BossrushHistoryKey = "guildwar.bossrush.v2.history";
 
         private sealed class StoryState
         {
             public HashSet<uint> Stories { get; set; } = [];
             public HashSet<uint> Infos { get; set; } = [];
+        }
+
+        public sealed class BossrushRecord
+        {
+            public ulong BattleId { get; set; }
+            public uint Season { get; set; }
+            public uint StageId { get; set; }
+            public uint BossrushId { get; set; }
+            public uint Score { get; set; }
+            public uint Grade { get; set; }
+            public long StartTime { get; set; }
+            public long EndTime { get; set; }
+            public List<uint> GunIds { get; set; } = [];
+        }
+
+        public static void RecordBossrush(IAccountStateService accountState, uint uid, uint season, uint stageId, uint bossrushId, uint score, uint grade, IReadOnlyList<uint> gunIds)
+        {
+            lock (AccountLock.For(uid))
+            {
+                long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                List<BossrushRecord> list = [.. accountState.Get<List<BossrushRecord>>(uid, BossrushHistoryKey) ?? []];
+                list.Add(new BossrushRecord
+                {
+                    BattleId = (ulong)DateTime.UtcNow.Ticks,
+                    Season = season,
+                    StageId = stageId,
+                    BossrushId = bossrushId,
+                    Score = score,
+                    Grade = grade,
+                    StartTime = now,
+                    EndTime = now,
+                    GunIds = [.. gunIds],
+                });
+                accountState.Set(uid, BossrushHistoryKey, list.TakeLast(50).ToList());
+            }
         }
 
         /// <summary>
@@ -49,52 +85,41 @@ namespace Griffin.GameServer.Handlers
                 }
 
                 IEnumerable<uint> members = guild is not null ? guild.Members.Keys.Select(m => (uint)m) : [uid];
-                foreach (var record in members.SelectMany(m => explore.History(m)).Where(r => r.Season != 0))
+                foreach (uint member in members)
                 {
-                    uint force = war.ForceOf(uid, record.Season);
-                    if (force == 0)
-                        continue;
-                    if (!reply.JGKNEHFJAAA.TryGetValue(record.Season, out var bases))
-                        reply.JGKNEHFJAAA[record.Season] = bases = new SC_GuildWarBaseListV2.Types.DarkZoneMonthlyInfo();
-                    bases.LFNJGAMFKKD[record.Area] = force;
+                    foreach ((uint seasonId, IReadOnlyCollection<uint> areas) in explore.ExploredAreas(member))
+                    {
+                        uint force = war.ForceOf(uid, seasonId);
+                        if (force == 0)
+                            continue;
+                        if (!reply.JGKNEHFJAAA.TryGetValue(seasonId, out var bases))
+                            reply.JGKNEHFJAAA[seasonId] = bases = new SC_GuildWarBaseListV2.Types.DarkZoneMonthlyInfo();
+                        foreach (uint area in areas)
+                            bases.LFNJGAMFKKD[area] = force;
+                    }
                 }
             }
             connection.Send(reply);
         }
 
-        private static uint SeasonNumOf(uint planId)
-        {
-            PbMsg? planRow = Services.Darkov.RawTables.Rows("GuildwarPlanData").FirstOrDefault(r => r.U(1) == planId);
-            if (planRow is not null && planRow.U(6) is var s and > 0)
-                return (uint)s;
-            return planId >= 10000 ? planId - 10000 : 3u;
-        }
-
         public override void HandleGuildWarInformationV2(CS_GuildWarInformationV2 request, Connection connection)
         {
             uint plan = request.EPCCANNLACO != 0 ? request.EPCCANNLACO : war.Plan()?.Id ?? 0;
-            uint seasonNum = SeasonNumOf(plan);
+            uint seasonNum = GuildWarTables.SeasonNumOf(plan);
             SC_GuildWarInformationV2 reply = new() { EPCCANNLACO = plan };
 
             // Official Capture #8 [0276]: return unlocked GuildwarInformationData entries for the active season (e.g. 30xxx for season 3)
-            HashSet<uint> seasonGroups = Services.Darkov.RawTables.Rows("GuildwarInformationGroupData")
-                .Where(r => r.U(6) == seasonNum)
-                .Select(r => (uint)r.U(1))
-                .ToHashSet();
-            HashSet<uint> unlockedInfos = [];
-            foreach (PbMsg row in Services.Darkov.RawTables.Rows("GuildwarInformationData"))
-            {
-                uint id = (uint)row.U(1);
-                uint grp = (uint)row.U(3);
-                if (id != 0 && (seasonGroups.Contains(grp) || (id / 10000 == seasonNum)))
-                    unlockedInfos.Add(id);
-            }
+            HashSet<uint> unlockedInfos = [.. GuildWarTables.SeasonUnlockedInfos(seasonNum)];
             if (connection.Account is not null)
             {
-                foreach (uint id in Story(connection.Account.Uid).Infos)
-                    if (id < 100000)
-                        unlockedInfos.Add(id);
-                foreach ((uint item, DECPDDBMLKB find) in war.Finds(connection.Account.Uid))
+                uint uid = connection.Account.Uid;
+                lock (AccountLock.For(uid))
+                {
+                    foreach (uint id in Story(uid).Infos)
+                        if (id < 100000)
+                            unlockedInfos.Add(id);
+                }
+                foreach ((uint item, DECPDDBMLKB find) in war.Finds(uid))
                     reply.MPBPMJOCFFM[item] = find;
             }
             reply.MIFEJHLBDHA.AddRange(unlockedInfos.OrderBy(id => id));
@@ -104,16 +129,24 @@ namespace Griffin.GameServer.Handlers
         public override void HandleGuildWarStoryV2(CS_GuildWarStoryV2 request, Connection connection)
         {
             uint plan = request.EPCCANNLACO != 0 ? request.EPCCANNLACO : war.Plan()?.Id ?? 0;
-            uint seasonNum = SeasonNumOf(plan);
+            uint seasonNum = GuildWarTables.SeasonNumOf(plan);
             SC_GuildWarStoryV2 reply = new() { EPCCANNLACO = plan };
-            StoryState state = connection.Account is not null ? Story(connection.Account.Uid) : new StoryState();
+            StoryState state;
+            if (connection.Account is not null)
+            {
+                uint uid = connection.Account.Uid;
+                lock (AccountLock.For(uid))
+                    state = Story(uid);
+            }
+            else
+            {
+                state = new StoryState();
+            }
 
             // Official Capture #8 [0192]: populate LGNOAHMHJHH (storyId -> isRead) and DDIGKNLHJIN (paragraphId -> isRead)
             // for all unlocked stories of the season (GuildwarStoryData col 2 == seasonNum, col 6 == paragraph IDs).
-            foreach (PbMsg row in Services.Darkov.RawTables.Rows("GuildwarStoryData"))
+            foreach (PbMsg row in GuildWarTables.SeasonStories(seasonNum))
             {
-                if (row.U(2) != seasonNum)
-                    continue;
                 uint storyId = (uint)row.U(1);
                 if (storyId != 0)
                     reply.LGNOAHMHJHH[storyId] = state.Stories.Contains(storyId);
@@ -133,17 +166,19 @@ namespace Griffin.GameServer.Handlers
         {
             if (connection.Account is not null)
             {
-                StoryState state = Story(connection.Account.Uid);
-                state.Stories.UnionWith(request.LGNOAHMHJHH);
-                state.Infos.UnionWith(request.DDIGKNLHJIN);
-                accountState.Set(connection.Account.Uid, StoryKey, state);
+                uint uid = connection.Account.Uid;
+                lock (AccountLock.For(uid))
+                {
+                    StoryState state = Story(uid);
+                    state.Stories.UnionWith(request.LGNOAHMHJHH);
+                    state.Infos.UnionWith(request.DDIGKNLHJIN);
+                    accountState.Set(uid, StoryKey, state);
+                }
             }
             connection.Send(new SC_GuildWarReadStoryV2 { EPCCANNLACO = request.EPCCANNLACO, LGNOAHMHJHH = { request.LGNOAHMHJHH }, DDIGKNLHJIN = { request.DDIGKNLHJIN } });
         }
 
-        /// <summary>The world quests of the season (phase 3 of the plan): official answer before the exploration = the plan and an empty progress block.</summary>
-        public override void HandleGuildWarWorldQuestV2(CS_GuildWarWorldQuestV2 request, Connection connection) =>
-            connection.Send(new SC_GuildWarWorldQuestV2 { EPCCANNLACO = request.EPCCANNLACO != 0 ? request.EPCCANNLACO : war.Plan()?.Id ?? 0, CLPKCCMNKDI = new OGGODLNBKLN() });
+        // Note: 22129 (WorldQuestV2), 22133, 22139, 22141, and 22149..22157 are owned by GuildWarDistrictRawHandler.
 
         /// <summary>The end of an exploration (R-105 + Capture #8): its points, area currency reward (field 4), and district points (field 11 + 22150 push) go to the player.</summary>
         public override void HandleGuildWarExploreSettleV2(CS_GuildWarExploreSettleV2 request, Connection connection)
@@ -246,6 +281,40 @@ namespace Griffin.GameServer.Handlers
             int mine = ranked.FindIndex(x => x.Guild.Members.ContainsKey(uid));
             if (mine >= 0)
                 reply.LNJJNHKMCAE = Row(mine);
+            connection.Send(reply);
+        }
+
+        public override void HandleGetGuildWarBossrushRecordV2(CS_GetGuildWarBossrushRecordV2 request, Connection connection)
+        {
+            uint uid = connection.Account?.Uid ?? 0;
+            uint season = request.EPCCANNLACO != 0 ? request.EPCCANNLACO : war.Plan()?.Id ?? 0;
+            SC_GetGuildWarBossrushRecordV2 reply = new() { EPCCANNLACO = season, ELEJLKDILCB = request.ELEJLKDILCB };
+            if (!request.ELEJLKDILCB && uid != 0)
+            {
+                IEnumerable<uint> members = guilds.Of(uid) is { } guild ? guild.Members.Keys.Select(m => (uint)m) : [uid];
+                var records = members
+                    .SelectMany(m => (accountState.Get<List<BossrushRecord>>(m, BossrushHistoryKey) ?? []).Select(r => (Uid: m, Record: r)))
+                    .Where(x => season == 0 || x.Record.Season == 0 || x.Record.Season == season)
+                    .OrderByDescending(x => x.Record.EndTime)
+                    .Take(50);
+                foreach (var (member, rec) in records)
+                {
+                    BDGEEKDJPJE data = new()
+                    {
+                        BattleId = rec.BattleId,
+                        JGAFCKGBLCM = rec.BossrushId != 0 ? rec.BossrushId : rec.StageId,
+                        Score = rec.Score,
+                        COCHLPMJPOJ = rec.Grade,
+                        NNLFNANMFLF = rec.EndTime,
+                        Uid = member,
+                        EPCCANNLACO = rec.Season != 0 ? rec.Season : season,
+                        StartTime = rec.StartTime,
+                    };
+                    foreach (uint gId in rec.GunIds)
+                        data.NDKGOAHEAMJ.Add(new PEIJMOFDLAK { Id = gId, Level = 60 });
+                    reply.GHMFCOBBGCF.Add(new HKGEKAJEJEA { PBJAABKNKAP = guilds.Binary(member), Records = data });
+                }
+            }
             connection.Send(reply);
         }
 

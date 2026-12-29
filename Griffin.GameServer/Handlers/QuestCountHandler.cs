@@ -15,7 +15,7 @@ namespace Griffin.GameServer.Handlers
         IResourceService resourceService,
         IBattlepassService battlepass,
         IEventTaskService eventTasks,
-        IItemService itemService, TreasureHandler treasure) : QuestCountHandlerBase
+        IItemService itemService, TreasureHandler treasure, Services.Darkov.IDarkovSeasonService? darkovSeason = null) : QuestCountHandlerBase
     {
         private const string PointsDayKey = "quest.daily.points-day";
 
@@ -79,6 +79,9 @@ namespace Griffin.GameServer.Handlers
                 quest.Counters.AddRange(battlepass.Counters(connection.Account.Uid));
                 // the free skin and ruby shop event tasks (EventTaskService)
                 quest.Counters.AddRange(eventTasks.Counters(connection.Account.Uid));
+                // Darkov season tasks & stage milestones (荒途札记 56 tasks / 6 stages, Type 76 -> CounterSystem 92)
+                if (darkovSeason is not null)
+                    quest.Counters.Add(darkovSeason.Counters(connection.Account.Uid));
             }
 
             connection.Send(1, new SC_QuestCount
@@ -159,7 +162,7 @@ namespace Griffin.GameServer.Handlers
                 },
             });
             if (connection.Account is not null && !LoginSyncs.Defer(connection))
-                connection.SendAutoEncrypted(LoginSyncs.Build(connection.Account.Uid, questProgress, battlepass, eventTasks));
+                connection.SendAutoEncrypted(LoginSyncs.Build(connection.Account.Uid, questProgress, battlepass, eventTasks, darkovSeason));
         }
     }
 
@@ -174,8 +177,15 @@ namespace Griffin.GameServer.Handlers
         private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Connection, object> Seen = new();
         private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Connection, object> Pending = new();
 
-        public static Google.Protobuf.IMessage[] Build(uint uid, IDailyQuestProgressService questProgress, IBattlepassService battlepass, IEventTaskService eventTasks) =>
-            questProgress.CounterSyncs(uid).Concat(battlepass.CounterSyncs(uid)).Concat(eventTasks.CounterSyncs(uid)).Cast<Google.Protobuf.IMessage>().ToArray();
+        public static Google.Protobuf.IMessage[] Build(uint uid, IDailyQuestProgressService questProgress, IBattlepassService battlepass, IEventTaskService eventTasks, Services.Darkov.IDarkovSeasonService? darkovSeason = null)
+        {
+            IEnumerable<Google.Protobuf.IMessage> all = questProgress.CounterSyncs(uid)
+                .Concat(battlepass.CounterSyncs(uid))
+                .Concat(eventTasks.CounterSyncs(uid));
+            if (darkovSeason is not null)
+                all = all.Concat(darkovSeason.CounterSyncs(uid));
+            return all.ToArray();
+        }
 
         /// <summary>True when this is the first request of the connection: the syncs then wait for <see cref="TakePending"/>.</summary>
         public static bool Defer(Connection connection)

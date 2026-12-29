@@ -527,6 +527,9 @@ namespace Griffin.GameServer.Handlers
                     drops.Finish(push);
                 }
             }
+            List<uint> guns = stageProgress?.Guns.Select(g => g.Id).Where(id => id != 0).Distinct().ToList() ?? [];
+            uint bossrushId = bossrush.HFNDPBHFOJF != 0 ? bossrush.HFNDPBHFOJF : (row is not null ? (uint)row.U(1) : stage.Id);
+            GuildWarHandler.RecordBossrush(accountState, uid, bossrush.EPCCANNLACO, stage.Id, bossrushId, score, (uint)grade, guns);
             connection.Send(new SC_StageResult
             {
                 StageId = stage.Id,

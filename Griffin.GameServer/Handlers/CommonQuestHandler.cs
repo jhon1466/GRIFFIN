@@ -32,7 +32,7 @@ namespace Griffin.GameServer.Handlers
         IGuideQuestService guideQuests,
         IGuildService guilds,
         INrtPvpService nrtPvp,
-        IItemService itemService, TreasureHandler treasure) : CommonQuestHandlerBase
+        IItemService itemService, TreasureHandler treasure, Services.Darkov.IDarkovSeasonService? darkovSeason = null) : CommonQuestHandlerBase
     {
         /// <summary>The daily activity points (DailyQuestData rewards 8000:20/8000:10): the client fills the chest bar from this balance.</summary>
         internal const uint DailyPointsItem = 8000;
@@ -179,6 +179,40 @@ namespace Griffin.GameServer.Handlers
                 return;
             }
 
+            if (request.Type == CommonQuestCounters.Types.Type.DarkovSeason && darkovSeason is not null)
+            {
+                // Darkov season tasks (荒途札记 56 EsSeasonTaskData tasks -> 9415 见闻 + main rewards, verified Capture #11 seq=430/8098/15550/15586)
+                List<IMessage> dkMessages = [];
+                List<uint> takenDk = darkovSeason.ClaimSeasonTasks(connection.Account.Uid, request.QuestId, dkMessages, out var extraRaw);
+                if (takenDk.Count == 0)
+                {
+                    connection.Refuse(MsgId.MsgCsCommonQuestTakeReward, HNINDAOJCKP.QuestCondNotMatch);
+                    return;
+                }
+
+                drops.Finish(dkMessages);
+                dkMessages.Add(new SC_CommonQuestTakeReward { Type = request.Type, QuestId = { takenDk } });
+                dkMessages.Add(new SC_CommonQuestCountUpdate { Counters = darkovSeason.Counters(connection.Account.Uid) });
+                IMessage[] ordered = ClaimBatch.Order(dkMessages, (FMMNODBGEJC)521, m => m is SC_CommonQuestTakeReward or SC_CommonQuestCountUpdate);
+                if (extraRaw.Count > 0)
+                {
+                    var rawFirst = new List<(ushort, byte[])>();
+                    var rest = new List<IMessage>();
+                    foreach (IMessage m in ordered)
+                    {
+                        if (m is SC_DropCollect)
+                            rawFirst.Add(((ushort)MsgId.MsgScDropCollect, m.ToByteArray()));
+                        else
+                            rest.Add(m);
+                    }
+                    rawFirst.AddRange(extraRaw);
+                    connection.SendRawPacketsWith(rawFirst, rest.ToArray());
+                }
+                else
+                    connection.SendAutoEncrypted(ordered);
+                return;
+            }
+
             if (battlepass.IsTaskType(request.Type))
             {
                 // the battle pass tasks (A-207): finished ones are paid once per period
@@ -284,6 +318,24 @@ namespace Griffin.GameServer.Handlers
                 return;
 
             using RewardDrops drops = RewardDrops.Begin();
+            if (request.Type == CommonQuestCounters.Types.Type.DarkovSeason && darkovSeason is not null)
+            {
+                // Darkov season stage milestones (EsSeasonTaskStageData 101..106)
+                List<IMessage> stageMessages = [];
+                List<uint> takenStages = darkovSeason.ClaimSeasonStages(connection.Account.Uid, request.PhaseId, stageMessages);
+                if (takenStages.Count == 0)
+                {
+                    connection.Refuse(MsgId.MsgCsCommonQuestTakePhaseReward, HNINDAOJCKP.QuestPhaseCondNotMatch);
+                    return;
+                }
+
+                drops.Finish(stageMessages);
+                stageMessages.Add(new SC_CommonQuestTakePhaseReward { Type = request.Type, PhaseId = { takenStages } });
+                stageMessages.Add(new SC_CommonQuestCountUpdate { Counters = darkovSeason.Counters(connection.Account.Uid) });
+                connection.SendAutoEncrypted(ClaimBatch.Order(stageMessages, (FMMNODBGEJC)522, m => m is SC_CommonQuestTakePhaseReward or SC_CommonQuestCountUpdate));
+                return;
+            }
+
             if (request.Type == CommonQuestCounters.Types.Type.Guide)
             {
                 using RewardDrops guideDrops = RewardDrops.Begin();
