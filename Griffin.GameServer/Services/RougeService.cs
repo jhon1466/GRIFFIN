@@ -1110,6 +1110,18 @@ namespace Griffin.GameServer.Services
             {
                 map.IELOGFIINGN = ChipPackOf(pickedChips, state.ChipRefreshUsed);
                 messages.Add(new SC_RougePackOp { IELOGFIINGN = map.IELOGFIINGN, HIOLNHOOLOE = map.HIOLNHOOLOE, PlanId = plan });
+                return;
+            }
+
+            // Fallback for special unlock event pools (e.g. 1901..1903): grant coins + a season chip pack instead of an empty event
+            uint season = SeasonOf(plan);
+            AddCoins(uid, CoinItem(season), 20, messages);
+            uint fallbackPool = season == 2 ? 1002u : 2002u;
+            List<uint> fallbackChips = PickChipsFromPool(season, map, fallbackPool, OptionCount, allowOwnedFallback: true);
+            if (fallbackChips.Count > 0)
+            {
+                map.IELOGFIINGN = ChipPackOf(fallbackChips, state.ChipRefreshUsed);
+                messages.Add(new SC_RougePackOp { IELOGFIINGN = map.IELOGFIINGN, HIOLNHOOLOE = map.HIOLNHOOLOE, PlanId = plan });
             }
         }
 

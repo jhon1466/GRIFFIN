@@ -161,5 +161,8 @@ namespace Griffin.GameServer.Services.Darkov
         public byte[] ToArray() => stream.ToArray();
 
         public bool IsEmpty => stream.Length == 0;
+
+        /// <summary>Wraps a client request payload inside outer field 1 (<c>{ f1: request }</c>), matching standard <c>SC_Darkov*</c> echo replies.</summary>
+        public static byte[] EchoWrap(PbMsg request) => new PbW().B(1, request.Original).ToArray();
     }
 }

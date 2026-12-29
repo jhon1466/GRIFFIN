@@ -31,9 +31,17 @@ namespace Griffin.GameServer.Services.Darkov
         private readonly Dictionary<ulong, uint> poiStartFrame = [];
         private readonly HashSet<ulong> completedPois = [];
         private readonly HashSet<uint> collectedIobjs = [];
+        private readonly Dictionary<uint, uint> persistentIobjStates = [];
+        private readonly HashSet<uint> openedSupplyUnits = [];
         private readonly Dictionary<ulong, int> activeWaveEvents = [];
         private readonly HashSet<uint> pauseFlags = [];
         private readonly List<(uint BuffId, uint ExpireFrame, long HealPerSec, uint NextTickFrame)> activeHots = [];
+        private readonly List<(uint BuffId, uint ExpireFrame, bool IsDebuff)> activeTimedBuffs = [];
+        private uint sanityLockedUntilFrame;
+        private uint deathCorpseUnitId;
+        private bool deathCorpseLooted;
+        private bool cheatDeathUsed;
+        private uint activeWeightBonusBuff;
         public byte[]? FinishedPayload { get; private set; }
 
         private sealed class SpawnerState(DPoiSpawner def)
@@ -56,6 +64,11 @@ namespace Griffin.GameServer.Services.Darkov
         public bool Started { get; private set; }
         public bool Finished { get; private set; }
         public int Kills { get; private set; }
+        private readonly HashSet<ulong> openedContainers = [];
+        private uint containersOpened;
+        private uint extractedValueThisRun;
+        private readonly Dictionary<uint, uint> heroKillsThisRun = [];
+        private uint sheepLizardKillsThisRun;
 
         private uint lastTickFrame, loadedFrame;
         private ulong pauseOffset;
@@ -70,7 +83,7 @@ namespace Griffin.GameServer.Services.Darkov
         private uint activeHeroId;
         private uint lastKillerCfg;
         private (long X, long Y, long Z) playerPos;
-        private uint bossCount, teleportCount, puzzleCount, strongholdCount, greenBallCount;
+        private uint supplyCount, bossCount, teleportCount, puzzleCount, strongholdCount, greenBallCount;
 
         public DarkovRoom(ulong roomId, uint stage, DarkovProfile profile, uint poi, Random? random = null)
         {
@@ -82,7 +95,7 @@ namespace Griffin.GameServer.Services.Darkov
             Profile = Preset == 0 ? profile : DarkovPresets.Create(Preset);
             Profile.Normalize();
             startingExplorationCurrency = Profile.Ammo.GetValueOrDefault(3041006u);
-            uint variant = DarkovStages.Variant(stage, rng);
+            uint variant = DarkovStages.Variant(stage, Profile.WorldLevel, rng);
             World = DarkovWorld.Build(stage, variant, poi, rng);
             playerPos = World.Spawn;
             foreach (DUnit unit in World.Units)
@@ -90,9 +103,10 @@ namespace Griffin.GameServer.Services.Darkov
             foreach (DPoiSpawner spawner in World.Spawners)
                 spawners.Add(new SpawnerState(spawner));
 
-            // Restore persistent stage exploration progress (one-time green balls state=614, completed POIs, exploration counters)
+            // Restore persistent stage exploration progress (repaired bridges, permanent doors/shortcuts, green balls, completed POIs, exploration counters)
             if (Preset == 0 && Profile.Stages.TryGetValue(stage, out DExplore? prevExplore))
             {
+                supplyCount = prevExplore.Supplies;
                 bossCount = prevExplore.Bosses;
                 teleportCount = prevExplore.Teleports;
                 puzzleCount = prevExplore.Puzzles;
@@ -100,11 +114,32 @@ namespace Griffin.GameServer.Services.Darkov
                 greenBallCount = prevExplore.GreenBalls;
                 foreach (uint cfg in prevExplore.CollectedIobjs)
                     collectedIobjs.Add(cfg);
+                foreach ((uint cfg, uint st) in prevExplore.PersistentIobjStates)
+                    persistentIobjStates[cfg] = st;
                 foreach (ulong pv1 in prevExplore.CompletedPois)
                     completedPois.Add(pv1);
                 foreach (DUnit u in units.Values)
-                    if (!u.Enemy && collectedIobjs.Contains(u.Cfg))
+                {
+                    if (u.Enemy) continue;
+                    if (persistentIobjStates.TryGetValue(u.Cfg, out uint savedState) && savedState != 0)
+                        u.State = savedState;
+                    else if (collectedIobjs.Contains(u.Cfg))
                         u.State = 614;
+                }
+            }
+
+            // Death Corpse Recovery (verified in Capture #11 Room #11 Comp 9):
+            // spawn a retrievable corpse container (Cfg=1002, V1=1012, State=103) at LastDeathPos!
+            if (Preset == 0 && stage != 9002 && Profile.LastDeathStage == stage && Profile.LastDeathPos is { Length: >= 3 } dp && Profile.LastDeathLoot.Any(x => x is not null))
+            {
+                var corpse = new DUnit
+                {
+                    Id = World.NextId++, Cfg = 1002, V1 = 1012, State = 103, Dynamic = true,
+                    X = dp[0], Y = dp[1], Z = dp[2],
+                    Container = Profile.LastDeathLoot.Where(x => x is not null).Select(x => (DItem?)x!.Clone()).ToList(),
+                };
+                units[corpse.Id] = corpse;
+                deathCorpseUnitId = corpse.Id;
             }
 
             // Initialize squad heroes from Formation (or preset hero)
@@ -136,19 +171,22 @@ namespace Griffin.GameServer.Services.Darkov
         // answers of the lobby side of the room
         // ------------------------------------------------------------------------------------------------------------------------------------------------
 
-        /// <summary>The room information shared by March and Start replies.</summary>
+        /// <summary>The room information shared by March and Start replies (verified in Capture #11: f6=f7=WorldLevel, f11=corpse position).</summary>
         public PbW RoomInfo(bool withLoadout)
         {
+            uint wl = Preset == 0 ? Math.Max(1u, Profile.WorldLevel) : 1u;
             var info = new PbW().V(1, RoomId).V(2, Stage).V(3, 1617669);
             foreach (DHero h in roomHeroes)
                 info.M(4, new PbW().V(1, h.HeroId));
             if (withLoadout)
                 info.M(5, Loadout());
-            if (withLoadout && Preset == 0)
-                info.V(6, 1);
-            info.V(7, 1).V(8, 3230000);
+            if (Preset == 0 && Stage != 9002)
+                info.V(6, wl);
+            info.V(7, wl).V(8, 3230000);
             if (requestedPoi != 0)
                 info.V(10, requestedPoi);
+            if (Preset == 0 && Stage != 9002 && Profile.LastDeathStage == Stage && Profile.LastDeathPos is { Length: >= 3 } dp)
+                info.M(11, new PbW().S(4, dp[0]).S(5, dp[1]).S(6, dp[2]));
             return info.V(12, 1);
         }
 
@@ -270,7 +308,7 @@ namespace Griffin.GameServer.Services.Darkov
                 firstBurst.Add(Comp(33, new PbW()));
             else
             {
-                firstBurst.Add(Comp(33, new PbW().M(1, new PbW().M(1, new PbW().V(1, 2030101).V(2, 1)))));
+                firstBurst.Add(Comp(33, BuildTalentsComp()));
                 firstBurst.Add(Comp(23, new PbW().B(1, [0x01, 0xE8, 0xBD, 0x02, 0x00])));
             }
             packets.Add(Update(firstBurst.ToArray()));
@@ -300,10 +338,12 @@ namespace Griffin.GameServer.Services.Darkov
             if (Preset == 0)
             {
                 Profile.Stages.TryGetValue(Stage, out DExplore? exp);
-                if (exp?.Bosses > 0) initExplore.M(1, new PbW().V(1, 1).V(2, exp.Bosses));
+                if (supplyCount > 0) initExplore.M(1, new PbW().V(1, 1).V(2, supplyCount));
                 if (teleportCount > 0) initExplore.M(1, new PbW().V(1, 2).V(2, teleportCount));
                 if (puzzleCount > 0) initExplore.M(1, new PbW().V(1, 3).V(2, puzzleCount));
                 if (strongholdCount > 0) initExplore.M(1, new PbW().V(1, 4).V(2, strongholdCount));
+                if (exp?.SideQuests > 0) initExplore.M(1, new PbW().V(1, 5).V(2, exp.SideQuests));
+                if (bossCount > 0) initExplore.M(1, new PbW().V(1, 7).V(2, bossCount));
                 if (exp?.Extractions > 0) initExplore.M(1, new PbW().V(1, 8).V(2, exp.Extractions));
                 if (greenBallCount > 0) initExplore.M(1, new PbW().V(1, 9).V(2, greenBallCount));
             }
@@ -367,9 +407,19 @@ namespace Griffin.GameServer.Services.Darkov
                 lastTickFrame += TicksPerSecond;
                 var changed = new List<uint>();
                 Tick(1005, 2009, 5004, changed);
-                Tick(1003, 2005, 5003, changed);
+                if (lastTickFrame >= sanityLockedUntilFrame)
+                    Tick(1003, 2005, 5003, changed);
                 if (lastTickFrame > lastMoveFrame + 2 && StepStaminaTo(lastTickFrame, 0, packets, emitNow: false))
                     changed.Add(1002u);
+                for (int i = activeTimedBuffs.Count - 1; i >= 0; i--)
+                {
+                    if (lastTickFrame >= activeTimedBuffs[i].ExpireFrame)
+                    {
+                        uint expired = activeTimedBuffs[i].BuffId;
+                        activeTimedBuffs.RemoveAt(i);
+                        packets.Add(Update(lastTickFrame, Comp(18, new PbW().Packed(1, [expired]))));
+                    }
+                }
                 for (int i = activeHots.Count - 1; i >= 0; i--)
                 {
                     var hot = activeHots[i];
@@ -748,13 +798,20 @@ namespace Griffin.GameServer.Services.Darkov
             }
         }
 
-        /// <summary>An item of the backpack is used (medkit, armor plate, bandage, stamina drink...): one is consumed, recovery is applied, and item-use quest conditions (CondType 201) advance.</summary>
+        /// <summary>An item of the backpack/safebox is used (medkit, armor plate, radiator, stim, cleanse...): one is consumed, recovery/buff is applied, and item-use quest conditions (CondType 201) advance.</summary>
         private void UseItem(ulong uid, uint frame, List<(ushort, byte[])> packets)
         {
+            bool fromSafeBox = false;
             int slot = Profile.Bag.FindIndex(i => i is not null && i.Uid == uid);
             if (slot < 0)
+            {
+                slot = Profile.SafeBox.FindIndex(i => i is not null && i.Uid == uid);
+                fromSafeBox = slot >= 0;
+            }
+            if (slot < 0)
                 return;
-            DItem item = Profile.Bag[slot]!;
+            var container = fromSafeBox ? Profile.SafeBox : Profile.Bag;
+            DItem item = container[slot]!;
             uint usedCfg = item.Cfg;
             item.Count--;
             var slotUpdate = new PbW();
@@ -762,16 +819,19 @@ namespace Griffin.GameServer.Services.Darkov
                 slotUpdate.V(1, (ulong)slot);
             if (item.Count == 0)
             {
-                Profile.Bag[slot] = null;
+                container[slot] = null;
                 slotUpdate.M(2, new PbW());
             }
             else
                 slotUpdate.M(2, new PbW().M(1, item.Write()));
-            var comps = new List<PbW> { Comp(3, new PbW().M(1, slotUpdate)) };
+            var comps = new List<PbW> { Comp(3, fromSafeBox ? new PbW().M(2, slotUpdate) : new PbW().M(1, slotUpdate)) };
+
             if (usedCfg / 100 == 31301)
             {
-                // Armor repair plate (e.g. 3130101 初级防护插板): restore equipped armor durability via Comp 4
-                int armorSlot = Profile.Equip.Count > 1 && Profile.Equip[1] is { HasDur: true } ? 1 : Profile.Equip.FindIndex(i => i is { HasDur: true });
+                // Armor repair plate (3130101..3130104 防护插板): restore equipped armor/helmet durability via Comp 4
+                int armorSlot = Profile.Equip.Count > 0 && Profile.Equip[0] is { HasDur: true } a0 && a0.DurCur < a0.DurMax ? 0
+                    : Profile.Equip.Count > 1 && Profile.Equip[1] is { HasDur: true } a1 && a1.DurCur < a1.DurMax ? 1
+                    : Profile.Equip.FindIndex(i => i is { HasDur: true });
                 if (armorSlot >= 0)
                 {
                     DItem armor = Profile.Equip[armorSlot]!;
@@ -784,9 +844,66 @@ namespace Griffin.GameServer.Services.Darkov
                     comps.Add(Comp(4, new PbW().M(1, entry.M(2, armor.Write()))));
                 }
             }
+            else if (usedCfg / 100 == 31302)
+            {
+                // Medical injectors & kits (3130201..3130206): 3130204 = 50% max HP, 3130205 = 80% max HP, others flat
+                long max = attrs.GetValueOrDefault(3001u, 35000);
+                long heal = usedCfg == 3130204 ? max / 2
+                    : usedCfg == 3130205 ? max * 80 / 100
+                    : RawTables.ById("EsRecoverData").TryGetValue(usedCfg, out PbMsg? rec) ? (long)rec.U(4) * 6 : 9000;
+                attrs[1001] = Math.Min(max, attrs.GetValueOrDefault(1001u) + heal);
+                comps.Add(Comp(6, Attrs([1001])));
+            }
+            else if (usedCfg / 100 == 31304)
+            {
+                // Radiators (3130401..3130404 散热器): restore doll sanity/mind (1003)
+                long maxSan = Math.Max(attrs.GetValueOrDefault(5003u, 50000), attrs.GetValueOrDefault(5002u, 50000));
+                long gain = RawTables.ById("EsRecoverData").TryGetValue(usedCfg, out PbMsg? rec) ? (long)rec.U(4) * 10 : 15000;
+                attrs[1003] = Math.Min(maxSan, attrs.GetValueOrDefault(1003u) + gain);
+                comps.Add(Comp(6, Attrs([1003])));
+            }
+            else if (usedCfg is 3130609 or 3130623)
+            {
+                // 导染重析回路: restore Confectance Index (1004)
+                long maxConf = Math.Max(10000L, attrs.GetValueOrDefault(5005u, 100000));
+                attrs[1004] = Math.Min(maxConf, attrs.GetValueOrDefault(1004u) + maxConf / 5);
+                comps.Add(Comp(6, Attrs([1004])));
+            }
+            else if (usedCfg == 3130610)
+            {
+                // 清理指令: cleanse all active negative debuffs
+                var toRemove = activeTimedBuffs.Where(b => b.IsDebuff).Select(b => (ulong)b.BuffId).ToList();
+                activeTimedBuffs.RemoveAll(b => b.IsDebuff);
+                if (toRemove.Count > 0)
+                    comps.Add(Comp(18, new PbW().Packed(1, toRemove)));
+            }
             else if (RawTables.ById("EsRecoverData").TryGetValue(usedCfg, out PbMsg? recover))
             {
-                if (recover.U(2) == 1)
+                // Stims (3130601..3130622, 3130701): apply DarkovBuffConfigData buff 300000000 + eff*10 + 1
+                uint eff = (uint)(recover.U(3) != 0 ? recover.U(3) : usedCfg);
+                uint buffId = 300000000u + eff * 10u + 1u;
+                var buffTbl = RawTables.ById("DarkovBuffConfigData");
+                if (buffTbl.TryGetValue(buffId, out PbMsg? buffRow))
+                {
+                    ulong durMs = buffRow.U(6) > 0 ? buffRow.U(6) : 60000UL;
+                    uint expire = frame + (uint)Math.Max(20UL, durMs / 50UL);
+                    if (eff == 3130602)
+                    {
+                        // 治疗缓释剂: HoT healing over duration
+                        activeHots.RemoveAll(h => h.BuffId == buffId);
+                        activeHots.Add((buffId, expire, 1500, frame + TicksPerSecond));
+                    }
+                    else
+                    {
+                        activeTimedBuffs.RemoveAll(b => b.BuffId == buffId);
+                        activeTimedBuffs.Add((buffId, expire, false));
+                        if (eff == 3130606)
+                            sanityLockedUntilFrame = Math.Max(sanityLockedUntilFrame, expire);
+                    }
+                    comps.Add(Comp(17, new PbW().M(13, new PbW().V(1, buffId).V(2, 1)
+                        .M(3, new PbW().V(2, durMs).V(4, frame).V(5, expire).V(7, 1)).V(5, 1001))));
+                }
+                else if (recover.U(2) == 1)
                 {
                     long max = attrs.GetValueOrDefault(3001u, 35000);
                     attrs[1001] = Math.Min(max, attrs.GetValueOrDefault(1001u) + (long)recover.U(4) * 6);
@@ -794,7 +911,7 @@ namespace Griffin.GameServer.Services.Darkov
                 }
                 else if (recover.U(2) == 2)
                 {
-                    long maxSt = attrs.GetValueOrDefault(5003u, 50000);
+                    long maxSt = Math.Max(attrs.GetValueOrDefault(5003u, 50000), attrs.GetValueOrDefault(5002u, 50000));
                     attrs[1003] = Math.Min(maxSt, attrs.GetValueOrDefault(1003u) + (long)recover.U(4) * 10);
                     comps.Add(Comp(6, Attrs([1003])));
                 }
@@ -814,12 +931,13 @@ namespace Griffin.GameServer.Services.Darkov
         private void Shot()
         {
             DHero hero = ActiveHero;
-            uint magSize = DarkovProfile.MagSizeForWeapon(hero.WeaponCfg);
+            uint magSize = EffectiveMagSize(hero);
             hero.Magazine ??= new DItem { Uid = Profile.NewUid(), Cfg = hero.AmmoCfg != 0 ? hero.AmmoCfg : 3071001u, Count = magSize };
             if (hero.Magazine.Count == 0)
                 return;
             hero.Magazine.Count--;
-            uint wear = hero.WeaponCfg == 1010170 || hero.WeaponCfg == 1010171 ? 33u : WearPerShot;
+            // Scale wear by magazine size: AR(30)=33, SMG(25)=40, HG(6)/SR(6)/SG(5)=117 (prevents rapid-fire guns breaking in 2 mags!)
+            uint wear = magSize >= 15 ? Math.Clamp(1000u / magSize, 20u, 60u) : WearPerShot;
             hero.WeaponDurCur = hero.WeaponDurCur > wear ? hero.WeaponDurCur - wear : 0;
             for (int ai = 0; ai < hero.Attachments.Count; ai++)
             {
@@ -843,8 +961,8 @@ namespace Griffin.GameServer.Services.Darkov
                 if (hero.Attachments[ai] is { HasDur: true } att)
                     comps.Add(Comp(15, new PbW().M(1, new PbW().V(1, hero.HeroId).V(2, (ulong)ai).M(3, att.Write()))));
             }
-            if (hero.Magazine.Count == 0)
-                comps.Add(Comp(12, new PbW().V(1, hero.HeroId).M(2, new PbW().V(1, 3010).V(2, 1))));
+            // Do NOT prematurely overwrite Comp(12) 3010=1 on the exact firing frame of the final round:
+            // the bullet is still mid-flight, and zeroing ArmorPiercingLevel before impact turns the last shot into blunt damage (~51 vs ~242).
             UpdateWeightState(frame, comps);
             packets.Add(Update(frame, comps.ToArray()));
         }
@@ -881,6 +999,18 @@ namespace Griffin.GameServer.Services.Darkov
                     comps.Add(Comp(4, new PbW().M(1, entry.M(2, worn.Write()))));
                 }
 
+                // Cheat-death talent (SeasonTalent 2030401 锋芒未折 / GeneralTalent 101039 首次免死): survive fatal blow once per raid with 3s invuln
+                if (attrs[1001] == 0 && !Finished && Preset == 0 && !cheatDeathUsed
+                    && (Profile.SeasonTalents.GetValueOrDefault(2030401u) > 0 || Profile.GeneralTalents.Contains(101039u)))
+                {
+                    cheatDeathUsed = true;
+                    attrs[1001] = 1;
+                    uint invExpire = frame + 60;
+                    activeTimedBuffs.RemoveAll(b => b.BuffId == 100009u);
+                    activeTimedBuffs.Add((100009u, invExpire, false));
+                    comps.Add(Comp(17, new PbW().M(13, new PbW().V(1, 100009).V(2, 1)
+                        .M(3, new PbW().V(2, 3000).V(4, frame).V(5, invExpire).V(7, 1)).V(5, 1001))));
+                }
                 comps.Add(Comp(6, Attrs(changed.Distinct())));
                 packets.Add(Update(frame, comps.ToArray()));
                 if (attrs[1001] == 0 && !Finished)
@@ -976,10 +1106,17 @@ namespace Griffin.GameServer.Services.Darkov
             packets.Add(Update(frame, Comp(11, UnitAttrsMessage(target, [1001, .. deltas.Select(d => d.Item1)]))));
             if (killed)
             {
-                // the killing blow: the corpse with its loot (outside tutorials), then the death announcement
+                // the killing blow: probabilistic corpse loot box matching official Capture #11 (~40% normal, 60% elite, 100% boss/quest), then death announcement
                 deadEnemies.Add(target);
                 Kills++;
-                if (Preset == 0) SpawnCorpse(unit, at is null ? (unit.X, unit.Y, unit.Z) : (at.I(4), at.I(5), at.I(6)), frame, packets);
+                if (Preset == 0 && Stage != 9002)
+                {
+                    heroKillsThisRun[activeHeroId] = heroKillsThisRun.GetValueOrDefault(activeHeroId) + 1;
+                    if (Profile.WorldLevel >= 5 && Stage == 1002
+                        && (unit.Cfg / 10000 == 80 || (RawTables.ById("EsEnemyConfigData").TryGetValue(unit.Cfg, out PbMsg? bossRow) && bossRow.U(3) == 3)))
+                        sheepLizardKillsThisRun++;
+                }
+                if (ShouldSpawnCorpse(unit)) SpawnCorpse(unit, at is null ? (unit.X, unit.Y, unit.Z) : (at.I(4), at.I(5), at.I(6)), frame, packets);
                 packets.Add(Update(frame, Comp(7, new PbW().Packed(1, [target]))));
                 if (unit.Cfg / 10000 == 80 || (RawTables.ById("EsEnemyConfigData").TryGetValue(unit.Cfg, out PbMsg? ecRow) && ecRow.U(3) == 3))
                 {
@@ -990,9 +1127,29 @@ namespace Griffin.GameServer.Services.Darkov
             }
         }
 
+        /// <summary>Builds <c>Comp 33</c> from the player's real unlocked season talents (fallback to starter node 2030101 if none unlocked).</summary>
+        private PbW BuildTalentsComp()
+        {
+            var inner = new PbW();
+            var activeSeason = Profile.SeasonTalents.Where(p => p.Value > 0).OrderBy(p => p.Key).ToList();
+            if (activeSeason.Count > 0)
+            {
+                foreach ((uint nodeId, uint lv) in activeSeason)
+                    inner.M(1, new PbW().V(1, nodeId).V(2, lv));
+            }
+            else
+            {
+                inner.M(1, new PbW().V(1, 2030101).V(2, 1));
+            }
+            var w = new PbW().M(1, inner);
+            if (Profile.GeneralTalents.Count > 0)
+                w.Packed(2, Profile.GeneralTalents.Select(t => (ulong)t));
+            return w;
+        }
+
         /// <summary>
-        /// The starting attributes of the player: the base of the hero plus the attribute group of every piece of equipment (<c>DarkovEquipAttributeGroup</c>: armour level,
-        /// shield, weight...), with the preset character's own values in the tutorials. The base comes from the official account (the hero's talents are not in the tables).
+        /// The starting attributes of the player: the base of the hero plus the attribute group of every piece of equipment (<c>DarkovEquipAttributeGroup</c>)
+        /// and all unlocked Season/General talent bonuses (<c>SeasonTalentNodeData</c>, <c>GeneralTalentData</c>), with the preset character's own values in tutorials.
         /// </summary>
         private Dictionary<uint, long> PlayerAttributes()
         {
@@ -1010,6 +1167,50 @@ namespace Griffin.GameServer.Services.Darkov
                 PbMsg? preset = RawTables.ById("DarkovPresetCharacterData").GetValueOrDefault(Preset);
                 set[1003] = preset is not null && preset.U(14) != 0 ? (long)preset.U(14) : 50000;
                 set[1001] = preset is not null && preset.U(13) != 0 ? (long)preset.U(13) : 25000;
+            }
+            else
+            {
+                // Apply unlocked SeasonTalentNodeData f6==1 direct attribute bonuses (max HP 3001, max sanity 5002, sanity regen 2005, max weight 6001, etc.)
+                if (Profile.SeasonTalents.Count > 0)
+                {
+                    foreach (PbMsg row in RawTables.Rows("SeasonTalentNodeData"))
+                    {
+                        if (row.U(6) != 1) continue;
+                        uint nodeId = (uint)row.U(2);
+                        uint lv = (uint)row.U(4);
+                        if (!Profile.SeasonTalents.TryGetValue(nodeId, out uint activeLv) || activeLv != lv) continue;
+                        foreach (string pair in row.Str(7).Split(',', StringSplitOptions.RemoveEmptyEntries))
+                        {
+                            string[] kv = pair.Split(':');
+                            if (kv.Length == 2 && uint.TryParse(kv[0], out uint aid) && long.TryParse(kv[1], out long delta))
+                                set[aid] = set.GetValueOrDefault(aid) + delta;
+                        }
+                    }
+                }
+                // Apply unlocked GeneralTalentData bonuses
+                if (Profile.GeneralTalents.Count > 0)
+                {
+                    var genTbl = RawTables.ById("GeneralTalentData");
+                    foreach (uint tid in Profile.GeneralTalents)
+                    {
+                        if (tid is 101006 or 101022)
+                            set[6001u] = set.GetValueOrDefault(6001u) + 5000; // 强负重I/II: +5kg
+                        if (!genTbl.TryGetValue(tid, out PbMsg? row) || string.IsNullOrEmpty(row.Str(5))) continue;
+                        foreach (string pair in row.Str(5).Split(',', StringSplitOptions.RemoveEmptyEntries))
+                        {
+                            string[] kv = pair.Split(':');
+                            if (kv.Length == 2 && uint.TryParse(kv[0], out uint aid) && long.TryParse(kv[1], out long delta))
+                                set[aid] = set.GetValueOrDefault(aid) + delta;
+                        }
+                    }
+                }
+                // Start raid with full HP & full sanity reflecting any talent max increases
+                if (set.TryGetValue(3001u, out long maxHp) && maxHp > set.GetValueOrDefault(1001u))
+                    set[1001u] = maxHp;
+                if (set.TryGetValue(5002u, out long maxSan) && maxSan > set.GetValueOrDefault(5003u))
+                    set[5003u] = maxSan;
+                if (set.TryGetValue(5003u, out long capSan) && capSan > set.GetValueOrDefault(1003u))
+                    set[1003u] = capSan;
             }
 
             equipAttrBonus.Clear();
@@ -1070,9 +1271,10 @@ namespace Griffin.GameServer.Services.Darkov
             foreach (DItem? it in Profile.Bag)
                 if (it is not null && it.Count > 0 && items.TryGetValue(it.Cfg, out PbMsg? r))
                     total += (long)r.U(7) * it.Count;
+            bool lighterEquip = Preset == 0 && Profile.GeneralTalents.Contains(101044u); // 防卫-外骨骼
             foreach (DItem? it in Profile.Equip)
                 if (it is not null && it.Count > 0 && items.TryGetValue(it.Cfg, out PbMsg? r))
-                    total += (long)r.U(7) * it.Count;
+                    total += (long)r.U(7) * it.Count * (lighterEquip ? 80 : 100) / 100;
             foreach (DHero h in roomHeroes)
                 if (h.Magazine is { Count: > 0 } mag && items.TryGetValue(mag.Cfg, out PbMsg? r))
                     total += (long)r.U(7) * mag.Count;
@@ -1080,25 +1282,36 @@ namespace Griffin.GameServer.Services.Darkov
         }
 
         /// <summary>
-        /// Evaluates <c>DarkovHeroWeightData</c> thresholds against carried weight / <c>attrs[6001]</c>:
-        /// &gt;= 70% applies buff <c>100003</c> (<c>5030 = -300</c>, <c>5032 = 1</c>);
-        /// &gt;= 100% applies buff <c>100004</c> (<c>5030 = -600</c>, <c>5032 = 2</c>).
+        /// Evaluates <c>DarkovHeroWeightData</c> thresholds against carried weight / <c>attrs[6001]</c>, honoring <c>举重若轻</c> (2011001 -> 100005/100006)
+        /// and <c>百吨王</c> (2030801 -> bonus DR buffs 100007/100008).
         /// </summary>
         private void UpdateWeightState(uint frame, List<PbW> comps, bool isInitial = false)
         {
             long totalGrams = CurrentWeightGrams();
             long maxWeight = Math.Max(1L, attrs.GetValueOrDefault(6001u, 30000L));
-            uint desiredBuff = totalGrams >= maxWeight ? 100004u
-                : totalGrams * 100 >= maxWeight * 70 ? 100003u
+            int tier = totalGrams >= maxWeight ? 2 : totalGrams * 100 >= maxWeight * 70 ? 1 : 0;
+            bool hasLightWeightTalent = Preset == 0 && Profile.SeasonTalents.GetValueOrDefault(2011001u) > 0;
+            bool hasHeavyTankTalent = Preset == 0 && Profile.SeasonTalents.GetValueOrDefault(2030801u) > 0;
+
+            uint desiredBuff = tier == 2 ? (hasLightWeightTalent ? 100006u : 100004u)
+                : tier == 1 ? (hasLightWeightTalent ? 100005u : 100003u)
                 : 0u;
-            if (desiredBuff == activeWeightBuff)
+            uint desiredBonus = hasHeavyTankTalent ? (tier == 2 ? 100008u : tier == 1 ? 100007u : 0u) : 0u;
+            if (desiredBuff == activeWeightBuff && desiredBonus == activeWeightBonusBuff)
                 return;
 
-            long desiredSpeed = desiredBuff == 100004u ? -600L : desiredBuff == 100003u ? -300L : 0L;
-            ulong desiredLevel = desiredBuff == 100004u ? 2UL : desiredBuff == 100003u ? 1UL : 0UL;
+            long desiredSpeed = tier == 2 ? (hasLightWeightTalent ? -400L : -600L)
+                : tier == 1 ? (hasLightWeightTalent ? -200L : -300L)
+                : 0L;
+            ulong desiredLevel = (ulong)tier;
 
-            if (!isInitial && activeWeightBuff != 0)
-                comps.Add(Comp(18, new PbW().Packed(1, [activeWeightBuff])));
+            var removed = new List<ulong>();
+            if (!isInitial && activeWeightBuff != 0 && activeWeightBuff != desiredBuff)
+                removed.Add(activeWeightBuff);
+            if (!isInitial && activeWeightBonusBuff != 0 && activeWeightBonusBuff != desiredBonus)
+                removed.Add(activeWeightBonusBuff);
+            if (removed.Count > 0)
+                comps.Add(Comp(18, new PbW().Packed(1, removed)));
 
             attrs[5030] = desiredSpeed;
             comps.Add(Comp(6, Attrs([5030])));
@@ -1111,19 +1324,26 @@ namespace Griffin.GameServer.Services.Darkov
                 comps.Add(Comp(12, new PbW().V(1, h.HeroId).M(2, e12)));
             }
 
-            if (desiredBuff != 0)
+            if (desiredBuff != 0 && desiredBuff != activeWeightBuff)
             {
                 var entry = new PbW().V(1, desiredBuff).V(2, 1)
                     .M(3, new PbW().V(2, ulong.MaxValue).V(4, frame)).V(5, 1001);
                 comps.Add(Comp(17, new PbW().M(13, entry)));
             }
+            if (desiredBonus != 0 && desiredBonus != activeWeightBonusBuff)
+            {
+                var entry = new PbW().V(1, desiredBonus).V(2, 1)
+                    .M(3, new PbW().V(2, ulong.MaxValue).V(4, frame)).V(5, 1001);
+                comps.Add(Comp(17, new PbW().M(13, entry)));
+            }
 
             activeWeightBuff = desiredBuff;
+            activeWeightBonusBuff = desiredBonus;
         }
 
         /// <summary>
-        /// The states the player starts with: those the stage level lists (<c>EsStageLevel</c> column 15), the preset character's (<c>DarkovPresetCharacter</c> column 18) and the buff of the
-        /// hero's grade (<c>DarkovBuffConfig</c> 3100920xx01 + grade).
+        /// The states the player starts with: those the stage level lists (<c>EsStageLevel</c> column 15), the preset character's (<c>DarkovPresetCharacter</c> column 18),
+        /// the hero's grade passive, and unlocked <c>SeasonTalentNodeData</c> passive buffs (<c>f6 == 2</c>).
         /// </summary>
         private IEnumerable<uint> StartingBuffs()
         {
@@ -1138,6 +1358,18 @@ namespace Griffin.GameServer.Services.Darkov
                 uint passive = 310002101u + (h.HeroId % 1000u) * 10000u;
                 if (!buffs.Contains(passive))
                     buffs.Add(passive);
+            }
+            if (Preset == 0 && Profile.SeasonTalents.Count > 0)
+            {
+                foreach (PbMsg row in RawTables.Rows("SeasonTalentNodeData"))
+                {
+                    if (row.U(6) != 2) continue;
+                    uint nodeId = (uint)row.U(2);
+                    uint lv = (uint)row.U(4);
+                    if (!Profile.SeasonTalents.TryGetValue(nodeId, out uint activeLv) || activeLv != lv) continue;
+                    if (uint.TryParse(row.Str(7), out uint buffId) && buffId != 0 && !buffs.Contains(buffId))
+                        buffs.Add(buffId);
+                }
             }
             return buffs;
         }
@@ -1190,28 +1422,70 @@ namespace Griffin.GameServer.Services.Darkov
             else if (DarkovLearned.EnemyHp.TryGetValue(unit.Cfg, out uint hp))
                 set[1001] = hp;
 
-            // the values of the enemy's level come from the table (DarkovEnemyAttributeGroup: configuration * 1000 + level): hit points, crit, damage, armour and resistances
+            // Base enemy stats from EsEnemyLevelGroupConfigData (e.g. shooting-range dummies 800007..800009/800013 -> 611001020 HP=41309)
+            // or DarkovEnemyAttributeGroupData (cfg * 1000 + level)
             var groups = RawTables.ById("DarkovEnemyAttributeGroupData");
-            for (uint level = unit.Level; level >= 1; level--)
+            ulong attrGroupId = 0;
+            if (RawTables.ById("EsEnemyLevelGroupConfigData").TryGetValue((ulong)unit.Cfg * 1000 + unit.Level, out PbMsg? lvRow) && lvRow.U(5) != 0)
+                attrGroupId = lvRow.U(5);
+            else if (RawTables.ById("EsEnemyLevelGroupConfigData").TryGetValue((ulong)unit.Cfg * 1000 + 1, out PbMsg? lvRow1) && lvRow1.U(5) != 0 && unit.Cfg / 100 == 8000)
+                attrGroupId = lvRow1.U(5);
+
+            if (attrGroupId != 0 && groups.TryGetValue(attrGroupId, out PbMsg? explicitGrp))
             {
-                if (!groups.TryGetValue((ulong)unit.Cfg * 1000 + level, out PbMsg? group))
-                    continue;
-                foreach (PbMsg pair in group.Msgs(3))
-                    if (pair.U(1) is not (3010 or 3012 or 3013)) // armour columns: the official rooms did not take them from this table
-                        set[(uint)pair.U(1)] = pair.I(2);
-                if (group.Msgs(3).Any(pair => pair.U(1) == 3001))
+                foreach (PbMsg pair in explicitGrp.Msgs(3))
+                {
+                    uint aid = (uint)pair.U(1);
+                    if (aid is 3010 or 3012) continue;
+                    set[aid] = pair.I(2);
+                }
+                if (explicitGrp.Msgs(3).Any(pair => pair.U(1) == 3001))
                     set[1001] = set[3001];
-                break;
             }
+            else
+            {
+                for (uint level = unit.Level; level >= 1; level--)
+                {
+                    if (!groups.TryGetValue((ulong)unit.Cfg * 1000 + level, out PbMsg? group))
+                        continue;
+                    foreach (PbMsg pair in group.Msgs(3))
+                    {
+                        uint aid = (uint)pair.U(1);
+                        if (aid is 3010 or 3012) continue;
+                        set[aid] = pair.I(2);
+                    }
+                    if (group.Msgs(3).Any(pair => pair.U(1) == 3001))
+                        set[1001] = set[3001];
+                    break;
+                }
+            }
+
+            // Verified in Capture #11 (Depth 1, Depth 2, and Shooting Range 9002):
+            // Enemy BodyArmorLevel (3013), ArmorDurability (3042), DamageReduction (3016), and BulletPen (3010) come directly from
+            // Field6's ArmorConfigId -> DarkovEnemyArmorConfigData -> DarkovEnemyAttributeGroupData and BulletConfigId -> DarkovEnemyBulletConfigData!
+            if (unit.Field6 != 0 && !PrologueEnemyOverrides.ContainsKey(unit.Cfg))
+            {
+                uint armorCfgId = (uint)((unit.Field6 >> 8) & 0xFF);
+                if (armorCfgId != 0 && RawTables.ById("DarkovEnemyArmorConfigData").TryGetValue(armorCfgId, out PbMsg? armorRow)
+                    && groups.TryGetValue(armorRow.U(2), out PbMsg? armorGrp))
+                {
+                    foreach (PbMsg pair in armorGrp.Msgs(3))
+                        set[(uint)pair.U(1)] = pair.I(2);
+                }
+                uint bulletCfgId = (uint)(unit.Field6 & 0xFF);
+                if (bulletCfgId != 0 && RawTables.ById("DarkovEnemyBulletConfigData").TryGetValue(bulletCfgId, out PbMsg? bulletRow)
+                    && groups.TryGetValue(bulletRow.U(2), out PbMsg? bulletGrp))
+                {
+                    foreach (PbMsg pair in bulletGrp.Msgs(3))
+                        set[(uint)pair.U(1)] = pair.I(2);
+                }
+            }
+
             if (PrologueEnemyOverrides.TryGetValue(unit.Cfg, out var ov))
             {
                 foreach ((uint k, long v) in ov)
                     set[k] = v;
             }
-            else if (unit.Level <= 2 && set.TryGetValue(3013, out long arm) && arm > 500)
-                set[3013] = 500;
-            else if (unit.Level >= 4 && set.TryGetValue(3013, out long armHi) && armHi > 0 && armHi < 1000)
-                set[3013] = 1000;
 
             return unitAttrs[id] = set;
         }
@@ -1230,6 +1504,25 @@ namespace Griffin.GameServer.Services.Darkov
             }
 
             return w;
+        }
+
+        /// <summary>
+        /// Determines whether a killed enemy spawns a lootable corpse box (<c>Cfg=1001, V1=1006</c>).
+        /// Official Capture #11 measured 27/68 = 39.7% on normal mobs (27/70 = 38.6% overall, NOT 100%):
+        /// quest-guaranteed drop targets and Bosses always drop a box, Elites drop at 60%, and Normal mobs drop at 40%.
+        /// Tutorials and Shooting Range (9002) never spawn enemy corpses.
+        /// </summary>
+        private bool ShouldSpawnCorpse(DUnit enemy)
+        {
+            if (Preset != 0 || Stage == 9002)
+                return false;
+            if (guaranteedDrops.ContainsKey(enemy.Depot))
+                return true;
+            uint rank = RawTables.ById("EsEnemyConfigData").TryGetValue(enemy.Cfg, out PbMsg? row) ? (uint)row.U(3) : 1u;
+            if (enemy.Cfg / 10000 == 80 || rank >= 3)
+                return true;
+            double chance = rank == 2 ? 0.60 : 0.40;
+            return rng.NextDouble() < chance;
         }
 
         /// <summary>A killed enemy leaves a container with what it carried (plus any quest-guaranteed drops from <c>EsTargetEffectData</c> type 12).</summary>
@@ -1306,8 +1599,8 @@ namespace Griffin.GameServer.Services.Darkov
                         packets.Add(Update(frame, Comp(22, IobjStateChange(elev.Id, prevElev, targetState))));
                     }
                 }
-                else if (request.U(5) == 102 && unit.Container is not null)
-                    // the player leaves the container: the official server reports it as it stands (items taken leave empty slots)
+                else if (DarkovTables.IsOpenLootState((uint)request.U(5)) && unit.Container is not null)
+                    // the player re-opens or leaves any opened container (102, 109, 128, 246...): report it as it stands
                     packets.Add(Update(frame, Comp(9, new PbW().M(1, unit.WriteIobj()))));
                 return;
             }
@@ -1316,18 +1609,21 @@ namespace Griffin.GameServer.Services.Darkov
             uint prev = unit.State;
             var comps = new List<PbW>();
 
-            // Item-consuming interactions (key doors 316/296/302/326, repairable bridge 208, boss activator 233, paid exit 219)
-            if (prev is 316 or 296 or 302 or 326 or 208 or 233 or 219 && next != prev)
+            // Table-driven item-consuming interactions (all 23 states where EsIobjInteractData.f5 contains condition 1: bridges, key doors, repairs, boss activators, paid exits...)
+            if (DarkovTables.ConsumesItem(prev) && next != prev)
             {
                 ConsumeInteractionCost(unit, comps);
                 UpdateWeightState(frame, comps);
             }
 
-            if (unit.Container is null && next == 102 && (unit.DropPlan != 0 || guaranteedIobjItems.ContainsKey(unit.Cfg)))
+            // Table-driven container loot roll (all 15 open-loot states: ordinary boxes 103->102, secret stashes 密藏箱 105->108->109, password stashes 104->108, tier-III boxes 106->108, airdrops 107->108, special boxes 126->127, scavenge 243->246...)
+            bool isLootOpen = DarkovTables.IsOpenLootTransition(prev, next);
+            bool hasLootSource = unit.DropPlan != 0 || guaranteedIobjItems.ContainsKey(unit.Cfg) || DarkovTables.IsContainerKind(unit.Kind);
+            if (unit.Container is null && isLootOpen && hasLootSource)
             {
-                var rolled = unit.DropPlan != 0
-                    ? DarkovLoot.Roll(rng, Profile, Stage, unit.DropPlan, (int)Math.Max(1, Math.Min(unit.Rolls, 5)), v1: unit.V1, kind: unit.Kind)
-                    : [];
+                uint planId = unit.DropPlan != 0 ? unit.DropPlan : 10001u;
+                int rolls = unit.DropPlan != 0 ? (int)Math.Max(1, Math.Min(unit.Rolls, 5)) : 3;
+                var rolled = DarkovLoot.Roll(rng, Profile, Stage, planId, rolls, v1: unit.V1, kind: unit.Kind);
                 if (guaranteedIobjItems.TryGetValue(unit.Cfg, out var qItems))
                 {
                     for (int qi = qItems.Count - 1; qi >= 0; qi--)
@@ -1335,17 +1631,28 @@ namespace Griffin.GameServer.Services.Darkov
                             rolled.Insert(0, new DItem { Uid = Profile.NewUid(), Cfg = qItems[qi].Cfg, Count = qItems[qi].Count });
                 }
                 unit.Container = rolled;
+                if (openedContainers.Add(unit.Id))
+                    containersOpened++;
                 packets.Add(Update(frame, Comp(9, new PbW().M(1, unit.WriteIobj()))));
+                if (DarkovTables.IsSupplyExplorationKind(unit.Kind) && openedSupplyUnits.Add(unit.Id))
+                {
+                    supplyCount++;
+                    comps.Add(Comp(25, new PbW().M(1, new PbW().V(1, 1).V(2, supplyCount))));
+                }
             }
-            else if (next == 102 && unit.Container is not null)
+            else if (isLootOpen && unit.Container is not null)
             {
-                // Official server also sends Comp 9 with container contents on Op4 103->102 for pre-populated quest boxes (e.g. 10018023/24/25)
+                // Re-send container contents on pre-populated quest boxes and animation-end transitions (e.g. 108 -> 109)
                 unit.Dynamic = false;
                 packets.Add(Update(frame, Comp(9, new PbW().M(1, unit.WriteIobj()))));
             }
 
             unit.State = next;
             comps.Insert(0, Comp(22, IobjStateChange(id, prev, next)));
+
+            // Record permanent cross-raid map state changes (repaired bridges 208->209, repairs 295->220, permanent shortcut/key doors f6=9 -> 298/308/315, famous-gun box 120, green balls 614)
+            if (Preset == 0 && DarkovTables.IsPersistentWorldObject(unit.Kind, prev, next))
+                persistentIobjStates[unit.Cfg] = DarkovTables.SettledStateOf(next);
 
             // Hook / elevator state-based transitions
             if (unit.Kind is 307 or 392 && next != prev)
@@ -1496,7 +1803,7 @@ namespace Griffin.GameServer.Services.Darkov
             CompletePoi(ev.PoiV1, ev.PoiId, 100, frame, packets, extra);
         }
 
-        /// <summary>Parses <c>duration;item1,item2;count1,count2</c> from <c>EsIobjDepotV1Data.f8</c> (or <c>EsInterMainData.f3</c>) and deducts required items from the player's bag.</summary>
+        /// <summary>Parses <c>duration;item1,item2;count1,count2</c> from <c>EsIobjDepotV1Data.f8</c> (or <c>EsInterMainData.f3</c>) and deducts required items from the player's bag (and safebox for keys).</summary>
         private void ConsumeInteractionCost(DUnit unit, List<PbW> comps)
         {
             string spec = !string.IsNullOrEmpty(unit.Param) ? unit.Param : RawTables.ById("EsInterMainData").GetValueOrDefault((ulong)unit.Kind)?.Str(3) ?? "";
@@ -1511,24 +1818,27 @@ namespace Griffin.GameServer.Services.Darkov
             {
                 if (!uint.TryParse(itemStrs[i], out uint cfg) || cfg == 0) continue;
                 uint need = i < cntStrs.Length && uint.TryParse(cntStrs[i], out uint c) && c > 0 ? c : 1u;
-                for (int s = 0; s < Profile.Bag.Count && need > 0; s++)
+                foreach ((int fieldTag, List<DItem?> list) in new (int, List<DItem?>)[] { (1, Profile.Bag), (2, Profile.SafeBox) })
                 {
-                    DItem? stack = Profile.Bag[s];
-                    if (stack is null || stack.Cfg != cfg) continue;
-                    uint take = Math.Min(need, stack.Count);
-                    stack.Count -= take;
-                    need -= take;
-                    var su = new PbW();
-                    if (s != 0) su.V(1, (ulong)s);
-                    if (stack.Count == 0)
+                    for (int s = 0; s < list.Count && need > 0; s++)
                     {
-                        Profile.Bag[s] = null;
-                        su.M(2, new PbW());
+                        DItem? stack = list[s];
+                        if (stack is null || stack.Cfg != cfg) continue;
+                        uint take = Math.Min(need, stack.Count);
+                        stack.Count -= take;
+                        need -= take;
+                        var su = new PbW();
+                        if (s != 0) su.V(1, (ulong)s);
+                        if (stack.Count == 0)
+                        {
+                            list[s] = null;
+                            su.M(2, new PbW());
+                        }
+                        else
+                            su.M(2, new PbW().M(1, stack.Write()));
+                        bagChanges.M(fieldTag, su);
+                        any = true;
                     }
-                    else
-                        su.M(2, new PbW().M(1, stack.Write()));
-                    bagChanges.M(1, su);
-                    any = true;
                 }
             }
             if (any)
@@ -1609,22 +1919,20 @@ namespace Griffin.GameServer.Services.Darkov
             uint sourceType = from is null ? 0 : (uint)from.U(1);
             int sourceSlot = from is null ? 0 : (int)from.U(4);
 
-            // the source loses the stack: a container of the room, or the backpack / equipment
+            // the source loses the stack: a container of the room, backpack, safebox (1), equipment (5), or weapon mod (6)
             uint sourceCfg = 0;
-            uint pickedUp = 0;
+            bool modChanged = false;
+            DHero? modHero = null;
             if (sourceType == 4 && from is not null)
             {
-                if (units.TryGetValue((uint)from.U(2), out DUnit? container) && container.Container is { } list && sourceSlot >= 0 && sourceSlot < list.Count)
+                uint cid = (uint)from.U(2);
+                if (units.TryGetValue(cid, out DUnit? container) && container.Container is { } list && sourceSlot >= 0 && sourceSlot < list.Count)
                 {
                     sourceCfg = container.Cfg;
-                    if (list[sourceSlot] is { } before && stack is not null && stack.Cfg == before.Cfg)
-                    {
-                        uint remaining = fromAfter is not null && fromAfter.Cfg == before.Cfg ? fromAfter.Count : 0;
-                        if (before.Count > remaining)
-                            pickedUp = Math.Min(before.Count - remaining, stack.Count);
-                    }
                     list[sourceSlot] = fromAfter;
                     packets.Add(Update(frame, Comp(9, new PbW().M(1, container.WriteIobj()))));
+                    if (cid == deathCorpseUnitId && list.All(x => x is null))
+                        deathCorpseLooted = true;
                 }
             }
             else if (sourceType == 0 && from is not null && sourceSlot >= 0 && sourceSlot < Profile.Bag.Count && destinationType != 2)
@@ -1639,6 +1947,18 @@ namespace Griffin.GameServer.Services.Darkov
                     packets.Add(Update(frame, Comp(3, new PbW().M(1, srcUpdate))));
                 }
             }
+            else if (sourceType == 1 && from is not null && sourceSlot >= 0 && destinationType != 2)
+            {
+                while (Profile.SafeBox.Count <= sourceSlot) Profile.SafeBox.Add(null);
+                if (destinationType != 1 || sourceSlot != destination)
+                {
+                    Profile.SafeBox[sourceSlot] = fromAfter;
+                    var srcUpdate = new PbW();
+                    if (sourceSlot != 0) srcUpdate.V(1, (ulong)sourceSlot);
+                    srcUpdate.M(2, fromAfter is null ? new PbW() : new PbW().M(1, fromAfter.Write()));
+                    packets.Add(Update(frame, Comp(3, new PbW().M(2, srcUpdate))));
+                }
+            }
             else if (sourceType == 5 && sourceSlot >= 0 && sourceSlot < Profile.Equip.Count && (destinationType != 5 || sourceSlot != destination))
             {
                 Profile.Equip[sourceSlot] = fromAfter;
@@ -1647,31 +1967,76 @@ namespace Griffin.GameServer.Services.Darkov
                     srcEntry.V(1, (ulong)sourceSlot);
                 packets.Add(Update(frame, Comp(4, new PbW().M(1, fromAfter is null ? srcEntry : srcEntry.M(2, fromAfter.Write())))));
             }
+            else if (sourceType == 6 && from is not null && sourceSlot >= 0 && sourceSlot < 4)
+            {
+                uint hid = (uint)from.U(2);
+                DHero h = roomHeroes.FirstOrDefault(x => x.HeroId == hid) ?? ActiveHero;
+                while (h.Attachments.Count <= sourceSlot) h.Attachments.Add(null);
+                if (fromAfter is not null) fromAfter.IsModDur = true;
+                h.Attachments[sourceSlot] = fromAfter;
+                var m15 = new PbW().V(1, h.HeroId);
+                if (sourceSlot != 0) m15.V(2, (ulong)sourceSlot);
+                if (fromAfter is not null) m15.M(3, fromAfter.Write());
+                packets.Add(Update(frame, Comp(15, new PbW().M(1, m15))));
+                modChanged = true;
+                modHero = h;
+            }
 
             switch (destinationType)
             {
-                case 0 when stack is not null && destination >= 0 && destination < 40:
+                case 0 when stack is not null && destination >= 0 && destination < Math.Max(80, Profile.EffectiveBagSlots()):
                 {
                     while (Profile.Bag.Count <= destination)
                         Profile.Bag.Add(null);
                     Profile.Bag[destination] = stack;
+                    Profile.RecordGallery(stack.Cfg);
                     var slotUpdate = new PbW();
                     if (destination != 0)
                         slotUpdate.V(1, (ulong)destination);
                     slotUpdate.M(2, new PbW().M(1, stack.Write()));
                     packets.Add(Update(frame, Comp(3, new PbW().M(1, slotUpdate))));
-                    if (pickedUp > 0)
-                        OnItemObtained(stack.Cfg, sourceCfg, pickedUp, frame, packets);
+                    OnItemObtained(stack.Cfg, sourceCfg, frame, packets);
+                    break;
+                }
+                case 1 when stack is not null && destination >= 0 && destination < Math.Max(10, Profile.SafeBoxSlots):
+                {
+                    while (Profile.SafeBox.Count <= destination)
+                        Profile.SafeBox.Add(null);
+                    Profile.SafeBox[destination] = stack;
+                    Profile.RecordGallery(stack.Cfg);
+                    var slotUpdate = new PbW();
+                    if (destination != 0) slotUpdate.V(1, (ulong)destination);
+                    slotUpdate.M(2, new PbW().M(1, stack.Write()));
+                    packets.Add(Update(frame, Comp(3, new PbW().M(2, slotUpdate))));
+                    OnItemObtained(stack.Cfg, sourceCfg, frame, packets);
                     break;
                 }
                 case 5 when stack is not null && destination >= 0 && destination < Profile.Equip.Count:
                 {
                     // equipment goes to its own slot (comp 4)
                     Profile.Equip[destination] = stack;
+                    Profile.RecordGallery(stack.Cfg);
+                    Profile.Normalize();
                     var entry = new PbW();
                     if (destination != 0)
                         entry.V(1, (ulong)destination);
                     packets.Add(Update(frame, Comp(4, new PbW().M(1, entry.M(2, stack.Write())))));
+                    break;
+                }
+                case 6 when stack is not null && destination >= 0 && destination < 4:
+                {
+                    uint hid = (uint)to.U(2);
+                    DHero h = roomHeroes.FirstOrDefault(x => x.HeroId == hid) ?? ActiveHero;
+                    while (h.Attachments.Count <= destination) h.Attachments.Add(null);
+                    stack.IsModDur = true;
+                    h.Attachments[destination] = stack;
+                    Profile.RecordGallery(stack.Cfg);
+                    var m15 = new PbW().V(1, h.HeroId);
+                    if (destination != 0) m15.V(2, (ulong)destination);
+                    m15.M(3, stack.Write());
+                    packets.Add(Update(frame, Comp(15, new PbW().M(1, m15))));
+                    modChanged = true;
+                    modHero = h;
                     break;
                 }
                 case 2:
@@ -1690,24 +2055,62 @@ namespace Griffin.GameServer.Services.Darkov
                 var postComps = new List<PbW>();
                 if (sourceType == 5 || destinationType == 5)
                     RefreshEquipAttributes(postComps);
+                if (modChanged && modHero is not null)
+                    postComps.Add(Comp(12, BuildHeroAttrsComp(modHero)));
                 UpdateWeightState(frame, postComps);
                 if (postComps.Count > 0)
                     packets.Add(Update(frame, postComps.ToArray()));
             }
         }
 
-        /// <summary>The weapon is reloaded: <c>Op 13</c> carries packed <c>[heroId, ammoCfg, count]</c> and fills that hero's magazine from the backpack.</summary>
+        /// <summary>The weapon is reloaded: <c>Op 13</c> carries packed <c>[heroId, ammoCfg, count]</c>. Returns leftover rounds of previous ammo type to bag and draws across multiple stacks!</summary>
         private void Reload(PbMsg op, uint frame, List<(ushort, byte[])> packets)
         {
             var args = op.Nums(1);
             uint heroId = args.Count >= 1 && args[0] != 0 ? (uint)args[0] : activeHeroId;
             DHero hero = roomHeroes.FirstOrDefault(h => h.HeroId == heroId) ?? ActiveHero;
             uint ammoCfg = args.Count >= 2 && args[1] != 0 ? (uint)args[1] : (hero.AmmoCfg != 0 ? hero.AmmoCfg : DarkovProfile.DefaultAmmoForWeapon(hero.WeaponCfg));
-            uint magSize = DarkovProfile.MagSizeForWeapon(hero.WeaponCfg);
+            uint magSize = EffectiveMagSize(hero);
             hero.Magazine ??= new DItem { Uid = Profile.NewUid(), Cfg = ammoCfg, Count = 0 };
             bool ammoChanged = hero.Magazine.Cfg != ammoCfg;
+            var bagUpdates = new PbW();
+            bool anyBagChanged = false;
+
             if (ammoChanged)
             {
+                // Return leftover rounds of the old ammo type back to the player's bag instead of deleting them!
+                if (hero.Magazine.Count > 0 && hero.Magazine.Cfg != 0)
+                {
+                    uint oldCfg = hero.Magazine.Cfg;
+                    uint leftReturn = hero.Magazine.Count;
+                    uint lim = (uint)Math.Max(1, RawTables.ById("EsItemData").GetValueOrDefault(oldCfg)?.U(5) ?? 90);
+                    for (int i = 0; i < Profile.Bag.Count && leftReturn > 0; i++)
+                    {
+                        DItem? st = Profile.Bag[i];
+                        if (st is null || st.Cfg != oldCfg || st.HasDur || st.Count >= lim) continue;
+                        uint add = Math.Min(leftReturn, lim - st.Count);
+                        st.Count += add;
+                        leftReturn -= add;
+                        var su = new PbW();
+                        if (i != 0) su.V(1, (ulong)i);
+                        su.M(2, new PbW().M(1, st.Write()));
+                        bagUpdates.M(1, su);
+                        anyBagChanged = true;
+                    }
+                    for (int i = 0; i < Profile.Bag.Count && leftReturn > 0; i++)
+                    {
+                        if (Profile.Bag[i] is not null) continue;
+                        uint add = Math.Min(leftReturn, lim);
+                        var returned = new DItem { Uid = Profile.NewUid(), Cfg = oldCfg, Count = add };
+                        Profile.Bag[i] = returned;
+                        leftReturn -= add;
+                        var su = new PbW();
+                        if (i != 0) su.V(1, (ulong)i);
+                        su.M(2, new PbW().M(1, returned.Write()));
+                        bagUpdates.M(1, su);
+                        anyBagChanged = true;
+                    }
+                }
                 hero.Magazine = new DItem { Uid = Profile.NewUid(), Cfg = ammoCfg, Count = 0 };
             }
             hero.AmmoCfg = ammoCfg;
@@ -1717,24 +2120,35 @@ namespace Griffin.GameServer.Services.Darkov
             bool wasEmpty = hero.Magazine.Count == 0;
             if (need == 0)
                 return;
-            int slot = Profile.Bag.FindIndex(i => i is not null && i.Cfg == ammoCfg && i.Count > 0);
-            if (slot < 0)
-                return;
-            DItem stack = Profile.Bag[slot]!;
-            uint taken = Math.Min(need, stack.Count);
-            stack.Count -= taken;
-            hero.Magazine.Count += taken;
-            var slotUpdate = new PbW();
-            if (slot != 0)
-                slotUpdate.V(1, (ulong)slot);
-            if (stack.Count == 0)
+
+            // Draw across multiple matching stacks in bag until full!
+            uint totalTaken = 0;
+            for (int slot = 0; slot < Profile.Bag.Count && need > 0; slot++)
             {
-                Profile.Bag[slot] = null;
-                slotUpdate.M(2, new PbW());
+                DItem? stack = Profile.Bag[slot];
+                if (stack is null || stack.Cfg != ammoCfg || stack.Count == 0) continue;
+                uint taken = Math.Min(need, stack.Count);
+                stack.Count -= taken;
+                hero.Magazine.Count += taken;
+                totalTaken += taken;
+                need -= taken;
+                var slotUpdate = new PbW();
+                if (slot != 0)
+                    slotUpdate.V(1, (ulong)slot);
+                if (stack.Count == 0)
+                {
+                    Profile.Bag[slot] = null;
+                    slotUpdate.M(2, new PbW());
+                }
+                else
+                    slotUpdate.M(2, new PbW().M(1, stack.Write()));
+                bagUpdates.M(1, slotUpdate);
+                anyBagChanged = true;
             }
-            else
-                slotUpdate.M(2, new PbW().M(1, stack.Write()));
-            packets.Add(Update(frame, Comp(3, new PbW().M(1, slotUpdate))));
+            if (totalTaken == 0 && !anyBagChanged)
+                return;
+            if (anyBagChanged)
+                packets.Add(Update(frame, Comp(3, bagUpdates)));
             packets.Add(Update(frame, Comp(16, new PbW().M(1, new PbW().V(1, hero.HeroId).M(2, hero.Magazine.Write())))));
             if (wasEmpty || ammoChanged)
             {
@@ -1800,14 +2214,31 @@ namespace Griffin.GameServer.Services.Darkov
             [7034] = 4, [7035] = 8, [7062] = 3,
         };
 
+        /// <summary>Effective magazine size for <paramref name="h"/> including extended-mag weapon mods (<c>7042</c> permille, verified in Capture #11: 30 * 1.6 = 48).</summary>
+        private uint EffectiveMagSize(DHero h)
+        {
+            long baseMag = DarkovProfile.MagSizeForWeapon(h.WeaponCfg);
+            long pct = 0;
+            var modTbl = RawTables.ById("EsWeaponModData");
+            var modAttrTbl = RawTables.ById("DarkovWeaponModAttributeGroupData");
+            foreach (DItem? att in h.Attachments)
+            {
+                if (att is null || !modTbl.TryGetValue(att.Cfg, out PbMsg? modRow)) continue;
+                if (!modAttrTbl.TryGetValue(modRow.U(3), out PbMsg? modGrp)) continue;
+                foreach (PbMsg pair in modGrp.Msgs(4))
+                    if (pair.U(1) == 7042)
+                        pct += pair.I(2);
+            }
+            return (uint)Math.Max(1, baseMag * (1000 + pct) / 1000);
+        }
+
         private PbW BuildHeroAttrsComp(DHero h)
         {
             var (pen, bluntBonus, armorDmgBonus) = BulletAttrs(h.AmmoCfg);
             ulong weightLvl = activeWeightBuff == 100004u ? 2UL : activeWeightBuff == 100003u ? 1UL : 0UL;
-            uint magSize = DarkovProfile.MagSizeForWeapon(h.WeaponCfg);
             bool is1017 = h.HeroId == 1017 || h.WeaponCfg is 1010170 or 1010171;
 
-            // Compute table-driven weapon stats from DarkovGunConfigData + EsWeaponLevelData (f5 cumulative) + equipped weapon mods
+            // Compute table-driven weapon stats from DarkovGunConfigData + EsWeaponLevelData (f5 cumulative) + SeasonTalentNodeData (f6==1) + equipped weapon mods
             var gunOverrides = new Dictionary<uint, long>();
             if (RawTables.ById("DarkovGunConfigData").TryGetValue(h.WeaponCfg, out PbMsg? gun))
             {
@@ -1846,7 +2277,50 @@ namespace Griffin.GameServer.Services.Darkov
                     }
                 }
             }
-            // Apply equipped weapon mod attribute modifiers (EsWeaponModData -> DarkovWeaponModAttributeGroupData)
+
+            // Collect percentage (permille) modifiers from weapon mods & season talents (verified in Capture #11 Room #7):
+            // 3023 -> 3008 (ATK%), 7042 -> 7004 (MagSize%), 7043 -> 7005 (ReloadTime%), 7046 -> 7008 (Range%),
+            // 7047 -> 7009 (EffRange%), 7048 -> 7011 (AimSpeed%), 7056 -> 7024 (VRecoil%), 7057 -> 7025 (HRecoil%).
+            var pctMods = new Dictionary<uint, long>();
+            var flatMods = new Dictionary<uint, long>();
+            void AccumulateMod(uint aid, long val)
+            {
+                if (aid == 0 || val == 0) return;
+                uint pctTarget = aid switch
+                {
+                    3023 => 3008u,
+                    7042 => 7004u,
+                    7043 => 7005u,
+                    7046 => 7008u,
+                    7047 => 7009u,
+                    7048 => 7011u,
+                    7056 => 7024u,
+                    7057 => 7025u,
+                    _ => 0u,
+                };
+                if (pctTarget != 0)
+                    pctMods[pctTarget] = pctMods.GetValueOrDefault(pctTarget) + val;
+                else
+                    flatMods[aid] = flatMods.GetValueOrDefault(aid) + val;
+            }
+
+            if (Preset == 0 && Profile.SeasonTalents.Count > 0)
+            {
+                foreach (PbMsg row in RawTables.Rows("SeasonTalentNodeData"))
+                {
+                    if (row.U(6) != 1) continue;
+                    uint nodeId = (uint)row.U(2), lv = (uint)row.U(4);
+                    if (!Profile.SeasonTalents.TryGetValue(nodeId, out uint activeLv) || activeLv != lv) continue;
+                    foreach (string part in row.Str(7).Split(',', StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        string[] kv = part.Split(':');
+                        if (kv.Length == 2 && uint.TryParse(kv[0], out uint k) && long.TryParse(kv[1], out long v))
+                            if (k is 3005 or 3023 or >= 7000)
+                                AccumulateMod(k, v);
+                    }
+                }
+            }
+
             var modTbl = RawTables.ById("EsWeaponModData");
             var modAttrTbl = RawTables.ById("DarkovWeaponModAttributeGroupData");
             foreach (DItem? att in h.Attachments)
@@ -1855,14 +2329,20 @@ namespace Griffin.GameServer.Services.Darkov
                 ulong grpId = modRow.U(3);
                 if (grpId == 0 || !modAttrTbl.TryGetValue(grpId, out PbMsg? modGrp)) continue;
                 foreach (PbMsg pair in modGrp.Msgs(4))
-                {
-                    uint aid = (uint)pair.U(1);
-                    long val = pair.I(2);
-                    if (aid == 0 || val == 0) continue;
-                    // Percent modifiers (1000-based) on weapon attrs if base exists
-                    if (gunOverrides.TryGetValue(aid, out long cur))
-                        gunOverrides[aid] = cur + (cur * val / 1000);
-                }
+                    AccumulateMod((uint)pair.U(1), pair.I(2));
+            }
+
+            var learnedMap = DarkovLearned.HeroAttrs.ToDictionary(x => x.Id, x => (long)x.Value);
+            long BaseOf(uint id) => gunOverrides.TryGetValue(id, out long g) ? g
+                : is1017 && Hero1017Overrides.TryGetValue(id, out ulong ov) ? (long)ov
+                : learnedMap.GetValueOrDefault(id);
+
+            foreach ((uint aid, long delta) in flatMods)
+                gunOverrides[aid] = BaseOf(aid) + delta;
+            foreach ((uint targetId, long pct) in pctMods)
+            {
+                long b = BaseOf(targetId);
+                gunOverrides[targetId] = Math.Max(1L, b * (1000 + pct) / 1000);
             }
 
             var heroAttrs = new PbW().V(1, h.HeroId);
@@ -1878,7 +2358,6 @@ namespace Griffin.GameServer.Services.Darkov
                     : id == 5032 ? weightLvl
                     : id == 6004 ? 100000
                     : id == 6005 ? 15000
-                    : id == 7004 ? magSize
                     : baseVal;
                 if (id == 3010 && (Preset == 1009001 || (h.Magazine is not { Count: > 0 } && Profile.Equip.All(e => e is null))))
                     continue; // no loaded magazine marker
@@ -2063,28 +2542,23 @@ namespace Griffin.GameServer.Services.Darkov
             if (args.Count < 2)
                 return;
             uint questId = (uint)args[0], targetId = (uint)args[1];
-            if (!roomQuests.TryGetValue(questId, out DQuest? q))
-            {
-                // The client reports scripted location, object-state, dialogue and timer triggers.
-                // Account objectives with server events are advanced by those events instead.
-                if (Preset != 0 || !Profile.Quests.TryGetValue(questId, out q) || q.Claimed
-                    || DarkovQuests.ConditionFor(targetId)?.U(2) is not (6 or 7 or 10 or 20 or 206))
-                    return;
-            }
-            if (!q.Steps.ContainsKey(targetId))
+            DQuest? q = roomQuests.GetValueOrDefault(questId) ?? Profile.Quests.GetValueOrDefault(questId);
+            if (q is null || !q.Steps.ContainsKey(targetId))
                 return;
             CompleteQuestTarget(questId, q, targetId, frame, packets);
         }
 
         private void OnIobjInteract(DUnit unit, uint frame, List<(ushort, byte[])> packets)
         {
+            var conds = RawTables.ById("EsTargetConditionData");
             foreach ((uint qid, DQuest q) in ActiveQuests().ToList())
             {
                 foreach (uint tid in q.Order)
                 {
-                    if (DarkovQuests.ConditionFor(tid) is not { } c || c.U(2) != 3) continue;
+                    if (q.Steps.GetValueOrDefault(tid) != 0) continue;
+                    if (!conds.TryGetValue(tid, out PbMsg? c) || c.U(2) != 3) continue;
                     if (c.U(3) == unit.Cfg)
-                        AdvanceQuestTarget(qid, q, tid, frame, packets);
+                        CompleteQuestTarget(qid, q, tid, frame, packets);
                 }
             }
         }
@@ -2096,11 +2570,14 @@ namespace Griffin.GameServer.Services.Darkov
                 foreach (uint tid in q.Order)
                 {
                     if (DarkovQuests.ConditionFor(tid) is not { } c) continue;
+                    uint goal = (uint)Math.Max(1, c.U(7));
+                    if (q.Steps.GetValueOrDefault(tid) >= goal) continue;
+                    string filter = c.Str(8);
                     bool match = c.U(2) switch
                     {
                         1 => (c.U(3) != 0 && c.U(3) == enemy.Cfg)
-                            || MatchesFilterClause(c.Str(8), "1", enemy.Cfg)
-                            || (skillId != 0 && MatchesFilterClause(c.Str(8), "4", skillId)),
+                            || MatchesFilterClause(filter, "1", enemy.Cfg)
+                            || (skillId != 0 && MatchesFilterClause(filter, "4", skillId)),
                         8 => c.U(3) == enemy.Depot,
                         _ => false,
                     };
@@ -2168,11 +2645,12 @@ namespace Griffin.GameServer.Services.Darkov
 
         private void OnPoiCompleted(uint poiId, uint frame, List<(ushort, byte[])> packets)
         {
+            var conds = RawTables.ById("EsTargetConditionData");
             foreach ((uint qid, DQuest q) in ActiveQuests().ToList())
             {
                 foreach (uint tid in q.Order)
                 {
-                    if (DarkovQuests.ConditionFor(tid) is not { } c || c.U(2) != 11) continue;
+                    if (!conds.TryGetValue(tid, out PbMsg? c) || c.U(2) != 11) continue;
                     if (c.U(3) == poiId)
                         AdvanceQuestTarget(qid, q, tid, frame, packets);
                 }
@@ -2181,11 +2659,12 @@ namespace Griffin.GameServer.Services.Darkov
 
         private void OnActionCondition(uint actionKind, uint arg, uint frame, List<(ushort, byte[])> packets)
         {
+            var conds = RawTables.ById("EsTargetConditionData");
             foreach ((uint qid, DQuest q) in ActiveQuests().ToList())
             {
                 foreach (uint tid in q.Order)
                 {
-                    if (DarkovQuests.ConditionFor(tid) is not { } c || c.U(2) != 201) continue;
+                    if (!conds.TryGetValue(tid, out PbMsg? c) || c.U(2) != 201) continue;
                     if (c.U(3) != actionKind) continue;
                     if (c.U(4) != 0 && c.U(4) != arg) continue;
                     AdvanceQuestTarget(qid, q, tid, frame, packets);
@@ -2195,11 +2674,12 @@ namespace Griffin.GameServer.Services.Darkov
 
         private void OnSwitchHeroQuest(uint frame, List<(ushort, byte[])> packets)
         {
+            var conds = RawTables.ById("EsTargetConditionData");
             foreach ((uint qid, DQuest q) in ActiveQuests().ToList())
             {
                 foreach (uint tid in q.Order)
                 {
-                    if (DarkovQuests.ConditionFor(tid)?.U(2) != 203) continue;
+                    if (!conds.TryGetValue(tid, out PbMsg? c) || c.U(2) != 203) continue;
                     AdvanceQuestTarget(qid, q, tid, frame, packets);
                 }
             }
@@ -2207,11 +2687,12 @@ namespace Griffin.GameServer.Services.Darkov
 
         private void CheckAttrQuestConditions(uint frame, List<(ushort, byte[])> packets)
         {
+            var conds = RawTables.ById("EsTargetConditionData");
             foreach ((uint qid, DQuest q) in ActiveQuests().ToList())
             {
                 foreach (uint tid in q.Order)
                 {
-                    if (DarkovQuests.ConditionFor(tid) is not { } c || c.U(2) != 204) continue;
+                    if (!conds.TryGetValue(tid, out PbMsg? c) || c.U(2) != 204) continue;
                     uint attrId = (uint)c.U(3);
                     uint goal = (uint)Math.Max(1, c.U(7));
                     if (q.Steps.GetValueOrDefault(tid) >= goal) continue;
@@ -2223,19 +2704,20 @@ namespace Griffin.GameServer.Services.Darkov
             }
         }
 
-        private void OnItemObtained(uint itemCfg, uint sourceCfg, uint count, uint frame, List<(ushort, byte[])> packets)
+        private void OnItemObtained(uint itemCfg, uint sourceCfg, uint frame, List<(ushort, byte[])> packets)
         {
+            var conds = RawTables.ById("EsTargetConditionData");
             foreach ((uint qid, DQuest q) in ActiveQuests().ToList())
             {
                 foreach (uint tid in q.Order)
                 {
-                    if (DarkovQuests.ConditionFor(tid) is not { } c || c.U(2) != 2) continue;
-                    if (q.Steps.GetValueOrDefault(tid) >= DarkovQuests.Goal(c)) continue;
+                    if (q.Steps.GetValueOrDefault(tid) != 0) continue;
+                    if (!conds.TryGetValue(tid, out PbMsg? c) || c.U(2) != 2) continue;
                     if (c.U(3) != itemCfg) continue;
                     ulong reqSrc = c.U(4);
-                    if (reqSrc != 0 && reqSrc != ulong.MaxValue && reqSrc != sourceCfg)
+                    if (reqSrc != 0 && reqSrc != ulong.MaxValue && sourceCfg != 0 && reqSrc != sourceCfg)
                         continue;
-                    AdvanceQuestTarget(qid, q, tid, frame, packets, count);
+                    CompleteQuestTarget(qid, q, tid, frame, packets);
                     break;
                 }
             }
@@ -2252,11 +2734,12 @@ namespace Griffin.GameServer.Services.Darkov
                 packets.Add(Update(frame, Comp(17, new PbW().M(13, new PbW().V(1, 310091101).V(2, 1)
                     .M(3, new PbW().V(2, 7000).V(4, frame).V(5, expire).V(7, 1)).V(5, 1001)))));
             }
+            var conds = RawTables.ById("EsTargetConditionData");
             foreach ((uint qid, DQuest q) in ActiveQuests().ToList())
             {
                 foreach (uint tid in q.Order)
                 {
-                    if (DarkovQuests.ConditionFor(tid) is not { } c) continue;
+                    if (!conds.TryGetValue(tid, out PbMsg? c)) continue;
                     uint goal = (uint)Math.Max(1, c.U(7));
                     uint cur = q.Steps.GetValueOrDefault(tid);
                     if (cur >= goal) continue;
@@ -2269,13 +2752,10 @@ namespace Griffin.GameServer.Services.Darkov
             }
         }
 
-        private void AdvanceQuestTarget(uint questId, DQuest quest, uint targetId, uint frame, List<(ushort, byte[])> packets, uint count = 1)
+        private void AdvanceQuestTarget(uint questId, DQuest quest, uint targetId, uint frame, List<(ushort, byte[])> packets)
         {
-            uint goal = DarkovQuests.Goal(DarkovQuests.ConditionFor(targetId));
-            uint current = quest.Steps.GetValueOrDefault(targetId);
-            if (current >= goal)
-                return;
-            uint next = current + Math.Min(count, goal - current);
+            uint goal = (uint)Math.Max(1, RawTables.ById("EsTargetConditionData").GetValueOrDefault((ulong)targetId)?.U(7) ?? 1);
+            uint next = Math.Min(goal, quest.Steps.GetValueOrDefault(targetId) + 1);
             quest.Steps[targetId] = next;
             var comps = new List<PbW>();
             if (next >= goal)
@@ -2290,8 +2770,23 @@ namespace Griffin.GameServer.Services.Darkov
             packets.Add(Update(frame, comps.ToArray()));
         }
 
-        private void CompleteQuestTarget(uint questId, DQuest quest, uint targetId, uint frame, List<(ushort, byte[])> packets) =>
-            AdvanceQuestTarget(questId, quest, targetId, frame, packets, uint.MaxValue);
+        private void CompleteQuestTarget(uint questId, DQuest quest, uint targetId, uint frame, List<(ushort, byte[])> packets)
+        {
+            if (quest.Steps.GetValueOrDefault(targetId) != 0)
+                return;
+            uint goal = (uint)Math.Max(1, RawTables.ById("EsTargetConditionData").GetValueOrDefault((ulong)targetId)?.U(7) ?? 1);
+            quest.Steps[targetId] = goal;
+            var comps = new List<PbW>();
+            if (RawTables.ById("EsQuestTargetData").TryGetValue(targetId, out PbMsg? trow) && trow.U(6) != 0)
+                ExecuteTargetEffect(questId, (uint)trow.U(6), frame, comps);
+
+            int idx = quest.Order.IndexOf(targetId);
+            if (idx >= 0 && idx + 1 < quest.Order.Count)
+                RunTargetActivationEffects(questId, quest.Order[idx + 1], frame, comps);
+
+            comps.Add(Comp(14, new PbW().M(1, DarkovQuests.Write(questId, quest))));
+            packets.Add(Update(frame, comps.ToArray()));
+        }
 
         private void RunTargetActivationEffects(uint questId, uint targetId, uint frame, List<PbW> comps)
         {
@@ -2515,7 +3010,7 @@ namespace Griffin.GameServer.Services.Darkov
         public void Settle(DarkovProfile account)
         {
             account.Normalize();
-            if (Preset == 0 && Profile.Ammo.GetValueOrDefault(3041006u) > startingExplorationCurrency)
+            if (Preset == 0 && Stage != 9002 && Profile.Ammo.GetValueOrDefault(3041006u) > startingExplorationCurrency)
                 account.Ammo[3041006u] = account.Ammo.GetValueOrDefault(3041006u)
                     + (Profile.Ammo[3041006u] - startingExplorationCurrency);
             if (Win && Preset != 0)
@@ -2527,19 +3022,23 @@ namespace Griffin.GameServer.Services.Darkov
                 tutorial.Extractions++;
                 tutorial.Flags |= 1;
             }
-            else if (Preset != 0)
+            else if (Preset != 0 || Stage == 9002)
             {
-                // a tutorial room is lost without costing anything
+                // Tutorial rooms and Shooting Range (9002, verified in Capture #11 Room #7) never destroy bag/equip/durability or spawn a corpse on exit!
             }
             else if (Win)
             {
                 account.Bag = Profile.Bag;
+                account.SafeBox = Profile.SafeBox;
                 account.Equip = Profile.Equip;
                 account.QuickSlots = Profile.QuickSlots;
+                foreach (uint cfg in Profile.GalleryItems)
+                    account.RecordGallery(cfg);
                 account.NextUid = Math.Max(account.NextUid, Profile.NextUid);
                 uint gain = (uint)(66 + Kills * 5);
                 account.Exp += gain;
                 account.Level = Math.Max(account.Level, LevelFor(account.Exp));
+                account.WeekQuestPoints += 30;
                 foreach (DHero rh in roomHeroes)
                 {
                     DHero target = account.EnsureHero(rh.HeroId, rh.WeaponCfg, rh.AmmoCfg);
@@ -2549,8 +3048,12 @@ namespace Griffin.GameServer.Services.Darkov
                     target.AmmoCfg = rh.AmmoCfg;
                     target.Exp += Math.Max(10u, gain / 2);
                 }
-                account.LastDeathStage = 0;
-                account.LastDeathPos = null;
+                if (deathCorpseLooted || account.LastDeathStage == Stage)
+                {
+                    account.LastDeathStage = 0;
+                    account.LastDeathPos = null;
+                    account.LastDeathLoot = [];
+                }
                 if (roomHeroes.FirstOrDefault(h => h.HeroId == account.Hero) is { } mainHero)
                     account.HeroHp = mainHero.WeaponDurCur;
                 if (!account.Stages.TryGetValue(Stage, out DExplore? progress))
@@ -2564,13 +3067,53 @@ namespace Griffin.GameServer.Services.Darkov
                     foreach ((uint target, uint progressValue) in quest.Steps)
                     {
                         if (progressValue > current.Steps.GetValueOrDefault(target)
-                            && DarkovQuests.ConditionFor(target) is { } condition && condition.U(2) is not (5 or 102 or 104))
+                            && DarkovQuests.ConditionFor(target) is { } condition
+                            && condition.U(2) is not (5 or 102 or 104 or 106 or 113 or 116))
                             current.Steps[target] = progressValue;
                     }
+                }
+                account.TotalExtractedValue += extractedValueThisRun;
+                var itemsTbl = RawTables.ById("ItemData");
+                foreach (DItem? it in Profile.Bag.Concat(Profile.SafeBox))
+                {
+                    if (it is null || it.Cfg / 1000000 != 306) continue;
+                    ulong r = itemsTbl.GetValueOrDefault(it.Cfg)?.U(9) ?? 0;
+                    if (r >= 2) account.ModsLootedR2 += it.Count;
+                    if (r >= 3) account.ModsLootedR3 += it.Count;
+                    if (r >= 4) account.ModsLootedR4 += it.Count;
+                    if (r >= 5) account.ModsLootedR5 += it.Count;
                 }
             }
             else
             {
+                // Verified in Capture #11 Room #10 -> Room #11 Comp 9 (corpse box Cfg=1002):
+                // Death drops backpack items + equipped gear + equipped weapon mods + chambered magazine ammo into LastDeathLoot,
+                // while preserving hero base weapons, SafeBox, and warehouse items!
+                account.SafeBox = Profile.SafeBox;
+                foreach (uint cfg in Profile.GalleryItems)
+                    account.RecordGallery(cfg);
+                var dropped = new List<DItem?>();
+                foreach (DItem? it in Profile.Bag)
+                    if (it is not null && it.Count > 0) dropped.Add(it.Clone());
+                foreach (DItem? it in Profile.Equip)
+                    if (it is not null && it.Count > 0) dropped.Add(it.Clone());
+                foreach (DHero rh in roomHeroes)
+                {
+                    DHero target = account.EnsureHero(rh.HeroId, rh.WeaponCfg, rh.AmmoCfg);
+                    target.WeaponDurCur = rh.WeaponDurCur;
+                    target.AmmoCfg = rh.AmmoCfg;
+                    for (int ai = 0; ai < rh.Attachments.Count; ai++)
+                    {
+                        if (rh.Attachments[ai] is { Count: > 0 } mod)
+                            dropped.Add(mod.Clone());
+                        if (ai < target.Attachments.Count)
+                            target.Attachments[ai] = null;
+                    }
+                    if (rh.Magazine is { Count: > 0 } mag)
+                        dropped.Add(mag.Clone());
+                    target.Magazine = null;
+                }
+                account.LastDeathLoot = dropped;
                 account.Bag = [];
                 account.Equip = [null, null, null, null];
                 account.NextUid = Math.Max(account.NextUid, Profile.NextUid);
@@ -2578,7 +3121,7 @@ namespace Griffin.GameServer.Services.Darkov
                 account.LastDeathPos = [playerPos.X, playerPos.Y, playerPos.Z];
                 account.Exp += Math.Max(1u, (uint)Kills);
                 account.Level = Math.Max(account.Level, LevelFor(account.Exp));
-                if (collectedIobjs.Count > 0 || completedPois.Count > 0 || puzzleCount > 0 || strongholdCount > 0 || greenBallCount > 0 || teleportCount > 0)
+                if (collectedIobjs.Count > 0 || persistentIobjStates.Count > 0 || completedPois.Count > 0 || supplyCount > 0 || puzzleCount > 0 || strongholdCount > 0 || greenBallCount > 0 || teleportCount > 0)
                 {
                     if (!account.Stages.TryGetValue(Stage, out DExplore? progress))
                         account.Stages[Stage] = progress = new DExplore { Since = DateTimeOffset.UtcNow.ToUnixTimeSeconds() };
@@ -2590,11 +3133,27 @@ namespace Griffin.GameServer.Services.Darkov
                         account.EnsureHero(rh.HeroId, rh.WeaponCfg, rh.AmmoCfg);
             }
 
+            if (Preset == 0 && Stage != 9002)
+            {
+                account.TotalContainersOpened += containersOpened;
+                account.Depth5SheepLizardKills += sheepLizardKillsThisRun;
+                foreach ((uint hid, uint k) in heroKillsThisRun)
+                {
+                    if (k == 0) continue;
+                    bool qualifies = (hid == 1009 && account.WorldLevel >= 4)
+                                  || (hid == 1056 && account.WorldLevel >= 5)
+                                  || (hid == 1015 && account.WorldLevel >= 6);
+                    if (qualifies)
+                        account.HeroDepthKills[hid] = account.HeroDepthKills.GetValueOrDefault(hid) + k;
+                }
+            }
+
             account.Normalize();
         }
 
         private void SaveExploration(DExplore progress)
         {
+            progress.Supplies = Math.Max(progress.Supplies, supplyCount);
             progress.Bosses = Math.Max(progress.Bosses, bossCount);
             progress.Teleports = Math.Max(progress.Teleports, teleportCount);
             progress.Puzzles = Math.Max(progress.Puzzles, puzzleCount);
@@ -2603,11 +3162,13 @@ namespace Griffin.GameServer.Services.Darkov
             foreach (uint cfg in collectedIobjs)
                 if (!progress.CollectedIobjs.Contains(cfg))
                     progress.CollectedIobjs.Add(cfg);
+            foreach ((uint cfg, uint st) in persistentIobjStates)
+                progress.PersistentIobjStates[cfg] = st;
             foreach (ulong pv1 in completedPois)
                 if (!progress.CompletedPois.Contains(pv1))
                     progress.CompletedPois.Add(pv1);
             progress.Flags = Math.Max(progress.Flags | 1u,
-                progress.Bosses + progress.Teleports + progress.Puzzles + progress.Strongholds + progress.Extractions + progress.GreenBalls);
+                progress.Supplies + progress.Bosses + progress.Teleports + progress.Puzzles + progress.Strongholds + progress.SideQuests + progress.Extractions + progress.GreenBalls);
         }
 
         /// <summary>The client ends a tutorial room via message 26114.</summary>
@@ -2625,33 +3186,31 @@ namespace Griffin.GameServer.Services.Darkov
             Win = win;
             if (win)
             {
-                if (Preset == 0 && exit is not null)
+                var itemTbl = RawTables.ById("EsItemData");
+                long extractedVal = 0;
+                foreach (DItem? it in Profile.Bag.Concat(Profile.SafeBox))
                 {
-                    foreach ((uint id, DQuest quest) in ActiveQuests().ToList())
-                    {
-                        foreach (uint target in quest.Order)
-                        {
-                            if (DarkovQuests.ConditionFor(target) is not { } c || c.U(2) != 4)
-                                continue;
-                            List<ulong> destinations = c.Nums(3);
-                            if (destinations.Count == 0 || destinations.Contains(exit.Kind) || destinations.Contains(Stage))
-                                AdvanceQuestTarget(id, quest, target, frame, packets);
-                        }
-                    }
+                    if (it is null || it.Count == 0) continue;
+                    extractedVal += (long)(itemTbl.GetValueOrDefault(it.Cfg)?.U(9) ?? 0) * it.Count;
                 }
+                extractedValueThisRun = (uint)Math.Clamp(extractedVal, 0, uint.MaxValue);
+                DarkovQuests.CompleteOnExtraction(Profile, Stage, extractedValueThisRun);
+                if (DarkovQuests.Component(Profile) is { } questState)
+                    packets.Add(Update(frame, Comp(14, questState)));
                 // official server pushes comp 25 {1: {1: 8, 2: 1}} on the room channel when extraction succeeds
                 packets.Add(Update(frame, Comp(25, new PbW().M(1, new PbW().V(1, 8).V(2, 1)))));
             }
 
             long seconds = Math.Max(1, (Frame - loadedFrame) / TicksPerSecond);
-            uint exp = Preset == 0 ? (win ? (uint)(66 + Kills * 5) : Math.Max(1u, (uint)Kills)) : 0;
+            bool safeExit = win || Stage == 9002;
+            uint exp = Preset == 0 && Stage != 9002 ? (win ? (uint)(66 + Kills * 5) : Math.Max(1u, (uint)Kills)) : 0;
             var finished = new PbW().V(1, win ? 1UL : 2UL);
             if (Preset == 0 && Profile.Exp != 0)
                 finished.V(3, Profile.Exp);
             if (exp != 0)
                 finished.V(4, exp);
-            // Official SC_DarkovFinished (26014): win => f5=2, f6=activeHeroId; defeat => f5=1, f6=killerEnemyCfg
-            finished.V(5, win ? 2UL : 1UL).V(6, win ? activeHeroId : (lastKillerCfg != 0 ? lastKillerCfg : activeHeroId));
+            // Official SC_DarkovFinished (26014): win or shooting-range exit => f5=2, f6=activeHeroId; defeat => f5=1, f6=killerEnemyCfg
+            finished.V(5, safeExit ? 2UL : 1UL).V(6, safeExit ? activeHeroId : (lastKillerCfg != 0 ? lastKillerCfg : activeHeroId));
             if (exp != 0)
             {
                 uint heroGain = win ? Math.Max(10u, exp / 2) : Math.Max(1u, exp);

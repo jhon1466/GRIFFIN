@@ -49,6 +49,8 @@ namespace Griffin.GameServer.Services
         private static readonly HashSet<int> PackTypes = [6, 8, 109];
         private const int GiftPickType = 134;
         private const int SelectionBoxType = 8;
+        private const int DarkovSelectionBoxType = 339;
+        private const int DarkovPassVoucherType = 334;
         private static readonly HashSet<int> BoxTypes = [5, 105];
 
         public HNINDAOJCKP Dismantle(uint uid, IReadOnlyDictionary<uint, uint> items, List<IMessage> messages)
@@ -115,6 +117,10 @@ namespace Griffin.GameServer.Services
                 foreach ((uint item, int count) in rewardService.ParseRewards(payload))
                     contents.Add((item, count * (int)amount));
             }
+            else if (row.Type == DarkovPassVoucherType && uint.TryParse(payload, out uint passItem) && passItem != 0)
+            {
+                contents.Add((passItem, (int)amount));
+            }
             else if (BoxTypes.Contains(row.Type) && uint.TryParse(payload, out uint package))
             {
                 List<(uint Item, int Count, int Weight)> entries = Package(package);
@@ -153,7 +159,7 @@ namespace Griffin.GameServer.Services
 
         public (uint Allowed, IReadOnlyDictionary<uint, uint> Offered)? SelectionOffers(uint itemId)
         {
-            if (Find(itemId) is not { Type: SelectionBoxType } row)
+            if (Find(itemId) is not { } row || (row.Type != SelectionBoxType && row.Type != DarkovSelectionBoxType))
                 return null;
             string[] segments = TableFields.S(row, 18).Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             if (segments.Length < 2 || !uint.TryParse(segments[0], out uint allowed) || allowed == 0)

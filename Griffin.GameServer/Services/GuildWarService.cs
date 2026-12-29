@@ -104,16 +104,11 @@ namespace Griffin.GameServer.Services
 
         public static uint DefaultForceId(uint season)
         {
-            PbMsg? planRow = RawTables.Rows("GuildwarPlanData").FirstOrDefault(r => r.U(1) == season)
-                ?? RawTables.Rows("GuildwarPlanData").LastOrDefault();
+            PbMsg? planRow = GuildWarTables.PlanOrLast(season);
             if (planRow is null)
                 return 0;
-            ulong group = planRow.U(8);
-            return RawTables.Rows("GuildwarForceData")
-                .Where(r => r.U(2) == group)
-                .Select(r => (uint)r.U(1))
-                .OrderBy(id => id)
-                .FirstOrDefault();
+            IReadOnlyList<PbMsg> forces = GuildWarTables.ForcesByGroup((uint)planRow.U(8));
+            return forces.Count > 0 ? (uint)forces[0].U(1) : 0u;
         }
 
         /// <summary>
@@ -125,7 +120,7 @@ namespace Griffin.GameServer.Services
         /// </summary>
         public static ForceSupportInfo BuildForceSupport(uint force, uint reputation)
         {
-            PbMsg? forceRow = force == 0 ? null : RawTables.Rows("GuildwarForceData").FirstOrDefault(r => r.U(1) == force);
+            PbMsg? forceRow = GuildWarTables.Force(force);
             Dictionary<uint, uint> mult = new()
             {
                 [1] = 10000u,
@@ -139,9 +134,7 @@ namespace Griffin.GameServer.Services
             if (force != 0)
             {
                 ulong cumExp = 0;
-                foreach (PbMsg row in RawTables.Rows("GuildwarForceReputationData")
-                    .Where(r => r.U(2) == force)
-                    .OrderBy(r => r.U(3)))
+                foreach (PbMsg row in GuildWarTables.ForceReputationRows(force))
                 {
                     uint lv = (uint)row.U(3);
                     if (lv > 1 && reputation < cumExp)
@@ -172,20 +165,13 @@ namespace Griffin.GameServer.Services
             List<JHIKBHEDKHA> squads = [];
             if (forceRow is not null)
             {
-                var supportGroups = RawTables.Rows("SupportData").ToDictionary(r => (uint)r.U(1), r => (uint)r.U(12));
-                var skillRows = RawTables.Rows("SupportSkillGroupData").ToList();
                 foreach (uint sid in new[] { (uint)forceRow.U(12), (uint)forceRow.U(30) })
                 {
                     if (sid == 0)
                         continue;
-                    uint power = 0;
-                    if (supportGroups.TryGetValue(sid, out uint grp) && grp != 0)
-                    {
-                        PbMsg? skillRow = skillRows.FirstOrDefault(r => r.U(2) == grp && r.U(3) == skillLevel)
-                            ?? skillRows.FirstOrDefault(r => r.U(2) == grp && r.U(3) == 1);
-                        if (skillRow is not null)
-                            power = (uint)skillRow.U(14);
-                    }
+                    uint grp = GuildWarTables.SupportSkillGroup(sid);
+                    PbMsg? skillRow = GuildWarTables.SupportSkillRow(grp, skillLevel);
+                    uint power = skillRow is not null ? (uint)skillRow.U(14) : 0u;
                     squads.Add(new JHIKBHEDKHA { Id = sid, Level = skillLevel, GEKANOCHHJA = power });
                 }
             }
@@ -223,25 +209,24 @@ namespace Griffin.GameServer.Services
         /// <summary>What the members of the player's guild (or the player alone) gathered in their explorations: valid GuildwarResourceData item → total, last time, finder.</summary>
         public IReadOnlyDictionary<uint, DECPDDBMLKB> Finds(uint uid)
         {
-            HashSet<uint> validResources = RawTables.Rows("GuildwarResourceData").Select(r => (uint)r.U(1)).ToHashSet();
+            IReadOnlySet<uint> validResources = GuildWarTables.ValidResources;
             Dictionary<uint, DECPDDBMLKB> finds = [];
             IEnumerable<uint> members = guilds.Of(uid) is { } guild ? guild.Members.Keys.Select(m => (uint)m) : [uid];
             foreach (uint member in members)
-                foreach (GuildWarExploreService.Record record in explore.History(member))
-                    foreach ((uint item, uint num) in record.Rewards)
+                foreach ((uint item, (uint num, long lastTime)) in explore.ResourceTotals(member))
+                {
+                    if (!validResources.Contains(item) || num == 0)
+                        continue;
+                    if (!finds.TryGetValue(item, out DECPDDBMLKB? find))
+                        finds[item] = find = new DECPDDBMLKB();
+                    find.Num += num;
+                    if (lastTime >= find.KFALCBEOMPA)
                     {
-                        if (!validResources.Contains(item))
-                            continue;
-                        if (!finds.TryGetValue(item, out DECPDDBMLKB? find))
-                            finds[item] = find = new DECPDDBMLKB();
-                        find.Num += num;
-                        if (record.Time >= find.KFALCBEOMPA)
-                        {
-                            find.KFALCBEOMPA = record.Time;
-                            find.Uid = member;
-                            find.Name = guilds.Name(member);
-                        }
+                        find.KFALCBEOMPA = lastTime;
+                        find.Uid = member;
+                        find.Name = guilds.Name(member);
                     }
+                }
             return finds;
         }
     }

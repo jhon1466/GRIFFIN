@@ -46,6 +46,8 @@ namespace Griffin.GameServer.Services
 
         LLNGDCKAAPD BuildBattleOther(uint uid, uint plan, uint nodeId);
 
+        IReadOnlyList<uint> BattleBuffsFor(uint uid, uint plan);
+
         uint BattleLevelOf(uint uid, uint plan, uint nodeId);
 
         void EndBattle(uint uid, uint plan, uint nodeId, bool won, List<IMessage> push);
@@ -78,8 +80,27 @@ namespace Griffin.GameServer.Services
             public List<uint> GradeTaken { get; set; } = [];
             public Dictionary<uint, bool> ChipsCollected { get; set; } = [];
             public Dictionary<uint, bool> PreciousCollected { get; set; } = [];
+            public Dictionary<uint, bool> EventsCollected { get; set; } = [];
             public uint Exp { get; set; }
             public uint TalentPoints { get; set; }
+        }
+
+        public sealed class ExtraEventState
+        {
+            public uint EventId { get; set; }
+            public List<uint> PickedOptions { get; set; } = [];
+            public bool Done { get; set; }
+            public ExtraEventState? Child { get; set; }
+        }
+
+        public sealed class PendingOffer
+        {
+            public string Kind { get; set; } = string.Empty;
+            public uint Pool { get; set; }
+            public int Count { get; set; } = 3;
+            public List<uint> FixedIds { get; set; } = [];
+            public bool CanGiveUp { get; set; }
+            public bool AllowRefresh { get; set; } = true;
         }
 
         public sealed class RunGun
@@ -113,9 +134,12 @@ namespace Griffin.GameServer.Services
             public bool BattleRewardGiven { get; set; }
             public uint EventId { get; set; }
             public List<uint> EventOptions { get; set; } = [];
+            public List<uint> EventPickedOptions { get; set; } = [];
             public bool EventDone { get; set; }
+            public ExtraEventState? ExtraEvent { get; set; }
             public List<ShopGoodState> ShopGoods { get; set; } = [];
             public uint ShopRefreshCount { get; set; }
+            public bool ShopClosed { get; set; }
             public bool GunPicked { get; set; }
             public uint UpgradeCount { get; set; }
             public Dictionary<uint, uint> UpgradedGuns { get; set; } = [];
@@ -146,8 +170,23 @@ namespace Griffin.GameServer.Services
             public uint GradePoints { get; set; }
             public string OfferKind { get; set; } = string.Empty;
             public uint OfferPool { get; set; }
+            public int OfferCount { get; set; } = 3;
             public List<uint> Offer { get; set; } = [];
             public uint OfferRefreshNum { get; set; }
+            public bool OfferCanGiveUp { get; set; }
+            public bool OfferBattleOpened { get; set; }
+            public List<PendingOffer> OfferQueue { get; set; } = [];
+            public uint PendingEventBattleId { get; set; }
+            public uint PendingEventStageId { get; set; }
+            public uint NextEffectSeq { get; set; } = 10000;
+            public uint BonusOfferRefresh { get; set; }
+            public uint ShopDiscountPermille { get; set; }
+            public uint BattleCoinBonusPermille { get; set; }
+            public uint ExtraBattleChipOffers { get; set; }
+            public uint ExtraBattleChipPool { get; set; }
+            public uint ExtraBattleChipBuffSeq { get; set; }
+            public uint ExtraBattleChipBuffId { get; set; }
+            public Dictionary<uint, uint> SlgBuffs { get; set; } = [];
             public uint Layer { get; set; }
             public List<MapLayerData> Layers { get; set; } = [];
             public uint CurrentNode { get; set; }
@@ -199,6 +238,8 @@ namespace Griffin.GameServer.Services
                     barrack.IHOAILNKNNE[cid] = val;
                 foreach ((uint pid, bool val) in season.PreciousCollected)
                     barrack.JGNJBEEBDPM[pid] = val;
+                foreach ((uint eid, bool val) in season.EventsCollected)
+                    barrack.LIMKACAINNP[eid] = val;
 
                 return new BKJNOBAKFDO
                 {
@@ -214,23 +255,84 @@ namespace Griffin.GameServer.Services
             }
         }
 
+        /// <summary>Sum of <c>Rouge2TalentData</c> col 9 ({effectType: value}) across all unlocked season talents (6=free shop refresh, 8=opening guns, 9=opening chips, 10=opening precious, 12=battle coin %).</summary>
+        private uint TalentBonus(SeasonState season, uint effectType)
+        {
+            if (season.Talents.Count == 0)
+                return 0;
+            HashSet<uint> active = season.Talents.ToHashSet();
+            return (uint)Rows<Rouge2TalentData>()
+                .Where(r => active.Contains(TableFields.U(r, 1)))
+                .SelectMany(r => TableFields.Map(r, 9))
+                .Where(kv => kv.Key == effectType)
+                .Sum(kv => (long)kv.Value);
+        }
+
         public void ClaimCollectionReward(uint uid, CS_RougeGameCollectionReward request, List<IMessage> replies)
         {
             lock (AccountLock.For(uid))
             {
                 SeasonState season = LoadSeason(uid, request.PlanId);
-                foreach (IADFELFDNEJ entry in request.CDLEKMIMBEP)
+                Dictionary<uint, Rouge2PreciousData> preciousTbl = Rows<Rouge2PreciousData>().ToDictionary(r => r.Id);
+                Dictionary<uint, Rouge2EventData> eventTbl = Rows<Rouge2EventData>().ToDictionary(r => TableFields.U(r, 1));
+                var push = new List<IMessage>();
+                using (RewardDrops drops = RewardDrops.Begin())
                 {
-                    foreach (uint id in entry.MPBPMJOCFFM.Keys)
+                    foreach (IADFELFDNEJ entry in request.CDLEKMIMBEP)
                     {
-                        if (entry.ACGLBIIEJEB == IADFELFDNEJ.Types.LKMJIJNNLDF.CollectionChip)
-                            season.ChipsCollected[id] = false;
-                        else if (entry.ACGLBIIEJEB == IADFELFDNEJ.Types.LKMJIJNNLDF.CollectionPrecious)
-                            season.PreciousCollected[id] = false;
+                        foreach (uint id in entry.MPBPMJOCFFM.Keys)
+                        {
+                            if (entry.ACGLBIIEJEB == IADFELFDNEJ.Types.LKMJIJNNLDF.CollectionChip)
+                            {
+                                if (season.ChipsCollected.TryGetValue(id, out bool unclaimed) && unclaimed)
+                                    rewardService.Grant(uid, 2, 500, push);
+                                season.ChipsCollected[id] = false;
+                            }
+                            else if (entry.ACGLBIIEJEB == IADFELFDNEJ.Types.LKMJIJNNLDF.CollectionPrecious)
+                            {
+                                if (season.PreciousCollected.TryGetValue(id, out bool unclaimed) && unclaimed)
+                                {
+                                    if (preciousTbl.TryGetValue(id, out Rouge2PreciousData? pr))
+                                    {
+                                        var rewMap = TableFields.Map(pr, 9);
+                                        if (rewMap.Count > 0)
+                                            foreach ((uint item, uint cnt) in rewMap)
+                                                if (item != 0 && cnt > 0)
+                                                    rewardService.Grant(uid, item, (int)cnt, push);
+                                        else
+                                            rewardService.Grant(uid, 2, 1000, push);
+                                    }
+                                    else
+                                        rewardService.Grant(uid, 2, 1000, push);
+                                }
+                                season.PreciousCollected[id] = false;
+                            }
+                            else if (entry.ACGLBIIEJEB == IADFELFDNEJ.Types.LKMJIJNNLDF.CollectionEvent)
+                            {
+                                if (season.EventsCollected.TryGetValue(id, out bool unclaimed) && unclaimed)
+                                {
+                                    if (eventTbl.TryGetValue(id, out Rouge2EventData? ev))
+                                    {
+                                        var rewMap = TableFields.Map(ev, 13);
+                                        if (rewMap.Count > 0)
+                                            foreach ((uint item, uint cnt) in rewMap)
+                                                if (item != 0 && cnt > 0)
+                                                    rewardService.Grant(uid, item, (int)cnt, push);
+                                        else
+                                            rewardService.Grant(uid, 2, 1000, push);
+                                    }
+                                    else
+                                        rewardService.Grant(uid, 2, 1000, push);
+                                }
+                                season.EventsCollected[id] = false;
+                            }
+                        }
                     }
+                    drops.Finish(push);
                 }
                 SaveSeason(uid, request.PlanId, season);
                 replies.Add(new SC_RougeGameCollectionReward());
+                replies.AddRange(push);
             }
         }
 
@@ -279,8 +381,11 @@ namespace Griffin.GameServer.Services
                     return HNINDAOJCKP.RougeUnlockTalentSeasonCfg;
                 if (season.Talents.Contains(talentId))
                     return HNINDAOJCKP.RougeUnlockTalentUnlocked;
-                uint pre = TableFields.U(row, 13);
-                if (pre != 0 && !season.Talents.Contains(pre))
+                // Rouge2TalentData col 13 is a repeated/packed prerequisite list (e.g. [2,3], [10,11,12]); check ALL listed prerequisites!
+                IReadOnlyList<uint> pres = TableFields.List(row, 13);
+                if (pres.Count == 0 && TableFields.U(row, 13) is var singlePre and not 0)
+                    pres = [singlePre];
+                if (pres.Any(pre => pre != 0 && !season.Talents.Contains(pre)))
                     return HNINDAOJCKP.RougeUnlockTalentLocked;
                 uint cost = TableFields.U(row, 11);
                 if (season.TalentPoints < cost)
@@ -358,7 +463,18 @@ namespace Griffin.GameServer.Services
                 AddSectPoints(state, buildId, 55, replies);
         }
 
-        private void AddChipToRun(uint uid, State state, uint chipId, List<IMessage> replies)
+        private void RecordEventCollected(uint uid, uint plan, uint eventId)
+        {
+            if (eventId == 0) return;
+            SeasonState season = LoadSeason(uid, plan);
+            if (!season.EventsCollected.ContainsKey(eventId))
+            {
+                season.EventsCollected[eventId] = true;
+                SaveSeason(uid, plan, season);
+            }
+        }
+
+        private void AddChipToRun(uint uid, State state, uint chipId, List<IMessage> replies, List<PendingOffer>? batch = null)
         {
             if (chipId == 0)
                 return;
@@ -374,6 +490,12 @@ namespace Griffin.GameServer.Services
             Rouge2ChipData? cRow = Rows<Rouge2ChipData>().FirstOrDefault(r => r.Id == chipId);
             if (cRow is not null)
             {
+                if (state.Phase == (int)IFKECOJMCHO.Types.OKHIGJOBCNM.PhaseStarted)
+                {
+                    uint chipBuffId = TableFields.U(cRow, 6);
+                    if (chipBuffId != 0)
+                        ApplyBuff(uid, state, null, chipBuffId, PLMNJEJEIAJ.Types.INMBPHKMPBM.SourceChip, replies, batch ?? []);
+                }
                 uint buildId = TableFields.U(cRow, 7);
                 uint pts = TableFields.U(cRow, 8);
                 if (buildId != 0 && pts > 0)
@@ -381,7 +503,31 @@ namespace Griffin.GameServer.Services
             }
         }
 
-        private void AddPreciousToRun(uint uid, State state, uint preciousId, List<IMessage> replies)
+        private bool RemoveChipFromRun(State state, uint chipId, List<IMessage> replies)
+        {
+            if (!state.Chips.Remove(chipId))
+                return false;
+            replies.Add(new SC_RougeGameUpdate { PlanId = state.Plan, ChipDelete = chipId });
+            Rouge2ChipData? cRow = Rows<Rouge2ChipData>().FirstOrDefault(r => r.Id == chipId);
+            if (cRow is not null)
+            {
+                uint buildId = TableFields.U(cRow, 7);
+                uint pts = TableFields.U(cRow, 8);
+                if (buildId != 0 && pts > 0 && state.SectPoints.TryGetValue(buildId, out uint cur))
+                {
+                    uint next = cur > pts ? cur - pts : 0u;
+                    state.SectPoints[buildId] = next;
+                    replies.Add(new SC_RougeGameUpdate
+                    {
+                        PlanId = state.Plan,
+                        SectPointUpdate = new SC_RougeGameUpdate.Types.PCGGEDCGDLC { IJPNIFKPALL = buildId, MDGOABKAJDK = next },
+                    });
+                }
+            }
+            return true;
+        }
+
+        private void AddPreciousToRun(uint uid, State state, uint preciousId, List<IMessage> replies, List<PendingOffer>? batch = null, bool triggerEffects = false, bool allowOffersRefresh = true)
         {
             if (preciousId == 0)
                 return;
@@ -393,6 +539,21 @@ namespace Griffin.GameServer.Services
                 SaveSeason(uid, state.Plan, season);
             }
             replies.Add(new SC_RougeGameUpdate { PlanId = state.Plan, PreciousAddition = preciousId });
+
+            if (triggerEffects)
+                TriggerPreciousBuffs(uid, state, preciousId, replies, batch ?? [], allowOffersRefresh);
+        }
+
+        private void TriggerPreciousBuffs(uint uid, State state, uint preciousId, List<IMessage> replies, List<PendingOffer> batch, bool allowOffersRefresh)
+        {
+            Rouge2PreciousData? pr = Rows<Rouge2PreciousData>().FirstOrDefault(r => r.Id == preciousId);
+            if (pr is null)
+                return;
+            List<uint> buffIds = TableFields.List(pr, 6).Where(x => x != 0).ToList();
+            if (buffIds.Count == 0 && TableFields.U(pr, 6) is var single and not 0)
+                buffIds.Add(single);
+            foreach (uint bid in buffIds)
+                ApplyBuff(uid, state, null, bid, PLMNJEJEIAJ.Types.INMBPHKMPBM.SourcePrecious, replies, batch, allowOffersRefresh);
         }
 
         private static void AddSectPoints(State state, uint buildId, uint delta, List<IMessage> replies)
@@ -554,50 +715,128 @@ namespace Griffin.GameServer.Services
             return candidates.OrderBy(_ => Random.Shared.Next()).Take(count).ToList();
         }
 
-        private void SetOffer(State state, string kind, uint poolId = 0)
+        private static uint NextSeq(State state)
         {
-            state.OfferKind = kind;
-            state.OfferPool = poolId;
+            if (state.NextEffectSeq < 10000) state.NextEffectSeq = 10000;
+            return state.NextEffectSeq++;
+        }
+
+        private uint RefreshAllowance(uint uid, State state)
+        {
+            if (state.Phase != (int)IFKECOJMCHO.Types.OKHIGJOBCNM.PhaseStarted)
+                return 0;
+            return TalentBonus(LoadSeason(uid, state.Plan), 11) + state.BonusOfferRefresh;
+        }
+
+        private static void ClearActiveOffer(State state)
+        {
+            state.OfferKind = string.Empty;
+            state.OfferPool = 0;
+            state.OfferCount = 3;
+            state.Offer = [];
             state.OfferRefreshNum = 0;
-            switch (kind)
+            state.OfferCanGiveUp = false;
+            state.OfferBattleOpened = false;
+        }
+
+        private void ActivateOffer(uint uid, State state, PendingOffer pending, IEnumerable<uint>? extraExclude = null, uint? overrideRefreshNum = null)
+        {
+            ClearActiveOffer(state);
+            state.OfferKind = pending.Kind;
+            state.OfferPool = pending.Pool;
+            state.OfferCount = Math.Max(1, pending.Count);
+            state.OfferCanGiveUp = pending.CanGiveUp;
+            uint defaultRefresh = pending.Kind switch
+            {
+                "gun" or "chip" or "precious" => pending.AllowRefresh ? RefreshAllowance(uid, state) : 0u,
+                "buff" => pending.AllowRefresh && state.OfferCount > 1 ? RefreshAllowance(uid, state) : 0u,
+                _ => 0u,
+            };
+            state.OfferRefreshNum = overrideRefreshNum ?? defaultRefresh;
+            IEnumerable<uint> extra = extraExclude ?? [];
+
+            switch (pending.Kind)
             {
                 case "gun":
                 {
-                    uint p = poolId != 0 ? poolId : OpeningGunPool;
+                    uint p = pending.Pool != 0 ? pending.Pool : OpeningGunPool;
                     state.OfferPool = p;
-                    state.Offer = PickWeightedGuns(state, p, 3, state.Guns.Select(g => g.GunId));
+                    state.Offer = PickWeightedGuns(state, p, state.OfferCount, state.Guns.Select(g => g.GunId).Concat(extra));
                     break;
                 }
                 case "chip":
                 {
-                    uint p = poolId != 0 ? poolId : OpeningChipPool;
+                    uint p = pending.Pool != 0 ? pending.Pool : OpeningChipPool;
                     state.OfferPool = p;
-                    state.Offer = PickWeightedChips(state, p, 3, state.Chips);
+                    state.Offer = PickWeightedChips(state, p, state.OfferCount, state.Chips.Concat(extra));
                     break;
                 }
                 case "precious":
                 {
-                    uint p = poolId != 0 ? poolId : OpeningPreciousPool;
+                    uint p = pending.Pool != 0 ? pending.Pool : OpeningPreciousPool;
                     state.OfferPool = p;
                     var poolPrecious = Rows<Rouge2PreciousPoolData>().Where(r => TableFields.U(r, 2) == p).Select(r => TableFields.U(r, 3)).ToList();
                     if (poolPrecious.Count == 0)
                         poolPrecious = Rows<Rouge2PreciousData>().Select(r => r.Id).ToList();
-                    state.Offer = PickRandom(poolPrecious, 3, state.Precious);
+                    state.Offer = PickRandom(poolPrecious, state.OfferCount, state.Precious.Concat(extra));
                     break;
                 }
+                case "buff":
+                {
+                    var poolEntries = RawTables.Rows("Rouge2BuffPoolData")
+                        .Where(r => (uint)r.U(2) == pending.Pool)
+                        .Select(r => (uint)r.U(1))
+                        .Where(id => id != 0)
+                        .ToList();
+                    if (poolEntries.Count == 0)
+                        poolEntries = RawTables.Rows("Rouge2BuffPoolData").Select(r => (uint)r.U(1)).Where(id => id != 0).Take(10).ToList();
+                    state.Offer = PickRandom(poolEntries, state.OfferCount, extra);
+                    break;
+                }
+                case "battle":
+                case "event":
+                case "gun_upgrade":
+                    state.Offer = [.. pending.FixedIds];
+                    break;
                 default:
-                    state.OfferKind = string.Empty;
-                    state.OfferPool = 0;
-                    state.Offer = [];
+                    ClearActiveOffer(state);
                     break;
             }
+        }
+
+        private void EnqueueFrontAndActivate(uint uid, State state, List<PendingOffer> batch)
+        {
+            ClearActiveOffer(state);
+            if (batch.Count > 0)
+                state.OfferQueue.InsertRange(0, batch);
+            if (state.OfferQueue.Count > 0)
+            {
+                PendingOffer next = state.OfferQueue[0];
+                state.OfferQueue.RemoveAt(0);
+                ActivateOffer(uid, state, next);
+            }
+        }
+
+        private void SetOffer(uint uid, State state, string kind, uint poolId = 0, bool allowRefresh = false)
+        {
+            state.OfferQueue.Clear();
+            if (string.IsNullOrEmpty(kind))
+            {
+                ClearActiveOffer(state);
+                return;
+            }
+            ActivateOffer(uid, state, new PendingOffer { Kind = kind, Pool = poolId, Count = 3, AllowRefresh = allowRefresh });
         }
 
         private LIPIBCHIEDC? OfferProto(uint uid, State state)
         {
             if (string.IsNullOrEmpty(state.OfferKind) || state.Offer.Count == 0)
                 return null;
-            LIPIBCHIEDC option = new() { RefreshNum = state.OfferRefreshNum };
+            LIPIBCHIEDC option = new()
+            {
+                RefreshNum = state.OfferRefreshNum,
+                PMKLMGFKBLG = state.OfferCanGiveUp,
+            };
             switch (state.OfferKind)
             {
                 case "gun":
@@ -629,10 +868,404 @@ namespace Griffin.GameServer.Services
                     option.Precious = precious;
                     break;
                 }
+                case "buff":
+                {
+                    var buff = new LIPIBCHIEDC.Types.GECAOHLMKAN { CAOJBLLLBIB = state.OfferPool };
+                    buff.GAHKOGOCKLE.AddRange(state.Offer);
+                    option.Buff = buff;
+                    break;
+                }
+                case "battle":
+                {
+                    option.Battle = new LIPIBCHIEDC.Types.IKOCIJGHLPL
+                    {
+                        BattleId = state.Offer[0],
+                        PMEDDDCJKNE = state.OfferBattleOpened,
+                    };
+                    break;
+                }
+                case "event":
+                {
+                    option.Event = new LIPIBCHIEDC.Types.KBGHOGABCAO
+                    {
+                        EventId = state.Offer[0],
+                        PPKOENOLCIO = true,
+                    };
+                    break;
+                }
+                case "gun_upgrade":
+                {
+                    option.Upgrade = new LIPIBCHIEDC.Types.HIHCNDEKCEM
+                    {
+                        OFKCLHDIOOI = state.Offer[0],
+                    };
+                    break;
+                }
                 default:
                     return null;
             }
             return option;
+        }
+
+        // ---------------------------------------------------------------- unified Rouge2BuffData -> Rouge2EffectData engine
+
+        private static ExtraEventState? FindActiveExtraEvent(MapNode? node, uint targetEventId)
+        {
+            ExtraEventState? cur = node?.ExtraEvent;
+            ExtraEventState? lastUnfinished = null;
+            while (cur is not null)
+            {
+                if (!cur.Done)
+                {
+                    if (targetEventId != 0 && cur.EventId == targetEventId)
+                        return cur;
+                    lastUnfinished = cur;
+                }
+                cur = cur.Child;
+            }
+            return lastUnfinished;
+        }
+
+        private static void AttachExtraEvent(MapNode? node, uint subEventId)
+        {
+            if (node is null || subEventId == 0)
+                return;
+            var next = new ExtraEventState { EventId = subEventId };
+            if (node.ExtraEvent is null)
+            {
+                node.ExtraEvent = next;
+                return;
+            }
+            ExtraEventState cur = node.ExtraEvent;
+            while (cur.Child is not null)
+                cur = cur.Child;
+            cur.Child = next;
+        }
+
+        private void ApplyBuff(
+            uint uid,
+            State state,
+            MapNode? node,
+            uint buffId,
+            PLMNJEJEIAJ.Types.INMBPHKMPBM source,
+            List<IMessage> replies,
+            List<PendingOffer> batch,
+            bool allowOffersRefresh = true)
+        {
+            if (buffId == 0)
+                return;
+            PbMsg? buffRow = RawTables.ById("Rouge2BuffData").GetValueOrDefault(buffId);
+            if (buffRow is null)
+            {
+                // Fallback if ID refers directly to Rouge2EffectData
+                if (RawTables.ById("Rouge2EffectData").ContainsKey(buffId))
+                    ApplyEffect(uid, state, node, buffId, NextSeq(state), 0, buffId, 1, replies, batch, allowOffersRefresh);
+                return;
+            }
+
+            uint buffType = (uint)buffRow.U(2);
+            if (buffType == 1)
+            {
+                // SLG / battle buff or curse (e.g. 102021): emits SlgBuffAddition (f19) and ticks down after battles (f23)
+                uint charges = Math.Max(1u, (uint)buffRow.U(7));
+                state.SlgBuffs[buffId] = charges;
+                replies.Add(new SC_RougeGameUpdate { PlanId = state.Plan, SlgBuffAddition = buffId });
+                return;
+            }
+
+            uint buffSeq = NextSeq(state);
+            uint count = (uint)buffRow.U(7);
+            List<uint> effIds = buffRow.Str(4)
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Where(s => uint.TryParse(s, out _))
+                .Select(uint.Parse)
+                .ToList();
+
+            var buffMsg = new PLMNJEJEIAJ
+            {
+                FHNNKPLCLPI = buffSeq,
+                OGDIAOFKCIA = buffId,
+                Count = count,
+                EKJAPMBFOIH = source,
+            };
+
+            foreach (uint effId in effIds)
+            {
+                uint effSeq = NextSeq(state);
+                buffMsg.PECAABFHPCJ.Add(new FBCBMMHIMDC { PECAABFHPCJ = effSeq, DBKHBMIEKOG = effId });
+                ApplyEffect(uid, state, node, effId, effSeq, buffSeq, buffId, count, replies, batch, allowOffersRefresh);
+            }
+
+            replies.Add(new SC_RougeGameUpdate { PlanId = state.Plan, BuffAddition = buffMsg });
+        }
+
+        private void ApplyEffect(
+            uint uid,
+            State state,
+            MapNode? node,
+            uint effId,
+            uint effSeq,
+            uint buffSeq,
+            uint buffId,
+            uint buffCount,
+            List<IMessage> replies,
+            List<PendingOffer> batch,
+            bool allowOffersRefresh)
+        {
+            PbMsg? effRow = RawTables.ById("Rouge2EffectData").GetValueOrDefault(effId);
+            if (effRow is null)
+                return;
+
+            void EmitResult(ENFAMIJGANH body)
+            {
+                body.PECAABFHPCJ = effSeq;
+                body.BENIBPLIPBG = effId;
+                replies.Add(new SC_RougeGameEffectResult { PlanId = state.Plan, GLODAHAKGLK = body });
+            }
+
+            uint effType = (uint)effRow.U(2);
+            uint f3 = (uint)effRow.U(3);
+            uint f4 = (uint)effRow.U(4);
+            uint f5 = (uint)effRow.U(5);
+
+            switch (effType)
+            {
+                case 1: // Chip offer (f3=pool, f4=count)
+                    batch.Add(new PendingOffer
+                    {
+                        Kind = "chip",
+                        Pool = f3 != 0 ? f3 : OpeningChipPool,
+                        Count = (int)(f4 != 0 ? f4 : 3u),
+                        AllowRefresh = allowOffersRefresh,
+                    });
+                    break;
+
+                case 2: // Gun offer (f3=pool, f4=count)
+                    batch.Add(new PendingOffer
+                    {
+                        Kind = "gun",
+                        Pool = f3 != 0 ? f3 : OpeningGunPool,
+                        Count = (int)(f4 != 0 ? f4 : 3u),
+                        AllowRefresh = allowOffersRefresh,
+                    });
+                    break;
+
+                case 3: // Precious offer (f3=pool, f4=count)
+                    batch.Add(new PendingOffer
+                    {
+                        Kind = "precious",
+                        Pool = f3 != 0 ? f3 : OpeningPreciousPool,
+                        Count = (int)(f4 != 0 ? f4 : 3u),
+                        AllowRefresh = allowOffersRefresh,
+                    });
+                    break;
+
+                case 4: // Event ambush battle (f3=battlePool)
+                {
+                    var poolRows = Rows<Rouge2BattlePoolData>().Where(r => TableFields.U(r, 2) == f3).ToList();
+                    if (poolRows.Count == 0)
+                        poolRows = Rows<Rouge2BattlePoolData>().ToList();
+                    if (poolRows.Count > 0)
+                    {
+                        var picked = poolRows[Random.Shared.Next(poolRows.Count)];
+                        EmitResult(new ENFAMIJGANH { Battle = picked.Id });
+                        batch.Add(new PendingOffer
+                        {
+                            Kind = "battle",
+                            Pool = f3,
+                            Count = 1,
+                            FixedIds = [picked.Id],
+                            AllowRefresh = false,
+                        });
+                    }
+                    break;
+                }
+
+                case 5: // Item pool grant (Rouge2ItemPoolData: 9990122=ShopCoins, 9990221=GradePoints)
+                {
+                    var itemRows = RawTables.Rows("Rouge2ItemPoolData").Where(r => (uint)r.U(2) == f3).ToList();
+                    uint rolls = Math.Max(1u, f4);
+                    for (uint i = 0; i < rolls && itemRows.Count > 0; i++)
+                    {
+                        PbMsg picked = itemRows[Random.Shared.Next(itemRows.Count)];
+                        string[] parts = picked.Str(3).Split(':', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                        if (parts.Length >= 2 && uint.TryParse(parts[0], out uint itemId) && uint.TryParse(parts[1], out uint amt) && amt > 0)
+                        {
+                            if (itemId == 9990122)
+                            {
+                                state.ShopCoins += amt;
+                                replies.Add(new SC_RougeGameUpdate { PlanId = state.Plan, ShopCoin = state.ShopCoins });
+                            }
+                            else if (itemId == 9990221)
+                            {
+                                state.GradePoints += amt;
+                                replies.Add(new SC_RougeGameUpdate { PlanId = state.Plan, GradePoint = state.GradePoints });
+                            }
+                        }
+                    }
+                    break;
+                }
+
+                case 8: // Delete up to f3 random chips (e.g. Precious 1012 / 1010)
+                {
+                    int delCount = (int)Math.Min((ulong)state.Chips.Count, Math.Max(1u, f3));
+                    if (delCount > 0)
+                    {
+                        List<uint> victims = state.Chips.OrderBy(_ => Random.Shared.Next()).Take(delCount).ToList();
+                        var deleted = new List<uint>();
+                        foreach (uint cid in victims)
+                            if (RemoveChipFromRun(state, cid, replies))
+                                deleted.Add(cid);
+                        if (deleted.Count > 0)
+                        {
+                            var cd = new ENFAMIJGANH.Types.OKKCODPKJLL();
+                            cd.KHCOBICFFMB.AddRange(deleted);
+                            EmitResult(new ENFAMIJGANH { ChipDelete = cd });
+                        }
+                    }
+                    break;
+                }
+
+                case 9: // Delete up to f3 random precious
+                {
+                    int delCount = (int)Math.Min((ulong)state.Precious.Count, Math.Max(1u, f3));
+                    if (delCount > 0)
+                    {
+                        List<uint> victims = state.Precious.OrderBy(_ => Random.Shared.Next()).Take(delCount).ToList();
+                        var deleted = new List<uint>();
+                        foreach (uint pid in victims)
+                        {
+                            if (state.Precious.Remove(pid))
+                            {
+                                deleted.Add(pid);
+                                replies.Add(new SC_RougeGameUpdate { PlanId = state.Plan, PreciousDelete = pid });
+                            }
+                        }
+                        if (deleted.Count > 0)
+                        {
+                            var pd = new ENFAMIJGANH.Types.AOJFCAFOLPL();
+                            pd.DCOABIJHPBO.AddRange(deleted);
+                            EmitResult(new ENFAMIJGANH { PreciousDelete = pd });
+                        }
+                    }
+                    break;
+                }
+
+                case 10: // Deduct coins (9990122) or grade points (9990221)
+                {
+                    if (f3 == 9990122)
+                    {
+                        uint spent = Math.Min(state.ShopCoins, f4);
+                        state.ShopCoins -= spent;
+                        replies.Add(new SC_RougeGameUpdate { PlanId = state.Plan, ShopCoin = state.ShopCoins });
+                    }
+                    else if (f3 == 9990221)
+                    {
+                        uint spent = Math.Min(state.GradePoints, f4);
+                        state.GradePoints -= spent;
+                        replies.Add(new SC_RougeGameUpdate { PlanId = state.Plan, GradePoint = state.GradePoints });
+                    }
+                    EmitResult(new ENFAMIJGANH
+                    {
+                        ItemDelete = new LIPIBCHIEDC.Types.MCDHEGALFEG { ItemId = f3, ItemNum = f4 },
+                    });
+                    break;
+                }
+
+                case 13: // Chain nested ExtraEvent (f3=subEventId)
+                    if (f3 != 0)
+                    {
+                        AttachExtraEvent(node, f3);
+                        RecordEventCollected(uid, state.Plan, f3);
+                        EmitResult(new ENFAMIJGANH { NewEvent = f3 });
+                        batch.Add(new PendingOffer
+                        {
+                            Kind = "event",
+                            Pool = f3,
+                            Count = 1,
+                            FixedIds = [f3],
+                            AllowRefresh = false,
+                        });
+                    }
+                    break;
+
+                case 15: // Extra post-battle chip offer charges (e.g. Precious 1005: f3=1, f4=4, f5=103)
+                {
+                    uint charges = Math.Max(1u, buffCount);
+                    state.ExtraBattleChipOffers += charges;
+                    state.ExtraBattleChipPool = f5 != 0 ? f5 : OpeningChipPool;
+                    state.ExtraBattleChipBuffSeq = buffSeq;
+                    state.ExtraBattleChipBuffId = buffId;
+                    EmitResult(new ENFAMIJGANH
+                    {
+                        ExtraGacha = new ENFAMIJGANH.Types.DFHEEJJJADE
+                        {
+                            MHBPLELPJDC = f3,
+                            HCHDKPGPIKA = f4,
+                            CAOJBLLLBIB = f5,
+                        },
+                    });
+                    break;
+                }
+
+                case 16: // Battle coin reward bonus permille (e.g. Chip 1121: f3=9990122, f4=50)
+                    if (f3 == 9990122 && f4 > 0)
+                        state.BattleCoinBonusPermille += f4;
+                    EmitResult(new ENFAMIJGANH
+                    {
+                        RewardUp = new ENFAMIJGANH.Types.FEKJALCCLIF { ItemId = f3, JNNIKFGGLGC = f4 },
+                    });
+                    break;
+
+                case 18: // Shop discount permille (e.g. Precious 1009: f3=1, f4=500 -> 50% off)
+                    state.ShopDiscountPermille = Math.Min(800u, state.ShopDiscountPermille + f4);
+                    EmitResult(new ENFAMIJGANH
+                    {
+                        Discount = new ENFAMIJGANH.Types.CKGMDBKCEBM { EEIPEKENIJM = f3, KJLIJMJODGB = f4 },
+                    });
+                    break;
+
+                case 19: // Bonus offer refresh count (e.g. Precious 1011: f3=1)
+                {
+                    uint add = Math.Max(1u, f3);
+                    state.BonusOfferRefresh += add;
+                    EmitResult(new ENFAMIJGANH { RewardPoolRefresh = add });
+                    break;
+                }
+
+                case 22: // Free shop refresh bonus
+                    EmitResult(new ENFAMIJGANH { ShopRefresh = Math.Max(1u, f3) });
+                    break;
+
+                case 26: // Buff pool offer (Rouge2BuffPoolData: col 2 == f3, f4=count)
+                    if (f3 != 0)
+                    {
+                        int cnt = (int)Math.Max(1u, f4);
+                        batch.Add(new PendingOffer
+                        {
+                            Kind = "buff",
+                            Pool = f3,
+                            Count = cnt,
+                            AllowRefresh = cnt > 1,
+                        });
+                    }
+                    break;
+
+                case 101: // Free gun upgrade offer
+                {
+                    uint upgCnt = Math.Max(1u, f3);
+                    EmitResult(new ENFAMIJGANH { Upgrade = new LIPIBCHIEDC.Types.HIHCNDEKCEM { OFKCLHDIOOI = upgCnt } });
+                    batch.Add(new PendingOffer
+                    {
+                        Kind = "gun_upgrade",
+                        Pool = 0,
+                        Count = 1,
+                        FixedIds = [upgCnt],
+                        AllowRefresh = false,
+                    });
+                    break;
+                }
+            }
         }
 
         // ---------------------------------------------------------------- map generation from Rouge2MapLibraryData / Rouge2NodeLibraryData
@@ -751,6 +1384,8 @@ namespace Griffin.GameServer.Services
                 usedItems.Add(chipId);
                 Rouge2ChipData? cRow = Rows<Rouge2ChipData>().FirstOrDefault(r => r.Id == chipId);
                 uint finalPrice = price > 0 ? price : (cRow is null ? 20u : Math.Max(10u, TableFields.U(cRow, 17)));
+                if (state.ShopDiscountPermille > 0)
+                    finalPrice = Math.Max(1u, (uint)Math.Round(finalPrice * (1000u - Math.Min(800u, state.ShopDiscountPermille)) / 1000.0));
                 node.ShopGoods.Add(new ShopGoodState { Kind = 1, SlotId = slot++, ItemId = chipId, Price = finalPrice });
             }
         }
@@ -770,6 +1405,20 @@ namespace Griffin.GameServer.Services
             opening.AIDCCKPDEFL.AddRange(state.OpeningChips);
             opening.DJGHDKIDMKO.AddRange(state.OpeningPrecious);
             return opening;
+        }
+
+        private static LIPIBCHIEDC.Types.KBGHOGABCAO BuildExtraEventProto(ExtraEventState extra)
+        {
+            var proto = new LIPIBCHIEDC.Types.KBGHOGABCAO
+            {
+                EventId = extra.EventId,
+                JONLCAGBGJE = extra.Done,
+                PPKOENOLCIO = true,
+            };
+            proto.HKIFMICJODM.AddRange(extra.PickedOptions);
+            if (extra.Child is not null)
+                proto.ALGHBJNIDPI = BuildExtraEventProto(extra.Child);
+            return proto;
         }
 
         private BEIJDBCIDNC NodeProto(State state, MapNode node)
@@ -800,12 +1449,18 @@ namespace Griffin.GameServer.Services
                     EventId = node.EventId,
                     JONLCAGBGJE = node.EventDone,
                 };
-                ev.HKIFMICJODM.AddRange(node.EventOptions);
+                ev.HKIFMICJODM.AddRange(node.EventPickedOptions);
+                if (node.ExtraEvent is not null)
+                    ev.ALGHBJNIDPI = BuildExtraEventProto(node.ExtraEvent);
                 proto.EventInfo = ev;
             }
             else if (node.Type == 6 && node.ShopGoods.Count > 0)
             {
-                var shop = new BEIJDBCIDNC.Types.LBINEPMMBJI { IHIDHNBBBBN = node.ShopRefreshCount };
+                var shop = new BEIJDBCIDNC.Types.LBINEPMMBJI
+                {
+                    IHIDHNBBBBN = node.ShopRefreshCount,
+                    OBLIPNMEJJC = node.ShopClosed,
+                };
                 foreach (ShopGoodState g in node.ShopGoods)
                 {
                     if (g.Sold) continue;
@@ -876,6 +1531,8 @@ namespace Griffin.GameServer.Services
                     run.JGNJBEEBDPM[pid] = new Group { AIFPHPAJNJJ = -1 };
                 foreach ((uint bid, uint pts) in state.SectPoints)
                     run.NMMMKOFAJFJ[bid] = pts;
+                if (state.BonusOfferRefresh > 0)
+                    run.MMPOOGBEBIM[10003] = state.BonusOfferRefresh;
 
                 if (state.Layer > 0 && state.Layers.Count > 0)
                 {
@@ -905,6 +1562,11 @@ namespace Griffin.GameServer.Services
                     StartTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
                 };
 
+                SeasonState season = LoadSeason(uid, request.PlanId);
+                int maxOpeningGuns = OpeningGunCount + (int)TalentBonus(season, 8);
+                int maxOpeningChips = OpeningChipCount + (int)TalentBonus(season, 9);
+                int maxOpeningPrecious = OpeningPreciousCount + (int)TalentBonus(season, 10);
+
                 switch (request.EHBNJHGCLGNCase)
                 {
                     case CS_RougeGameOpening.EHBNJHGCLGNOneofCase.Difficulty:
@@ -922,7 +1584,7 @@ namespace Griffin.GameServer.Services
                     case CS_RougeGameOpening.EHBNJHGCLGNOneofCase.Sect:
                         state.Sect = request.Sect.IJPNIFKPALL;
                         state.Phase = (int)IFKECOJMCHO.Types.OKHIGJOBCNM.PhaseGun;
-                        SetOffer(state, "gun", OpeningGunPool);
+                        SetOffer(uid, state, "gun", OpeningGunPool);
                         break;
 
                     case CS_RougeGameOpening.EHBNJHGCLGNOneofCase.Gun:
@@ -931,12 +1593,12 @@ namespace Griffin.GameServer.Services
                             state.OpeningGuns.Add(request.Gun.GunId);
                             AddGunToRun(uid, state, request.Gun.GunId, replies);
                         }
-                        if (state.OpeningGuns.Count < OpeningGunCount)
-                            SetOffer(state, "gun", OpeningGunPool);
+                        if (state.OpeningGuns.Count < maxOpeningGuns)
+                            SetOffer(uid, state, "gun", OpeningGunPool);
                         else
                         {
                             state.Phase = (int)IFKECOJMCHO.Types.OKHIGJOBCNM.PhaseChip;
-                            SetOffer(state, "chip", OpeningChipPool);
+                            SetOffer(uid, state, "chip", OpeningChipPool);
                         }
                         break;
 
@@ -946,12 +1608,12 @@ namespace Griffin.GameServer.Services
                             state.OpeningChips.Add(request.Chip.ODMEICDCEDP);
                             AddChipToRun(uid, state, request.Chip.ODMEICDCEDP, replies);
                         }
-                        if (state.OpeningChips.Count < OpeningChipCount)
-                            SetOffer(state, "chip", OpeningChipPool);
+                        if (state.OpeningChips.Count < maxOpeningChips)
+                            SetOffer(uid, state, "chip", OpeningChipPool);
                         else
                         {
                             state.Phase = (int)IFKECOJMCHO.Types.OKHIGJOBCNM.PhasePrecious;
-                            SetOffer(state, "precious", OpeningPreciousPool);
+                            SetOffer(uid, state, "precious", OpeningPreciousPool);
                         }
                         break;
 
@@ -959,14 +1621,14 @@ namespace Griffin.GameServer.Services
                         if (request.Precious.JBGNPDHGCCB != 0)
                         {
                             state.OpeningPrecious.Add(request.Precious.JBGNPDHGCCB);
-                            AddPreciousToRun(uid, state, request.Precious.JBGNPDHGCCB, replies);
+                            AddPreciousToRun(uid, state, request.Precious.JBGNPDHGCCB, replies, triggerEffects: false);
                         }
-                        if (state.OpeningPrecious.Count < OpeningPreciousCount)
-                            SetOffer(state, "precious", OpeningPreciousPool);
+                        if (state.OpeningPrecious.Count < maxOpeningPrecious)
+                            SetOffer(uid, state, "precious", OpeningPreciousPool);
                         else
                         {
                             state.Phase = (int)IFKECOJMCHO.Types.OKHIGJOBCNM.PhaseConfirmStart;
-                            SetOffer(state, string.Empty);
+                            SetOffer(uid, state, string.Empty);
                         }
                         break;
 
@@ -977,8 +1639,16 @@ namespace Griffin.GameServer.Services
                         state.Layers.Clear();
                         state.Layers.Add(BuildRealLayer(1, state.Difficulty));
                         state.CurrentNode = 0;
-                        SetOffer(state, string.Empty);
+                        SetOffer(uid, state, string.Empty);
+                        // Clear previous run's saved battle lineup so a fresh run starts clean!
+                        accountState.Set<Handlers.StageHandler.SavedLineup?>(uid, $"rouge.lineup.{request.PlanId}", null);
                         replies.Add(new SC_RougeGameMapLayer { PlanId = request.PlanId, BDEGMAFIOFK = LayerProto(state, 1) });
+                        // Fire opening precious buffs on ConfirmStart (matching official Capture #9 [0053]..[0060])
+                        var startBatch = new List<PendingOffer>();
+                        foreach (uint pid in state.OpeningPrecious)
+                            TriggerPreciousBuffs(uid, state, pid, replies, startBatch, allowOffersRefresh: false);
+                        if (startBatch.Count > 0)
+                            EnqueueFrontAndActivate(uid, state, startBatch);
                         break;
 
                     case CS_RougeGameOpening.EHBNJHGCLGNOneofCase.Reopen:
@@ -1037,8 +1707,10 @@ namespace Griffin.GameServer.Services
 
                     case CS_RougeGameNode.OIALKMKLMKIOneofCase.Open:
                         state.CurrentNode = node.Id;
+                        if (node.Type == 5 && node.EventId != 0)
+                            RecordEventCollected(uid, state.Plan, node.EventId);
                         if (node.Type == 9 && !node.GunPicked && !node.Done)
-                            SetOffer(state, "gun", node.Pool != 0 ? node.Pool : OpeningGunPool);
+                            SetOffer(uid, state, "gun", node.Pool != 0 ? node.Pool : OpeningGunPool, allowRefresh: true);
                         break;
 
                     case CS_RougeGameNode.OIALKMKLMKIOneofCase.BattleOpen:
@@ -1055,18 +1727,23 @@ namespace Griffin.GameServer.Services
                     case CS_RougeGameNode.OIALKMKLMKIOneofCase.BattleSkip:
                         state.CurrentNode = node.Id;
                         if (!node.BattleWin)
-                            GrantBattleRewards(state, node, replies);
+                            GrantBattleRewards(uid, state, node, replies);
                         break;
 
                     case CS_RougeGameNode.OIALKMKLMKIOneofCase.Event:
                         state.CurrentNode = node.Id;
                         if (!node.EventDone)
                         {
+                            uint optId = request.Event?.KDLJGHCNJHN ?? 0;
                             node.EventDone = true;
-                            // Grant event reward: coins + a 3-chip offer (or precious/gun depending on option)
-                            state.ShopCoins += 10;
-                            replies.Add(new SC_RougeGameUpdate { PlanId = state.Plan, ShopCoin = state.ShopCoins });
-                            SetOffer(state, "chip", OpeningChipPool);
+                            if (node.EventId != 0)
+                                RecordEventCollected(uid, state.Plan, node.EventId);
+                            if (optId != 0 && !node.EventPickedOptions.Contains(optId))
+                                node.EventPickedOptions.Add(optId);
+                            var evBatch = new List<PendingOffer>();
+                            ResolveEventOption(uid, state, node, node.EventId, optId, replies, evBatch);
+                            if (evBatch.Count > 0)
+                                EnqueueFrontAndActivate(uid, state, evBatch);
                         }
                         break;
 
@@ -1103,14 +1780,14 @@ namespace Griffin.GameServer.Services
                         {
                             AddGunToRun(uid, state, request.Gun.GunId, replies);
                             node.GunPicked = true;
-                            SetOffer(state, string.Empty);
+                            EnqueueFrontAndActivate(uid, state, []);
                         }
                         break;
 
                     case CS_RougeGameNode.OIALKMKLMKIOneofCase.Finish:
                         state.CurrentNode = node.Id;
                         node.Done = true;
-                        SetOffer(state, string.Empty);
+                        SetOffer(uid, state, string.Empty);
                         replies.Add(new SC_RougeGameUpdate { PlanId = state.Plan, NodeFinish = node.Id });
                         break;
                 }
@@ -1123,6 +1800,38 @@ namespace Griffin.GameServer.Services
             }
         }
 
+        /// <summary>
+        /// Resolves a Rouge 2 event or extra-event option via the unified official 3-table chain:
+        /// <c>Rouge2EventOptionData.col7 -> Rouge2BuffData.col4 -> Rouge2EffectData</c>, emitting
+        /// <c>SC_RougeGameEffectResult</c>, <c>SC_RougeGameUpdate.BuffAddition</c>, and <c>SC_RougeGameUpdate.EventOption</c>.
+        /// </summary>
+        private void ResolveEventOption(uint uid, State state, MapNode? node, uint eventId, uint optionId, List<IMessage> replies, List<PendingOffer> batch)
+        {
+            PbMsg? optRow = optionId == 0 ? null : RawTables.ById("Rouge2EventOptionData").GetValueOrDefault(optionId);
+            uint buffId = optRow is null ? 0 : (uint)optRow.U(7);
+
+            if (buffId != 0)
+            {
+                ApplyBuff(uid, state, node, buffId, PLMNJEJEIAJ.Types.INMBPHKMPBM.SourceEvent, replies, batch);
+            }
+            else
+            {
+                // Fallback for synthetic/empty optionId
+                state.ShopCoins += 15;
+                replies.Add(new SC_RougeGameUpdate { PlanId = state.Plan, ShopCoin = state.ShopCoins });
+                batch.Add(new PendingOffer { Kind = "chip", Pool = OpeningChipPool, Count = 3, AllowRefresh = true });
+            }
+
+            if (eventId != 0 && optionId != 0)
+            {
+                replies.Add(new SC_RougeGameUpdate
+                {
+                    PlanId = state.Plan,
+                    EventOption = new SC_RougeGameUpdate.Types.OKJKGFFMBBB { CIBAPJPIMCE = eventId, JMCDDJDPMJH = optionId },
+                });
+            }
+        }
+
         private void HandleShopOp(uint uid, State state, MapNode node, byte[] rawShop, List<IMessage> replies)
         {
             if (rawShop.Length == 0)
@@ -1130,7 +1839,7 @@ namespace Griffin.GameServer.Services
             try
             {
                 PbMsg m = PbMsg.Parse(rawShop);
-                // Check common shop oneof tags (buy slot, refresh, sell chip, sell grade points)
+                // Shop oneof tags: 1=buy slot, 2=refresh, 3=close shop (OBLIPNMEJJC), 4=sell chip, 5=sell grade points
                 if (m.Msg(1) is { } buyMsg && buyMsg.U(1) is var slotId and > 0)
                 {
                     ShopGoodState? good = node.ShopGoods.FirstOrDefault(g => g.SlotId == slotId && !g.Sold);
@@ -1138,15 +1847,20 @@ namespace Griffin.GameServer.Services
                     {
                         state.ShopCoins -= good.Price;
                         good.Sold = true;
+                        var buyBatch = new List<PendingOffer>();
+                        if (good.Kind == 1) AddChipToRun(uid, state, good.ItemId, replies, buyBatch);
+                        else if (good.Kind == 2) AddPreciousToRun(uid, state, good.ItemId, replies, buyBatch, triggerEffects: true);
                         replies.Add(new SC_RougeGameUpdate { PlanId = state.Plan, ShopCoin = state.ShopCoins });
-                        if (good.Kind == 1) AddChipToRun(uid, state, good.ItemId, replies);
-                        else if (good.Kind == 2) AddPreciousToRun(uid, state, good.ItemId, replies);
+                        if (buyBatch.Count > 0)
+                            EnqueueFrontAndActivate(uid, state, buyBatch);
                     }
                 }
                 else if (m.Msg(2) is not null)
                 {
-                    // Refresh shop
-                    uint cost = 5;
+                    // Refresh shop: honor free refreshes granted by Rouge2TalentData type 6 (支援终端重置)
+                    SeasonState season = LoadSeason(uid, state.Plan);
+                    uint freeRefreshes = TalentBonus(season, 6);
+                    uint cost = node.ShopRefreshCount < freeRefreshes ? 0u : 5u;
                     if (state.ShopCoins >= cost)
                     {
                         state.ShopCoins -= cost;
@@ -1155,12 +1869,26 @@ namespace Griffin.GameServer.Services
                         replies.Add(new SC_RougeGameUpdate { PlanId = state.Plan, ShopCoin = state.ShopCoins });
                     }
                 }
+                else if (m.Msg(3) is not null)
+                {
+                    node.ShopClosed = true;
+                }
                 else if (m.Msg(4) is { } sellChip && (uint)sellChip.U(1) is var chipId and > 0)
                 {
-                    if (state.Chips.Remove(chipId))
+                    if (RemoveChipFromRun(state, chipId, replies))
                     {
                         state.ShopCoins += 10;
-                        replies.Add(new SC_RougeGameUpdate { PlanId = state.Plan, ChipDelete = chipId });
+                        replies.Add(new SC_RougeGameUpdate { PlanId = state.Plan, ShopCoin = state.ShopCoins });
+                    }
+                }
+                else if (m.Msg(5) is { } sellPts && (uint)sellPts.U(1) is var amt and > 0)
+                {
+                    uint sold = Math.Min(amt, state.GradePoints);
+                    if (sold > 0)
+                    {
+                        state.GradePoints -= sold;
+                        state.ShopCoins += sold;
+                        replies.Add(new SC_RougeGameUpdate { PlanId = state.Plan, GradePoint = state.GradePoints });
                         replies.Add(new SC_RougeGameUpdate { PlanId = state.Plan, ShopCoin = state.ShopCoins });
                     }
                 }
@@ -1182,49 +1910,74 @@ namespace Griffin.GameServer.Services
                     return;
                 }
 
+                MapNode? curNode = state.Layers.SelectMany(l => l.Nodes).FirstOrDefault(n => n.Id == state.CurrentNode);
+                var batch = new List<PendingOffer>();
+
                 switch (request.EANNMDMFKHDCase)
                 {
                     case CS_RougeGameOption.EANNMDMFKHDOneofCase.Gun:
                         if (request.Gun.GunId != 0)
                             AddGunToRun(uid, state, request.Gun.GunId, replies);
-                        if (state.Layers.SelectMany(l => l.Nodes).FirstOrDefault(n => n.Id == state.CurrentNode) is { Type: 9 } gNode)
-                            gNode.GunPicked = true;
-                        SetOffer(state, string.Empty);
+                        if (curNode is { Type: 9 })
+                            curNode.GunPicked = true;
+                        EnqueueFrontAndActivate(uid, state, batch);
                         break;
 
                     case CS_RougeGameOption.EANNMDMFKHDOneofCase.Chip:
                         if (request.Chip.ODMEICDCEDP != 0)
-                            AddChipToRun(uid, state, request.Chip.ODMEICDCEDP, replies);
-                        SetOffer(state, string.Empty);
+                            AddChipToRun(uid, state, request.Chip.ODMEICDCEDP, replies, batch);
+                        EnqueueFrontAndActivate(uid, state, batch);
                         break;
 
                     case CS_RougeGameOption.EANNMDMFKHDOneofCase.Precious:
+                    {
+                        bool allowRef = state.OfferRefreshNum > 0 || state.CurrentNode != 0;
                         if (request.Precious.JBGNPDHGCCB != 0)
-                            AddPreciousToRun(uid, state, request.Precious.JBGNPDHGCCB, replies);
-                        SetOffer(state, string.Empty);
+                            AddPreciousToRun(uid, state, request.Precious.JBGNPDHGCCB, replies, batch, triggerEffects: true, allowOffersRefresh: allowRef);
+                        EnqueueFrontAndActivate(uid, state, batch);
                         break;
+                    }
+
+                    case CS_RougeGameOption.EANNMDMFKHDOneofCase.Buff:
+                    {
+                        uint entryId = request.Buff.HHKIGDIMFGC;
+                        PbMsg? poolRow = entryId == 0 ? null : RawTables.ById("Rouge2BuffPoolData").GetValueOrDefault(entryId);
+                        uint buffId = poolRow is not null ? (uint)poolRow.U(3) : entryId;
+                        if (buffId != 0)
+                            ApplyBuff(uid, state, curNode, buffId, PLMNJEJEIAJ.Types.INMBPHKMPBM.SourceEvent, replies, batch);
+                        EnqueueFrontAndActivate(uid, state, batch);
+                        break;
+                    }
 
                     case CS_RougeGameOption.EANNMDMFKHDOneofCase.RefreshGun:
-                    {
-                        uint r = state.OfferRefreshNum + 1;
-                        SetOffer(state, "gun", state.OfferPool);
-                        state.OfferRefreshNum = r;
-                        break;
-                    }
                     case CS_RougeGameOption.EANNMDMFKHDOneofCase.RefreshChip:
-                    {
-                        uint r = state.OfferRefreshNum + 1;
-                        SetOffer(state, "chip", state.OfferPool);
-                        state.OfferRefreshNum = r;
-                        break;
-                    }
                     case CS_RougeGameOption.EANNMDMFKHDOneofCase.RefreshPrecious:
+                    case CS_RougeGameOption.EANNMDMFKHDOneofCase.RefreshBuff:
                     {
-                        uint r = state.OfferRefreshNum + 1;
-                        SetOffer(state, "precious", state.OfferPool);
-                        state.OfferRefreshNum = r;
+                        string expectedKind = request.EANNMDMFKHDCase switch
+                        {
+                            CS_RougeGameOption.EANNMDMFKHDOneofCase.RefreshGun => "gun",
+                            CS_RougeGameOption.EANNMDMFKHDOneofCase.RefreshChip => "chip",
+                            CS_RougeGameOption.EANNMDMFKHDOneofCase.RefreshPrecious => "precious",
+                            _ => "buff",
+                        };
+                        if (state.OfferRefreshNum > 0 && (state.OfferKind == expectedKind || string.IsNullOrEmpty(state.OfferKind)))
+                        {
+                            uint nextRef = state.OfferRefreshNum - 1;
+                            var prev = state.Offer.ToList();
+                            var reroll = new PendingOffer
+                            {
+                                Kind = expectedKind,
+                                Pool = state.OfferPool,
+                                Count = Math.Max(1, state.OfferCount),
+                                CanGiveUp = state.OfferCanGiveUp,
+                                AllowRefresh = true,
+                            };
+                            ActivateOffer(uid, state, reroll, extraExclude: prev, overrideRefreshNum: nextRef);
+                        }
                         break;
                     }
+
                     case CS_RougeGameOption.EANNMDMFKHDOneofCase.GunUpgrade:
                     {
                         RunGun? target = state.Guns.FirstOrDefault(g => g.GunId == request.GunUpgrade.GunId);
@@ -1233,11 +1986,48 @@ namespace Griffin.GameServer.Services
                             target.Grade++;
                             replies.Add(new SC_RougeGameUpdate { PlanId = state.Plan, GunUpdate = ToStageEnemy(target) });
                         }
-                        SetOffer(state, string.Empty);
+                        EnqueueFrontAndActivate(uid, state, batch);
                         break;
                     }
+
+                    case CS_RougeGameOption.EANNMDMFKHDOneofCase.ExtraEvent:
+                    {
+                        uint optId = request.ExtraEvent.KDLJGHCNJHN;
+                        uint activeEvId = state.OfferKind == "event" && state.Offer.Count > 0 ? state.Offer[0] : 0;
+                        ExtraEventState? extra = FindActiveExtraEvent(curNode, activeEvId);
+                        uint evId = extra?.EventId ?? activeEvId;
+                        if (extra is not null)
+                        {
+                            extra.Done = true;
+                            if (optId != 0 && !extra.PickedOptions.Contains(optId))
+                                extra.PickedOptions.Add(optId);
+                        }
+                        if (evId != 0)
+                            RecordEventCollected(uid, state.Plan, evId);
+                        ResolveEventOption(uid, state, curNode, evId, optId, replies, batch);
+                        EnqueueFrontAndActivate(uid, state, batch);
+                        break;
+                    }
+
+                    case CS_RougeGameOption.EANNMDMFKHDOneofCase.BattleOpen:
+                    {
+                        uint battleId = request.BattleOpen.BattleId;
+                        if (battleId == 0 && state.OfferKind == "battle" && state.Offer.Count > 0)
+                            battleId = state.Offer[0];
+                        if (battleId != 0)
+                        {
+                            state.PendingEventBattleId = battleId;
+                            state.PendingEventStageId = Rows<Rouge2BattlePoolData>().FirstOrDefault(r => r.Id == battleId) is { } bRow
+                                ? TableFields.U(bRow, 3) : 0u;
+                            state.OfferKind = "battle";
+                            state.Offer = [battleId];
+                            state.OfferBattleOpened = true;
+                        }
+                        break;
+                    }
+
                     case CS_RougeGameOption.EANNMDMFKHDOneofCase.GiveUp:
-                        SetOffer(state, string.Empty);
+                        EnqueueFrontAndActivate(uid, state, batch);
                         break;
                 }
 
@@ -1266,7 +2056,7 @@ namespace Griffin.GameServer.Services
                     if (state.Layers.Count < state.Layer)
                         state.Layers.Add(BuildRealLayer(state.Layer, state.Difficulty));
                     state.CurrentNode = 0;
-                    SetOffer(state, string.Empty);
+                    SetOffer(uid, state, string.Empty);
                 }
 
                 SaveRun(uid, state, request.PlanId);
@@ -1299,6 +2089,17 @@ namespace Griffin.GameServer.Services
                 State? state = LoadRun(uid, plan);
                 if (state is null)
                     return HNINDAOJCKP.RougeNodeOpenIdx;
+
+                // Event ambush battle (CS_StageStart carries nodeId=0, GDBEPAKOHEN=true; Capture #9 [0344]/[0519])
+                if (nodeId == 0 && state.PendingEventBattleId != 0)
+                {
+                    if (stageId != 0 && state.PendingEventStageId == 0)
+                        state.PendingEventStageId = stageId;
+                    state.OfferBattleOpened = true;
+                    SaveRun(uid, state, plan);
+                    return null;
+                }
+
                 MapNode? node = state.Layers.SelectMany(l => l.Nodes).FirstOrDefault(n => n.Id == nodeId);
                 if (node is null)
                     return HNINDAOJCKP.RougeNodeOpenIdCfg;
@@ -1330,15 +2131,45 @@ namespace Griffin.GameServer.Services
             }
         }
 
+        public IReadOnlyList<uint> BattleBuffsFor(uint uid, uint plan)
+        {
+            lock (AccountLock.For(uid))
+            {
+                State? state = LoadRun(uid, plan);
+                if (state is null || state.SlgBuffs.Count == 0)
+                    return [];
+                List<uint> ids = [];
+                foreach ((uint buffId, uint count) in state.SlgBuffs)
+                {
+                    if (count == 0) continue;
+                    PbMsg? row = RawTables.ById("Rouge2BuffData").GetValueOrDefault(buffId);
+                    if (row is null) continue;
+                    foreach (string part in row.Str(4).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                        if (uint.TryParse(part, out uint slgId) && slgId != 0)
+                            ids.Add(slgId);
+                }
+                return ids;
+            }
+        }
+
         public uint BattleLevelOf(uint uid, uint plan, uint nodeId)
         {
             lock (AccountLock.For(uid))
             {
                 State? state = LoadRun(uid, plan);
                 if (state is null) return 25;
+                uint diffOffset = state.Difficulty > 1 ? (state.Difficulty - 1u) * 5u : 0u;
+                // Official Capture #9 (8/8 battles: 61146=25, 61213=28, 61312=31, 61313=31, 61424=35, 61231=37, 61315=43)
+                // matches StageData col 29 (stage battle level) exactly at Difficulty 1, plus difficulty scaling on Diff 2..5.
+                uint stageId = nodeId == 0
+                    ? state.PendingEventStageId
+                    : (state.Layers.SelectMany(l => l.Nodes).FirstOrDefault(n => n.Id == nodeId)?.StageId ?? 0u);
+                uint stageLv = stageId != 0 && Rows<StageData>().FirstOrDefault(r => r.Id == stageId) is { } stageRow
+                    ? TableFields.U(stageRow, 29)
+                    : 0u;
+                if (stageLv > 0)
+                    return Math.Min(65u, stageLv + diffOffset);
                 uint layer = Math.Max(1u, state.Layer);
-                uint diffOffset = state.Difficulty > 1 ? (state.Difficulty - 1) * 5u : 0u;
-                // Official Capture #7 Layer 1 diff 1 = 25, scaling cleanly per layer & difficulty
                 return Math.Min(65u, 25u + (layer - 1u) * 7u + diffOffset);
             }
         }
@@ -1352,7 +2183,12 @@ namespace Griffin.GameServer.Services
             lock (AccountLock.For(uid))
             {
                 State? state = LoadRun(uid, plan);
-                var other = new LLNGDCKAAPD { PlanId = plan, JBEONCNOEEA = nodeId };
+                var other = new LLNGDCKAAPD
+                {
+                    PlanId = plan,
+                    JBEONCNOEEA = nodeId,
+                    GDBEPAKOHEN = nodeId == 0,
+                };
                 if (state is null)
                     return other;
 
@@ -1395,20 +2231,102 @@ namespace Griffin.GameServer.Services
             }
         }
 
-        private void GrantBattleRewards(State state, MapNode node, List<IMessage> push)
+        private void GrantBattleRewardsCore(uint uid, State state, uint battleId, List<IMessage> push)
         {
-            node.BattleWin = true;
-            node.BattleRewardGiven = true;
-            Rouge2BattlePoolData? bRow = Rows<Rouge2BattlePoolData>().FirstOrDefault(r => r.Id == node.BattleId);
+            Rouge2BattlePoolData? bRow = Rows<Rouge2BattlePoolData>().FirstOrDefault(r => r.Id == battleId);
             uint coinAdd = ParseRangeMid(bRow is null ? "" : TableFields.S(bRow, 5), 5u);
+            uint coinBonusPct = TalentBonus(LoadSeason(uid, state.Plan), 12);
+            if (coinBonusPct > 0)
+                coinAdd = (uint)Math.Round(coinAdd * (100u + coinBonusPct) / 100.0);
             uint gradeAdd = ParseRangeMid(bRow is null ? "" : TableFields.S(bRow, 6), 10u);
             uint chipPool = bRow is not null && uint.TryParse(TableFields.S(bRow, 4), out uint cp) && cp != 0 ? cp : OpeningChipPool;
 
             state.ShopCoins += coinAdd;
-            state.GradePoints += gradeAdd;
             push.Add(new SC_RougeGameUpdate { PlanId = state.Plan, ShopCoin = state.ShopCoins });
+            if (state.BattleCoinBonusPermille > 0 && coinAdd > 0)
+            {
+                uint bonusCoins = Math.Max(1u, (uint)Math.Round(coinAdd * state.BattleCoinBonusPermille / 1000.0));
+                state.ShopCoins += bonusCoins;
+                push.Add(new SC_RougeGameUpdate { PlanId = state.Plan, ShopCoin = state.ShopCoins });
+            }
+            state.GradePoints += gradeAdd;
             push.Add(new SC_RougeGameUpdate { PlanId = state.Plan, GradePoint = state.GradePoints });
-            SetOffer(state, "chip", chipPool);
+
+            // Tick down active SLG battle buffs / curses (e.g. 102021: f23 SlgBuffCountUpdate, f20 SlgBuffDelete)
+            foreach (uint sbid in state.SlgBuffs.Keys.ToList())
+            {
+                uint left = state.SlgBuffs[sbid] > 1 ? state.SlgBuffs[sbid] - 1 : 0u;
+                if (left > 0)
+                {
+                    state.SlgBuffs[sbid] = left;
+                    push.Add(new SC_RougeGameUpdate
+                    {
+                        PlanId = state.Plan,
+                        SlgBuffCountUpdate = new SC_RougeGameUpdate.Types.GKIANEEGOKI { OGDIAOFKCIA = sbid, Count = left },
+                    });
+                }
+                else
+                {
+                    state.SlgBuffs.Remove(sbid);
+                    push.Add(new SC_RougeGameUpdate
+                    {
+                        PlanId = state.Plan,
+                        SlgBuffCountUpdate = new SC_RougeGameUpdate.Types.GKIANEEGOKI { OGDIAOFKCIA = sbid, Count = 0 },
+                    });
+                    push.Add(new SC_RougeGameUpdate { PlanId = state.Plan, SlgBuffDelete = sbid });
+                }
+            }
+
+            var battleOffers = new List<PendingOffer>
+            {
+                new() { Kind = "chip", Pool = chipPool, Count = 3, AllowRefresh = true },
+            };
+
+            // Extra post-battle chip offer charges (e.g. Precious 1005: f22 BuffCountUpdate + PMKLMGFKBLG=true)
+            if (state.ExtraBattleChipOffers > 0)
+            {
+                state.ExtraBattleChipOffers--;
+                push.Add(new SC_RougeGameUpdate
+                {
+                    PlanId = state.Plan,
+                    BuffCountUpdate = new SC_RougeGameUpdate.Types.MGPGNGOLLJP
+                    {
+                        FHNNKPLCLPI = state.ExtraBattleChipBuffSeq,
+                        OGDIAOFKCIA = state.ExtraBattleChipBuffId,
+                        Count = state.ExtraBattleChipOffers,
+                    },
+                });
+                if (state.ExtraBattleChipOffers == 0 && state.ExtraBattleChipBuffId != 0)
+                {
+                    push.Add(new SC_RougeGameUpdate
+                    {
+                        PlanId = state.Plan,
+                        BuffDelete = new PLMNJEJEIAJ
+                        {
+                            FHNNKPLCLPI = state.ExtraBattleChipBuffSeq,
+                            OGDIAOFKCIA = state.ExtraBattleChipBuffId,
+                            EKJAPMBFOIH = PLMNJEJEIAJ.Types.INMBPHKMPBM.SourcePrecious,
+                        },
+                    });
+                }
+                battleOffers.Add(new PendingOffer
+                {
+                    Kind = "chip",
+                    Pool = state.ExtraBattleChipPool != 0 ? state.ExtraBattleChipPool : OpeningChipPool,
+                    Count = 3,
+                    CanGiveUp = true,
+                    AllowRefresh = true,
+                });
+            }
+
+            EnqueueFrontAndActivate(uid, state, battleOffers);
+        }
+
+        private void GrantBattleRewards(uint uid, State state, MapNode node, List<IMessage> push)
+        {
+            node.BattleWin = true;
+            node.BattleRewardGiven = true;
+            GrantBattleRewardsCore(uid, state, node.BattleId, push);
         }
 
         private static uint ParseRangeMid(string text, uint fallback)
@@ -1428,13 +2346,38 @@ namespace Griffin.GameServer.Services
                 State? state = LoadRun(uid, plan);
                 if (state is null)
                     return;
+
+                // Event ambush battle resolution (nodeId == 0; Capture #9 [0353]..[0356] / [0528]..[0544])
+                if (nodeId == 0 && state.PendingEventBattleId != 0)
+                {
+                    uint ambushBattleId = state.PendingEventBattleId;
+                    if (won)
+                    {
+                        state.PendingEventBattleId = 0;
+                        state.PendingEventStageId = 0;
+                        state.OfferBattleOpened = false;
+                        GrantBattleRewardsCore(uid, state, ambushBattleId, push);
+                    }
+                    SaveRun(uid, state, plan);
+                    MapNode? evNode = state.Layers.SelectMany(l => l.Nodes).FirstOrDefault(n => n.Id == state.CurrentNode);
+                    var evResp = new SC_RougeGameNode
+                    {
+                        PlanId = plan,
+                        GCMADDJNGMI = evNode is not null ? NodeProto(state, evNode) : new BEIJDBCIDNC(),
+                    };
+                    if (OfferProto(uid, state) is { } evOffer)
+                        evResp.FADFGFNOGEB = evOffer;
+                    push.Add(evResp);
+                    return;
+                }
+
                 MapNode? node = state.Layers.SelectMany(l => l.Nodes).FirstOrDefault(n => n.Id == nodeId)
                     ?? state.Layers.SelectMany(l => l.Nodes).FirstOrDefault(n => n.Id == state.CurrentNode);
                 if (node is null)
                     return;
 
                 if (won && !node.BattleWin)
-                    GrantBattleRewards(state, node, push);
+                    GrantBattleRewards(uid, state, node, push);
 
                 SaveRun(uid, state, plan);
                 var resp = new SC_RougeGameNode { PlanId = plan, GCMADDJNGMI = NodeProto(state, node) };
@@ -1449,8 +2392,15 @@ namespace Griffin.GameServer.Services
             lock (AccountLock.For(uid))
             {
                 State? state = LoadRun(uid, PlanId);
-                MapNode? node = state?.Layers.SelectMany(l => l.Nodes).FirstOrDefault(n => n.Id == state.CurrentNode && n.StageId == stageId);
-                if (state is null || node is null || !won || node.BattleWin)
+                if (state is null)
+                    return;
+                if (state.PendingEventBattleId != 0 && state.PendingEventStageId == stageId)
+                {
+                    EndBattle(uid, PlanId, 0, won, push);
+                    return;
+                }
+                MapNode? node = state.Layers.SelectMany(l => l.Nodes).FirstOrDefault(n => n.Id == state.CurrentNode && n.StageId == stageId);
+                if (node is null || !won || node.BattleWin)
                     return;
                 EndBattle(uid, PlanId, node.Id, won, push);
             }
@@ -1489,17 +2439,22 @@ namespace Griffin.GameServer.Services
                 CDPCJHMOCPM outcome = reason == CDPCJHMOCPM.RougeFinishOptionBattleFailure ? reason
                     : complete ? CDPCJHMOCPM.RougeFinishReasonSuccessQuit : reason;
 
-                // Official Rouge2SettlementData unit scores: 1=5, 2=1, 3=4, 4=8, 5=15, 6=2, 8=30, 9=0 (point_num display)
+                // Table-driven Rouge2SettlementData unit scores (col 1 = type, col 4 = unitScore), with verified fallback
+                Dictionary<uint, uint> unitScores = RawTables.Rows("Rouge2SettlementData")
+                    .Where(r => r.U(1) > 0)
+                    .ToDictionary(r => (uint)r.U(1), r => (uint)r.U(4));
+                uint UnitOf(uint type, uint fallback) => unitScores.TryGetValue(type, out uint v) ? v : fallback;
+
                 (uint Type, uint Count, uint Unit)[] rowSpecs =
                 [
-                    (1, layersCleared, 5),
-                    (2, nodesDone, 1),
-                    (3, normalWon, 4),
-                    (4, hardWon, 8),
-                    (5, bossWon, 15),
-                    (6, chipCount, 2),
-                    (8, finalWon, 30),
-                    (9, totalBuildPts, 0),
+                    (1, layersCleared, UnitOf(1, 5)),
+                    (2, nodesDone, UnitOf(2, 1)),
+                    (3, normalWon, UnitOf(3, 4)),
+                    (4, hardWon, UnitOf(4, 8)),
+                    (5, bossWon, UnitOf(5, 15)),
+                    (6, chipCount, UnitOf(6, 2)),
+                    (8, finalWon, UnitOf(8, 30)),
+                    (9, totalBuildPts, UnitOf(9, 0)),
                 ];
 
                 long elapsed = state.StartTime == 0 ? 0 : Math.Max(0, DateTimeOffset.UtcNow.ToUnixTimeSeconds() - state.StartTime);

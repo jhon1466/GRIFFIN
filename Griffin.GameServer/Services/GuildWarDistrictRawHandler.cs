@@ -65,6 +65,7 @@ namespace Griffin.GameServer.Services
             {
                 state.SingleQuestDay = today;
                 state.ClaimedSingleQuests.Clear();
+                SaveState(accountState, uid, season, state);
             }
             return state;
         }
@@ -168,9 +169,7 @@ namespace Griffin.GameServer.Services
         {
             uint seasonGroup = war.Plan() is { } plan ? TableFields.U(plan, 6) : 3u;
             long now = GuildService.Now();
-            List<PbMsg> rows = RawTables.Rows("GuildwarSinglequestDailyData")
-                .Where(r => r.U(3) == seasonGroup)
-                .OrderBy(r => r.U(4)).ToList();
+            IReadOnlyList<PbMsg> rows = GuildWarTables.DailyQuestRows(seasonGroup);
             // Prefer current date window; otherwise pick the latest exploration-phase row (e.g. 3009 with quests 3000101..3000103)
             return rows.FirstOrDefault(r => r.U(4) <= (ulong)now && (ulong)now < r.U(5))
                 ?? rows.LastOrDefault(r => r.Nums(7).Count >= 3)
@@ -213,9 +212,7 @@ namespace Griffin.GameServer.Services
             // Field 7 (4.0.5171 District faction progress): supply solo-scaled force scores so all 5 ForceTarget milestones
             // and Rank 1 rewards are reachable by a single player without needing 1000+ other players.
             uint seasonGroup = war.Plan() is { } plan ? TableFields.U(plan, 6) : 3u;
-            List<uint> activePhases = RawTables.Rows("GuildwarForceTargetData")
-                .Where(r => r.U(4) == seasonGroup)
-                .Select(r => (uint)r.U(6)).Distinct().OrderBy(x => x).ToList();
+            IReadOnlyList<uint> activePhases = GuildWarTables.ActivePhases(seasonGroup);
             if (activePhases.Count == 0)
                 activePhases = [30002u, 30004u];
 
@@ -232,9 +229,7 @@ namespace Griffin.GameServer.Services
                 PbW distVal = new();
                 foreach (uint ph in activePhases)
                 {
-                    PbMsg? ftRow = RawTables.Rows("GuildwarForceTargetData")
-                        .FirstOrDefault(r => r.U(4) == seasonGroup && r.U(5) == force && r.U(6) == ph)
-                        ?? RawTables.Rows("GuildwarForceTargetData").FirstOrDefault(r => r.U(6) == ph);
+                    PbMsg? ftRow = GuildWarTables.ForceTarget(seasonGroup, force, ph);
                     ulong topTarget = ftRow is not null ? Math.Max(ftRow.U(21), 16_000_000UL) : 36_000_000UL;
                     PbW forceMap = new();
                     foreach (uint fid in forceIds)
@@ -275,7 +270,7 @@ namespace Griffin.GameServer.Services
 
                     bool grantedAny = false;
                     // 1) GuildwarSinglequestData (Capture #8: rewardType=6, questId=3009, reward_ids=[3000101])
-                    if (RawTables.Rows("GuildwarSinglequestData").FirstOrDefault(r => r.U(1) == qid) is { } sqRow)
+                    if (GuildWarTables.SingleQuest(qid) is { } sqRow)
                     {
                         if (sqRow.Msg(8) is { } rewMsg)
                         {
@@ -294,7 +289,7 @@ namespace Griffin.GameServer.Services
                         districtGain += (uint)sqRow.U(15);
                     }
                     // 2) GuildwarDistrictTaskData (col 10 = "item:count", col 11 = district points)
-                    else if (RawTables.Rows("GuildwarDistrictTaskData").FirstOrDefault(r => r.U(1) == qid) is { } dtRow)
+                    else if (GuildWarTables.DistrictTask(qid) is { } dtRow)
                     {
                         foreach ((uint itemId, int count) in rewards.ParseRewards(dtRow.Str(10)))
                         {
@@ -357,11 +352,7 @@ namespace Griffin.GameServer.Services
             uint seasonGroup = war.Plan() is { } plan ? TableFields.U(plan, 6) : 3u;
             uint totalPoints = explore.TotalPoints(uid, season);
             List<uint> requested = req.Nums(2).Select(x => (uint)x).Distinct().ToList();
-            List<PbMsg> rows = RawTables.Rows("GuildwarIndividualrewardData")
-                .Where(r => r.U(3) == seasonGroup)
-                .OrderBy(r => r.U(1)).ToList();
-            if (rows.Count == 0)
-                rows = RawTables.Rows("GuildwarIndividualrewardData").OrderBy(r => r.U(1)).ToList();
+            IReadOnlyList<PbMsg> rows = GuildWarTables.IndividualRewards(seasonGroup);
 
             List<uint> newlyClaimed = [];
             List<IMessage> push = [];
@@ -421,10 +412,8 @@ namespace Griffin.GameServer.Services
             uint mask = state.ClaimedTargets.GetValueOrDefault(phaseOrAreaId);
 
             // Capture #8 [0319]/[0556]: field 2 is the phaseId (30002 / 30004) in GuildwarForceTargetData (cols 14,16,18,20,22)
-            PbMsg? ftRow = RawTables.Rows("GuildwarForceTargetData")
-                .FirstOrDefault(r => r.U(4) == seasonGroup && r.U(5) == force && r.U(6) == phaseOrAreaId)
-                ?? RawTables.Rows("GuildwarForceTargetData").FirstOrDefault(r => r.U(6) == phaseOrAreaId);
-            PbMsg? areaRow = ftRow is null ? RawTables.Rows("GuildwarAreaData").FirstOrDefault(r => r.U(1) == phaseOrAreaId) : null;
+            PbMsg? ftRow = GuildWarTables.ForceTarget(seasonGroup, force, phaseOrAreaId);
+            PbMsg? areaRow = ftRow is null ? GuildWarTables.Area(phaseOrAreaId) : null;
 
             List<IMessage> push = [];
             using (RewardDrops drops = RewardDrops.Begin())
@@ -482,9 +471,7 @@ namespace Griffin.GameServer.Services
             if (!state.ClaimedRankPhases.Contains(phaseId))
             {
                 state.ClaimedRankPhases.Add(phaseId);
-                PbMsg? ftRow = RawTables.Rows("GuildwarForceTargetData")
-                    .FirstOrDefault(r => r.U(4) == seasonGroup && r.U(5) == force && r.U(6) == phaseId)
-                    ?? RawTables.Rows("GuildwarForceTargetData").FirstOrDefault(r => r.U(6) == phaseId);
+                PbMsg? ftRow = GuildWarTables.ForceTarget(seasonGroup, force, phaseId);
                 // Col 24 = Rank 1 reward (e.g. "1310109:1,1:200,800001:1500"), fallback Col 25 = Rank 2 ("1:150,800001:1000")
                 string rewardStr = ftRow?.Str(24) is { Length: > 0 } r1 ? r1 : (ftRow?.Str(25) ?? "1:150,800001:1000");
                 using (RewardDrops drops = RewardDrops.Begin())

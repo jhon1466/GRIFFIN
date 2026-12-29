@@ -526,7 +526,8 @@ namespace Griffin.GameServer.Handlers
             IReadOnlyList<uint> supportRows = SupportChips.ActiveRows(tableService, accountState, account.Uid);
             IReadOnlyList<(ulong Id, uint StcId)> publicKeys = PublicTalentHandler.ItemsOf(accountState, account.Uid);
             StatInputs InputsOf(GunEntity gun) => PresetLoadouts.TryGetValue(gun, out PresetLoadout? preset)
-                ? BaseInputsOf(gun) with { ModAffixes = preset.ModAffixes, ModSkills = preset.ModSkills, PresetSkills = preset.Skills, PresetKeys = preset.Keys, PresetExtraSkills = preset.ExtraSkills }
+                ? new StatInputs(gun, 0, EmptyPassedStages, preset.ModAffixes, [], [], [], [],
+                    preset.ModSkills, null, preset.Skills, preset.Keys, [], [], preset.ExtraSkills)
                 : BaseInputsOf(gun);
             StatInputs BaseInputsOf(GunEntity gun) => new(gun, controlRoomLevel, passedStages,
                 (WeaponOf(gun)?.EquippedModIds ?? []).Where(id => id != 0).Select(id => mods.FirstOrDefault(m => m.Id == id)).Where(m => m is not null)
@@ -568,8 +569,10 @@ namespace Griffin.GameServer.Handlers
                         gun.CostumeId = ownedForCosmetics.CostumeId;
                         gun.CostumeParts = ownedForCosmetics.CostumeParts;
                     }
-                    if (member.PresetId != 0 && tableService.GetTable<GunPresetData>().FirstOrDefault(row => row.Id == member.PresetId) is { } memberPreset)
-                        PresetLoadouts.AddOrUpdate(gun, LoadoutOf(memberPreset, (uint)Math.Max(1, gun.Level)));
+                    PresetLoadout loadout = member.PresetId != 0 && tableService.GetTable<GunPresetData>().FirstOrDefault(row => row.Id == member.PresetId) is { } memberPreset
+                        ? LoadoutOf(memberPreset, (uint)Math.Max(1, gun.Level))
+                        : new PresetLoadout(null, [], [], [], [], []);
+                    PresetLoadouts.AddOrUpdate(gun, loadout);
                     playerUnits.Add(BattleUnitBuilder.GunUnit(tableService, unitId, gun.GunId, gun.ToProtoGunCharacter(), WeaponOf(gun), RotationOf(unitId), InputsOf(gun)));
                 }
             }
@@ -666,9 +669,9 @@ namespace Griffin.GameServer.Handlers
                 }
             }
 
-            // The support formation of the battle (A-95): in GuildWar exploration (拓界征途), deploy the faction's armed squads
-            // (e.g. 1108 美食家 + 2301 兵蚁S12); otherwise use the formation chosen in 备勤区.
-            SupportTeams.Battle? support = togetherGun != 0
+            // The support formation of the battle (A-95): omitted in Together battles and 遗珍回收 (Rouge 1/2, matching official Captures #7 & #9);
+            // in GuildWar exploration (拓界征途), deploy the faction's armed squads (e.g. 1108 美食家 + 2301 兵蚁S12); otherwise use 备勤区.
+            SupportTeams.Battle? support = togetherGun != 0 || rougePlan != 0
                 ? null
                 : (guildWarExplore.SquadForStage(account.Uid, stage.Id) is not null
                     ? guildWarExplore.ForceSupportBattle(account.Uid) ?? SupportTeams.ForBattle(tableService, accountState, account.Uid)
@@ -676,10 +679,18 @@ namespace Griffin.GameServer.Handlers
             if (support is not null)
                 playerUnits.Add(BattleUnitBuilder.SupportUnit(support, 60u));
 
+            // Inject SLG battle-level buffs into StageBattle.Side[PlayerSide] field 5 (verified in Capture #9 Rouge2 [0463] & Capture #10 GuildWar [0256]/[0370]):
+            // GuildWar V2 fortify/defense/sentry/trap/area buffs, or Rouge2 active SLG curses/buffs.
+            List<uint> sideBuffs = [];
+            if (rougePlan != 0 && rouge2.IsPlan(rougePlan))
+                sideBuffs.AddRange(rouge2.BattleBuffsFor(account.Uid, rougePlan));
+            else if (guildWarExplore.SquadForStage(account.Uid, stage.Id) is not null)
+                sideBuffs.AddRange(guildWarExplore.BattleBuffsForStage(account.Uid, stage.Id));
+
             // The 4.0.5136 client's own StageBattle constructor initializes two camps (player side 1 and enemy side 2), then creates
-            // stage enemies from its own StageConfig/StageEnemy tables. Mirror both descriptors, injecting Rouge 1 camp chips (field 13)
-            // and Rouge enemy affixes (field 14) matching official Capture #7.
-            battle.Camps.Add(BattleUnitBuilder.Camp(BattleUnitBuilder.PlayerSide, playerUnits, campBuffs: rouge1Chips));
+            // stage enemies from its own StageConfig/StageEnemy tables. Mirror both descriptors, injecting SLG buffs (field 5),
+            // Rouge 1 camp chips (field 13) and Rouge enemy affixes (field 14) matching official Captures #7/#9/#10.
+            battle.Camps.Add(BattleUnitBuilder.Camp(BattleUnitBuilder.PlayerSide, playerUnits, campBuffs: rouge1Chips, sideBuffs: sideBuffs));
             // a PvP battle (R-83): the enemy camp is the opponent's defence, like the official SC_StageStart/SC_StageInto
             battle.Camps.Add(BattleUnitBuilder.Camp(BattleUnitBuilder.EnemySide, enemyUnits ?? [], campAffixes: rougeEnemyAffixes));
             if (requestedDevices is { Count: > 0 })
@@ -701,6 +712,7 @@ namespace Griffin.GameServer.Handlers
 
         /// <summary>The loadout of every preset unit built for a battle, keyed by that unit.</summary>
         private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<GunEntity, PresetLoadout> PresetLoadouts = new();
+        private static readonly HashSet<uint> EmptyPassedStages = [];
 
         /// <summary>
         /// The loadout of a GunPresetData row (A-288), columns read against the tables: 18 = weapon (GunWeaponData), 20 = its level, 21 = its breaks; 22 = the

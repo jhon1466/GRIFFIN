@@ -33,6 +33,7 @@ namespace Griffin.GameServer
                 typeof(GameServerExtensions).Assembly);
 
             services.AddScoped<IRawPacketHandler, Services.Darkov.DarkovRawHandler>();
+            services.AddScoped<IRawPacketHandler, Services.Darkov.BattlepassCommonRawHandler>();
             services.AddScoped<IRawPacketHandler, Services.CustomwallRawHandler>();
             services.AddScoped<IRawPacketHandler, Services.BarrackBackgroundRawHandler>();
             services.AddScoped<IRawPacketHandler, Handlers.FriendSettingRawHandler>();

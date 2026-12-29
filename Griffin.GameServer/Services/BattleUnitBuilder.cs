@@ -92,16 +92,25 @@ namespace Griffin.GameServer.Services
 
         private static readonly object StatRowsLock = new();
 
-        /// <summary>The camp message of one side from already encoded units (each one a complete oneof wrapper), with optional Rouge camp-level chips (field 13) and enemy affixes (field 14).</summary>
-        public static OPADLDPIIKL Camp(FMMHAOHCKFN side, IEnumerable<byte[]> units, IEnumerable<uint>? campBuffs = null, IReadOnlyList<(uint Key, uint Value)>? campAffixes = null)
+        /// <summary>The camp message of one side from already encoded units (each one a complete oneof wrapper), with optional SLG battle buffs (field 5, e.g. GuildWar V2 tile/trap/sentry buffs &amp; Rouge2 curses), Rouge camp-level chips (field 13) and enemy affixes (field 14).</summary>
+        public static OPADLDPIIKL Camp(FMMHAOHCKFN side, IEnumerable<byte[]> units, IEnumerable<uint>? campBuffs = null, IReadOnlyList<(uint Key, uint Value)>? campAffixes = null, IEnumerable<uint>? sideBuffs = null)
         {
             uint[] buffs = campBuffs?.Where(id => id != 0).ToArray() ?? [];
+            uint[] slgBuffs = sideBuffs?.Where(id => id != 0).Distinct().ToArray() ?? [];
             byte[] bytes = Encode(output =>
             {
                 output.WriteTag(1, WireFormat.WireType.Varint);
                 output.WriteEnum((int)side);
                 foreach (byte[] unit in units)
                     WriteBytes(output, 2, unit);
+                if (slgBuffs.Length > 0)
+                {
+                    WriteBytes(output, 5, Encode(packed =>
+                    {
+                        foreach (uint sb in slgBuffs)
+                            packed.WriteUInt32(sb);
+                    }));
+                }
                 if (buffs.Length > 0)
                 {
                     WriteBytes(output, 13, Encode(packed =>
