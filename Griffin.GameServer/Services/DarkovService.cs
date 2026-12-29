@@ -117,7 +117,7 @@ namespace Griffin.GameServer.Services
             if (reply is SC_GetDarkovInfo)
             {
                 // the account data of the mode lives in the profile (A-145)
-                connection.SendRawPacketsWith([(26001, Darkov.DarkovWire.Info(Darkov.DarkovProfiles.Load(accountState, uid)))]);
+                connection.SendRawPacketsWith(Darkov.DarkovWire.LobbyPackets(Darkov.DarkovProfiles.Load(accountState, uid)));
                 return;
             }
 
