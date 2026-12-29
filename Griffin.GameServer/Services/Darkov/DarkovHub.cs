@@ -913,13 +913,18 @@ namespace Griffin.GameServer.Services.Darkov
             return w.ToArray();
         }
 
+        internal static long CurrentQuickSupplyDay() => StockDayStart().ToUnixTimeSeconds() / 86400;
+
+        internal static (ushort, byte[]) QuickSupplyClaimedPacket() =>
+            (QuickSupplyNotify, new PbW().V(1, 1).ToArray());
+
         private static (List<(ushort, byte[])>, bool) ApplyQuickSupply(DarkovProfile profile)
         {
             // The lobby currently advertises exploration depth 1. Its daily package is EsDifficultyData field 7.
             const uint explorationDepth = 1;
-            long today = (DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 5 * 3600) / 86400;
+            long today = CurrentQuickSupplyDay();
             if (profile.QuickSupplyDay == today)
-                return ([(QuickSupplyNotify, new PbW().V(1, 1).ToArray()), (QuickSupplyReply, [])], false);
+                return ([QuickSupplyClaimedPacket(), (QuickSupplyReply, [])], false);
 
             PbMsg? difficulty = RawTables.ById("EsDifficultyData").GetValueOrDefault(explorationDepth);
             var rewards = difficulty?.Msgs(7).Select(entry => (Cfg: (uint)entry.U(1), Count: (uint)entry.U(2))).ToArray();
@@ -943,7 +948,7 @@ namespace Griffin.GameServer.Services.Darkov
             profile.NextUid = pending.NextUid;
             profile.QuickSupplyDay = today;
             return ([(ItemUpdate, Update(changed)),
-                (QuickSupplyNotify, new PbW().V(1, 1).ToArray()), (QuickSupplyReply, [])], true);
+                QuickSupplyClaimedPacket(), (QuickSupplyReply, [])], true);
         }
 
         // ---- exploration -----------------------------------------------------------------------------------------------------------------------------

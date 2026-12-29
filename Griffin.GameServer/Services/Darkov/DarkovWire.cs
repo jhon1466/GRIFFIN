@@ -30,8 +30,17 @@ namespace Griffin.GameServer.Services.Darkov
             return new PbW().M(1, grid).M(3, recycle);
         }
 
+        internal static List<(ushort, byte[])> LobbyPackets(DarkovProfile profile, ulong finishedRoomId = 0, uint finishedStage = 0)
+        {
+            List<(ushort, byte[])> packets = [(26001, Info(profile, finishedRoomId, finishedStage))];
+            // Restore the claim indicator after the client rebuilds the lobby from SC_GetDarkovInfo.
+            if (profile.QuickSupplyDay == DarkovHub.CurrentQuickSupplyDay())
+                packets.Add(DarkovHub.QuickSupplyClaimedPacket());
+            return packets;
+        }
+
         /// <summary><c>SC_GetDarkovInfo</c>: storage, backpack, heroes, progress and the stages the account may enter.</summary>
-        public static byte[] Info(DarkovProfile profile, ulong finishedRoomId = 0, uint finishedStage = 0)
+        private static byte[] Info(DarkovProfile profile, ulong finishedRoomId, uint finishedStage)
         {
             profile.Normalize();
             var roomStatus = new PbW();

@@ -214,7 +214,7 @@ namespace Griffin.GameServer.Services.Darkov
                     main.SendRawPacketsWith([(26030, new PbW().V(1, profile.Exp).ToArray())]);
                 main.SendRawPacketsWith([(DarkovQuests.GetReply, new PbW().B(1, DarkovQuests.List(profile)).ToArray())]);
                 main.SendRawPacketsWith([(DarkovHub.ExplorationReply, DarkovHub.ExplorationList(profile))]);
-                main.SendRawPacketsWith([(26001, DarkovWire.Info(profile, room.RoomId, room.Stage))]);
+                main.SendRawPacketsWith(DarkovWire.LobbyPackets(profile, room.RoomId, room.Stage));
                 if (room.FinishedPayload is not null)
                     main.SendRawPacketsWith([(DarkovRoom.MsgFinished, room.FinishedPayload)]);
                 List<(ushort, byte[])> upgrades = DarkovHub.TechStatePackets(profile);
