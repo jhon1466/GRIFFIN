@@ -49,7 +49,8 @@ namespace Griffin.GameServer.Services.Darkov
                 var s = new PbW().V(1, step);
                 uint state = quest.Steps.GetValueOrDefault(step);
                 if (ConditionFor(step) is { } condition && condition.U(2) == 5)
-                    state = WasSubmitted(quest, step, condition) ? 3u : 0u;
+                    // The client unlocks the reward when the hand-in target is marked complete (1).
+                    state = WasSubmitted(quest, step, condition) ? 1u : 0u;
                 if (state != 0)
                     s.V(2, state);
                 w.M(2, s);
@@ -152,7 +153,8 @@ namespace Griffin.GameServer.Services.Darkov
                         return ([(19900, new PbW().V(1, id).S(2, -10008).ToArray())], false);
                     var packets = new List<(ushort, byte[])>();
                     bool submitted = false;
-                    if (cond.U(2) == 5 && !WasSubmitted(state, step, cond))
+                    bool handIn = cond.U(2) == 5;
+                    if (handIn && !WasSubmitted(state, step, cond))
                     {
                         uint itemCfg = (uint)cond.U(3);
                         uint need = Goal(cond);
@@ -180,6 +182,8 @@ namespace Griffin.GameServer.Services.Darkov
                     else if (!IsComplete(state, step, cond))
                         return ([(19900, new PbW().V(1, id).S(2, -10008).ToArray())], false);
                     packets.Add((UpdateReply, new PbW().M(1, Write(quest, state)).ToArray()));
+                    if (handIn)
+                        packets.Add((GetReply, new PbW().B(1, List(profile)).ToArray()));
                     return (packets, submitted);
                 }
                 default:
