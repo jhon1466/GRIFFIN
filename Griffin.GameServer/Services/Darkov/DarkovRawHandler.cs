@@ -51,7 +51,7 @@ namespace Griffin.GameServer.Services.Darkov
                     var (answer, changed) = DarkovHub.Handle(rawMsgId, hubRequest, profile);
                     if (changed)
                         DarkovProfiles.Save(accountState, accountUid, profile);
-                    if (rawMsgId is DarkovHub.StoreBuy or DarkovHub.QuickSupply or DarkovHub.GetTechInfo or DarkovHub.TechUpgrade or 26035)
+                    if (rawMsgId is DarkovHub.StoreBuy or DarkovHub.QuickSupply or DarkovHub.GetTechInfo or DarkovHub.TechUpgrade or DarkovQuests.Update or 26035)
                     {
                         // Keep the updates and their reply together, in the order chosen by the handler.
                         connection.SendRawPacketsWith(answer);

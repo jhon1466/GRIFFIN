@@ -65,6 +65,7 @@ namespace Griffin.GameServer.Services.Darkov
         private long clientBase, serverBase;
         private readonly long createdMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         private readonly uint requestedPoi;
+        private readonly uint startingExplorationCurrency;
         private uint activeHeroId;
         private uint lastKillerCfg;
         private (long X, long Y, long Z) playerPos;
@@ -79,6 +80,7 @@ namespace Griffin.GameServer.Services.Darkov
             Preset = DarkovPresets.PresetForStage(stage);
             Profile = Preset == 0 ? profile : DarkovPresets.Create(Preset);
             Profile.Normalize();
+            startingExplorationCurrency = Profile.Ammo.GetValueOrDefault(3041006u);
             uint variant = DarkovStages.Variant(stage, rng);
             World = DarkovWorld.Build(stage, variant, poi, rng);
             playerPos = World.Spawn;
@@ -1608,11 +1610,18 @@ namespace Griffin.GameServer.Services.Darkov
 
             // the source loses the stack: a container of the room, or the backpack / equipment
             uint sourceCfg = 0;
+            uint pickedUp = 0;
             if (sourceType == 4 && from is not null)
             {
                 if (units.TryGetValue((uint)from.U(2), out DUnit? container) && container.Container is { } list && sourceSlot >= 0 && sourceSlot < list.Count)
                 {
                     sourceCfg = container.Cfg;
+                    if (list[sourceSlot] is { } before && stack is not null && stack.Cfg == before.Cfg)
+                    {
+                        uint remaining = fromAfter is not null && fromAfter.Cfg == before.Cfg ? fromAfter.Count : 0;
+                        if (before.Count > remaining)
+                            pickedUp = Math.Min(before.Count - remaining, stack.Count);
+                    }
                     list[sourceSlot] = fromAfter;
                     packets.Add(Update(frame, Comp(9, new PbW().M(1, container.WriteIobj()))));
                 }
@@ -1650,7 +1659,8 @@ namespace Griffin.GameServer.Services.Darkov
                         slotUpdate.V(1, (ulong)destination);
                     slotUpdate.M(2, new PbW().M(1, stack.Write()));
                     packets.Add(Update(frame, Comp(3, new PbW().M(1, slotUpdate))));
-                    OnItemObtained(stack.Cfg, sourceCfg, frame, packets);
+                    if (pickedUp > 0)
+                        OnItemObtained(stack.Cfg, sourceCfg, pickedUp, frame, packets);
                     break;
                 }
                 case 5 when stack is not null && destination >= 0 && destination < Profile.Equip.Count:
@@ -2052,41 +2062,47 @@ namespace Griffin.GameServer.Services.Darkov
             if (args.Count < 2)
                 return;
             uint questId = (uint)args[0], targetId = (uint)args[1];
-            DQuest? q = roomQuests.GetValueOrDefault(questId) ?? Profile.Quests.GetValueOrDefault(questId);
-            if (q is null || !q.Steps.ContainsKey(targetId))
+            if (!roomQuests.TryGetValue(questId, out DQuest? q))
+            {
+                // The client reports scripted location, object-state, dialogue and timer triggers.
+                // Account objectives with server events are advanced by those events instead.
+                if (Preset != 0 || !Profile.Quests.TryGetValue(questId, out q) || q.Claimed
+                    || DarkovQuests.ConditionFor(targetId)?.U(2) is not (6 or 7 or 10 or 20 or 206))
+                    return;
+            }
+            if (!q.Steps.ContainsKey(targetId))
                 return;
             CompleteQuestTarget(questId, q, targetId, frame, packets);
         }
 
         private void OnIobjInteract(DUnit unit, uint frame, List<(ushort, byte[])> packets)
         {
-            var conds = RawTables.ById("EsTargetConditionData");
             foreach ((uint qid, DQuest q) in ActiveQuests().ToList())
             {
                 foreach (uint tid in q.Order)
                 {
-                    if (q.Steps.GetValueOrDefault(tid) != 0) continue;
-                    if (!conds.TryGetValue(tid, out PbMsg? c) || c.U(2) != 3) continue;
+                    if (DarkovQuests.ConditionFor(tid) is not { } c || c.U(2) != 3) continue;
                     if (c.U(3) == unit.Cfg)
-                        CompleteQuestTarget(qid, q, tid, frame, packets);
+                        AdvanceQuestTarget(qid, q, tid, frame, packets);
                 }
             }
         }
 
         private void OnEnemyKilled(DUnit enemy, uint skillId, uint frame, List<(ushort, byte[])> packets)
         {
-            var conds = RawTables.ById("EsTargetConditionData");
             foreach ((uint qid, DQuest q) in ActiveQuests().ToList())
             {
                 foreach (uint tid in q.Order)
                 {
-                    if (!conds.TryGetValue(tid, out PbMsg? c) || c.U(2) != 1) continue;
-                    uint goal = (uint)Math.Max(1, c.U(7));
-                    if (q.Steps.GetValueOrDefault(tid) >= goal) continue;
-                    string filter = c.Str(8);
-                    bool match = (c.U(3) != 0 && c.U(3) == enemy.Cfg)
-                        || MatchesFilterClause(filter, "1", enemy.Cfg)
-                        || (skillId != 0 && MatchesFilterClause(filter, "4", skillId));
+                    if (DarkovQuests.ConditionFor(tid) is not { } c) continue;
+                    bool match = c.U(2) switch
+                    {
+                        1 => (c.U(3) != 0 && c.U(3) == enemy.Cfg)
+                            || MatchesFilterClause(c.Str(8), "1", enemy.Cfg)
+                            || (skillId != 0 && MatchesFilterClause(c.Str(8), "4", skillId)),
+                        8 => c.U(3) == enemy.Depot,
+                        _ => false,
+                    };
                     if (match)
                         AdvanceQuestTarget(qid, q, tid, frame, packets);
                 }
@@ -2151,12 +2167,11 @@ namespace Griffin.GameServer.Services.Darkov
 
         private void OnPoiCompleted(uint poiId, uint frame, List<(ushort, byte[])> packets)
         {
-            var conds = RawTables.ById("EsTargetConditionData");
             foreach ((uint qid, DQuest q) in ActiveQuests().ToList())
             {
                 foreach (uint tid in q.Order)
                 {
-                    if (!conds.TryGetValue(tid, out PbMsg? c) || c.U(2) != 11) continue;
+                    if (DarkovQuests.ConditionFor(tid) is not { } c || c.U(2) != 11) continue;
                     if (c.U(3) == poiId)
                         AdvanceQuestTarget(qid, q, tid, frame, packets);
                 }
@@ -2165,12 +2180,11 @@ namespace Griffin.GameServer.Services.Darkov
 
         private void OnActionCondition(uint actionKind, uint arg, uint frame, List<(ushort, byte[])> packets)
         {
-            var conds = RawTables.ById("EsTargetConditionData");
             foreach ((uint qid, DQuest q) in ActiveQuests().ToList())
             {
                 foreach (uint tid in q.Order)
                 {
-                    if (!conds.TryGetValue(tid, out PbMsg? c) || c.U(2) != 201) continue;
+                    if (DarkovQuests.ConditionFor(tid) is not { } c || c.U(2) != 201) continue;
                     if (c.U(3) != actionKind) continue;
                     if (c.U(4) != 0 && c.U(4) != arg) continue;
                     AdvanceQuestTarget(qid, q, tid, frame, packets);
@@ -2180,12 +2194,11 @@ namespace Griffin.GameServer.Services.Darkov
 
         private void OnSwitchHeroQuest(uint frame, List<(ushort, byte[])> packets)
         {
-            var conds = RawTables.ById("EsTargetConditionData");
             foreach ((uint qid, DQuest q) in ActiveQuests().ToList())
             {
                 foreach (uint tid in q.Order)
                 {
-                    if (!conds.TryGetValue(tid, out PbMsg? c) || c.U(2) != 203) continue;
+                    if (DarkovQuests.ConditionFor(tid)?.U(2) != 203) continue;
                     AdvanceQuestTarget(qid, q, tid, frame, packets);
                 }
             }
@@ -2193,12 +2206,11 @@ namespace Griffin.GameServer.Services.Darkov
 
         private void CheckAttrQuestConditions(uint frame, List<(ushort, byte[])> packets)
         {
-            var conds = RawTables.ById("EsTargetConditionData");
             foreach ((uint qid, DQuest q) in ActiveQuests().ToList())
             {
                 foreach (uint tid in q.Order)
                 {
-                    if (!conds.TryGetValue(tid, out PbMsg? c) || c.U(2) != 204) continue;
+                    if (DarkovQuests.ConditionFor(tid) is not { } c || c.U(2) != 204) continue;
                     uint attrId = (uint)c.U(3);
                     uint goal = (uint)Math.Max(1, c.U(7));
                     if (q.Steps.GetValueOrDefault(tid) >= goal) continue;
@@ -2210,20 +2222,19 @@ namespace Griffin.GameServer.Services.Darkov
             }
         }
 
-        private void OnItemObtained(uint itemCfg, uint sourceCfg, uint frame, List<(ushort, byte[])> packets)
+        private void OnItemObtained(uint itemCfg, uint sourceCfg, uint count, uint frame, List<(ushort, byte[])> packets)
         {
-            var conds = RawTables.ById("EsTargetConditionData");
             foreach ((uint qid, DQuest q) in ActiveQuests().ToList())
             {
                 foreach (uint tid in q.Order)
                 {
-                    if (q.Steps.GetValueOrDefault(tid) != 0) continue;
-                    if (!conds.TryGetValue(tid, out PbMsg? c) || c.U(2) != 2) continue;
+                    if (DarkovQuests.ConditionFor(tid) is not { } c || c.U(2) != 2) continue;
+                    if (q.Steps.GetValueOrDefault(tid) >= DarkovQuests.Goal(c)) continue;
                     if (c.U(3) != itemCfg) continue;
                     ulong reqSrc = c.U(4);
-                    if (reqSrc != 0 && reqSrc != ulong.MaxValue && sourceCfg != 0 && reqSrc != sourceCfg)
+                    if (reqSrc != 0 && reqSrc != ulong.MaxValue && reqSrc != sourceCfg)
                         continue;
-                    CompleteQuestTarget(qid, q, tid, frame, packets);
+                    AdvanceQuestTarget(qid, q, tid, frame, packets, count);
                     break;
                 }
             }
@@ -2240,12 +2251,11 @@ namespace Griffin.GameServer.Services.Darkov
                 packets.Add(Update(frame, Comp(17, new PbW().M(13, new PbW().V(1, 310091101).V(2, 1)
                     .M(3, new PbW().V(2, 7000).V(4, frame).V(5, expire).V(7, 1)).V(5, 1001)))));
             }
-            var conds = RawTables.ById("EsTargetConditionData");
             foreach ((uint qid, DQuest q) in ActiveQuests().ToList())
             {
                 foreach (uint tid in q.Order)
                 {
-                    if (!conds.TryGetValue(tid, out PbMsg? c)) continue;
+                    if (DarkovQuests.ConditionFor(tid) is not { } c) continue;
                     uint goal = (uint)Math.Max(1, c.U(7));
                     uint cur = q.Steps.GetValueOrDefault(tid);
                     if (cur >= goal) continue;
@@ -2258,10 +2268,13 @@ namespace Griffin.GameServer.Services.Darkov
             }
         }
 
-        private void AdvanceQuestTarget(uint questId, DQuest quest, uint targetId, uint frame, List<(ushort, byte[])> packets)
+        private void AdvanceQuestTarget(uint questId, DQuest quest, uint targetId, uint frame, List<(ushort, byte[])> packets, uint count = 1)
         {
-            uint goal = (uint)Math.Max(1, RawTables.ById("EsTargetConditionData").GetValueOrDefault((ulong)targetId)?.U(7) ?? 1);
-            uint next = Math.Min(goal, quest.Steps.GetValueOrDefault(targetId) + 1);
+            uint goal = DarkovQuests.Goal(DarkovQuests.ConditionFor(targetId));
+            uint current = quest.Steps.GetValueOrDefault(targetId);
+            if (current >= goal)
+                return;
+            uint next = current + Math.Min(count, goal - current);
             quest.Steps[targetId] = next;
             var comps = new List<PbW>();
             if (next >= goal)
@@ -2276,23 +2289,8 @@ namespace Griffin.GameServer.Services.Darkov
             packets.Add(Update(frame, comps.ToArray()));
         }
 
-        private void CompleteQuestTarget(uint questId, DQuest quest, uint targetId, uint frame, List<(ushort, byte[])> packets)
-        {
-            if (quest.Steps.GetValueOrDefault(targetId) != 0)
-                return;
-            uint goal = (uint)Math.Max(1, RawTables.ById("EsTargetConditionData").GetValueOrDefault((ulong)targetId)?.U(7) ?? 1);
-            quest.Steps[targetId] = goal;
-            var comps = new List<PbW>();
-            if (RawTables.ById("EsQuestTargetData").TryGetValue(targetId, out PbMsg? trow) && trow.U(6) != 0)
-                ExecuteTargetEffect(questId, (uint)trow.U(6), frame, comps);
-
-            int idx = quest.Order.IndexOf(targetId);
-            if (idx >= 0 && idx + 1 < quest.Order.Count)
-                RunTargetActivationEffects(questId, quest.Order[idx + 1], frame, comps);
-
-            comps.Add(Comp(14, new PbW().M(1, DarkovQuests.Write(questId, quest))));
-            packets.Add(Update(frame, comps.ToArray()));
-        }
+        private void CompleteQuestTarget(uint questId, DQuest quest, uint targetId, uint frame, List<(ushort, byte[])> packets) =>
+            AdvanceQuestTarget(questId, quest, targetId, frame, packets, uint.MaxValue);
 
         private void RunTargetActivationEffects(uint questId, uint targetId, uint frame, List<PbW> comps)
         {
@@ -2516,6 +2514,9 @@ namespace Griffin.GameServer.Services.Darkov
         public void Settle(DarkovProfile account)
         {
             account.Normalize();
+            if (Preset == 0 && Profile.Ammo.GetValueOrDefault(3041006u) > startingExplorationCurrency)
+                account.Ammo[3041006u] = account.Ammo.GetValueOrDefault(3041006u)
+                    + (Profile.Ammo[3041006u] - startingExplorationCurrency);
             if (Win && Preset != 0)
             {
                 account.Exp += (uint)(66 + Kills * 5);
@@ -2533,7 +2534,6 @@ namespace Griffin.GameServer.Services.Darkov
             {
                 account.Bag = Profile.Bag;
                 account.Equip = Profile.Equip;
-                account.Ammo = Profile.Ammo;
                 account.QuickSlots = Profile.QuickSlots;
                 account.NextUid = Math.Max(account.NextUid, Profile.NextUid);
                 uint gain = (uint)(66 + Kills * 5);
@@ -2556,7 +2556,17 @@ namespace Griffin.GameServer.Services.Darkov
                     account.Stages[Stage] = progress = new DExplore { Since = DateTimeOffset.UtcNow.ToUnixTimeSeconds() };
                 progress.Extractions++;
                 SaveExploration(progress);
-                account.Quests = Profile.Quests;
+                foreach ((uint id, DQuest quest) in Profile.Quests)
+                {
+                    if (!account.Quests.TryGetValue(id, out DQuest? current) || current.Claimed)
+                        continue;
+                    foreach ((uint target, uint progressValue) in quest.Steps)
+                    {
+                        if (progressValue > current.Steps.GetValueOrDefault(target)
+                            && DarkovQuests.ConditionFor(target) is { } condition && condition.U(2) is not (5 or 102 or 104))
+                            current.Steps[target] = progressValue;
+                    }
+                }
             }
             else
             {
@@ -2567,8 +2577,6 @@ namespace Griffin.GameServer.Services.Darkov
                 account.LastDeathPos = [playerPos.X, playerPos.Y, playerPos.Z];
                 account.Exp += Math.Max(1u, (uint)Kills);
                 account.Level = Math.Max(account.Level, LevelFor(account.Exp));
-                if (Profile.Ammo.TryGetValue(3041006u, out uint expCoin))
-                    account.Ammo[3041006u] = Math.Max(account.Ammo.GetValueOrDefault(3041006u), expCoin);
                 if (collectedIobjs.Count > 0 || completedPois.Count > 0 || puzzleCount > 0 || strongholdCount > 0 || greenBallCount > 0 || teleportCount > 0)
                 {
                     if (!account.Stages.TryGetValue(Stage, out DExplore? progress))
@@ -2616,9 +2624,20 @@ namespace Griffin.GameServer.Services.Darkov
             Win = win;
             if (win)
             {
-                DarkovQuests.CompleteOnExtraction(Profile);
-                if (DarkovQuests.Component(Profile) is { } questState)
-                    packets.Add(Update(frame, Comp(14, questState)));
+                if (Preset == 0 && exit is not null)
+                {
+                    foreach ((uint id, DQuest quest) in ActiveQuests().ToList())
+                    {
+                        foreach (uint target in quest.Order)
+                        {
+                            if (DarkovQuests.ConditionFor(target) is not { } c || c.U(2) != 4)
+                                continue;
+                            List<ulong> destinations = c.Nums(3);
+                            if (destinations.Count == 0 || destinations.Contains(exit.Kind) || destinations.Contains(Stage))
+                                AdvanceQuestTarget(id, quest, target, frame, packets);
+                        }
+                    }
+                }
                 // official server pushes comp 25 {1: {1: 8, 2: 1}} on the room channel when extraction succeeds
                 packets.Add(Update(frame, Comp(25, new PbW().M(1, new PbW().V(1, 8).V(2, 1)))));
             }
