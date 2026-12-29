@@ -1,3 +1,6 @@
+using Google.Protobuf;
+using Griffin.Database.Core;
+using Microsoft.EntityFrameworkCore;
 using System.Collections.Concurrent;
 using System.Text.Json;
 using Griffin.Common.Networking;
@@ -22,14 +25,15 @@ namespace Griffin.GameServer.Services.Darkov
     /// The client plays the room on a second connection of its own (the "DarKov channel", opened at the address the march answer gives), where no login happens: the room
     /// is found by its id (start, loaded, heartbeat) and then by the connection.
     /// </summary>
-    public sealed class DarkovRawHandler(IAccountStateService accountState, ConnectionManager connections) : IRawPacketHandler
+    public sealed class DarkovRawHandler(IAccountStateService accountState, ConnectionManager connections,
+        IRewardService rewards, GriffinDbContext db) : IRawPacketHandler
     {
         private const ushort March = 26002, Exit = 26004, Start = 26006, Loaded = 26008, Heartbeat = 26010, Op = 26012, RoomEnd = 26114;
         private const ushort ExitReply = 26005, RoomEndReply = 26115;
 
         public bool TryHandle(Connection connection, ushort rawMsgId, byte[] payload)
         {
-            if (DarkovHub.Handled.Contains(rawMsgId))
+            if (rawMsgId == DarkovHub.LevelReward || DarkovHub.Handled.Contains(rawMsgId))
             {
                 if (connection.Account is null)
                     return false;
@@ -37,7 +41,14 @@ namespace Griffin.GameServer.Services.Darkov
                 lock (AccountLock.For(accountUid))
                 {
                     DarkovProfile profile = DarkovProfiles.Load(accountState, accountUid);
-                    var (answer, changed) = DarkovHub.Handle(rawMsgId, PbMsg.Parse(payload), profile);
+                    PbMsg hubRequest = PbMsg.Parse(payload);
+                    if (rawMsgId == DarkovHub.LevelReward)
+                    {
+                        ClaimLevelRewards(connection, accountUid, hubRequest, profile);
+                        return true;
+                    }
+
+                    var (answer, changed) = DarkovHub.Handle(rawMsgId, hubRequest, profile);
                     if (changed)
                         DarkovProfiles.Save(accountState, accountUid, profile);
                     if (rawMsgId is DarkovHub.StoreBuy or DarkovHub.QuickSupply or DarkovHub.TechUpgrade or 26035)
@@ -138,6 +149,27 @@ namespace Griffin.GameServer.Services.Darkov
             return true;
         }
 
+        private void ClaimLevelRewards(Connection connection, uint uid, PbMsg request, DarkovProfile profile)
+        {
+            DarkovProfile pending = DarkovProfiles.Clone(profile);
+            var (packets, changed, collapsePieces) = DarkovHub.ClaimLevelRewards(request, pending);
+            var updates = new List<IMessage>();
+            if (collapsePieces > 0)
+            {
+                using var transaction = db.Database.BeginTransaction();
+                if (!rewards.Grant(uid, DarkovHub.CollapsePieceId, collapsePieces, updates).Granted)
+                    throw new InvalidOperationException("Could not grant the account currency for a Darkov level reward.");
+                DarkovProfiles.Save(accountState, uid, pending);
+                transaction.Commit();
+            }
+            else if (changed)
+            {
+                DarkovProfiles.Save(accountState, uid, pending);
+            }
+
+            connection.SendRawPacketsWith(packets, updates.ToArray());
+        }
+
         private DarkovRoom? Find(Connection connection, ulong roomId)
         {
             if (roomId != 0 && DarkovRooms.ById.TryGetValue(roomId, out DarkovRoom? byId))
@@ -165,10 +197,16 @@ namespace Griffin.GameServer.Services.Darkov
         /// <summary>The match is over: what the player brought out goes back to the account and the hub (on the main connection) is refreshed.</summary>
         private void Commit(DarkovRoom room)
         {
-            room.Committed = true;
-            DarkovProfile profile = DarkovProfiles.Load(accountState, room.Uid);
-            room.Settle(profile);
-            DarkovProfiles.Save(accountState, room.Uid, profile);
+            DarkovProfile profile;
+            lock (AccountLock.For(room.Uid))
+            {
+                if (room.Committed)
+                    return;
+                profile = DarkovProfiles.Clone(DarkovProfiles.Load(accountState, room.Uid));
+                room.Settle(profile);
+                DarkovProfiles.Save(accountState, room.Uid, profile);
+                room.Committed = true;
+            }
             Connection? main = connections.Connections.FirstOrDefault(c => c.Account?.Uid == room.Uid);
             if (main is not null)
             {
@@ -179,6 +217,8 @@ namespace Griffin.GameServer.Services.Darkov
                 main.SendRawPacketsWith([(26001, DarkovWire.Info(profile, room.RoomId, room.Stage))]);
                 if (room.FinishedPayload is not null)
                     main.SendRawPacketsWith([(DarkovRoom.MsgFinished, room.FinishedPayload)]);
+                main.SendRawPacketsWith([(DarkovHub.GetTechInfoReply, DarkovHub.TechInfoPayload(profile)),
+                    (DarkovHub.GetTalentInfoReply, DarkovHub.TalentInfoPayload(profile))]);
             }
 
             Log.Information("Darkov: room {Room} of account {Uid} finished ({Result}), exp now {Exp}.", room.RoomId, room.Uid, room.Win ? "won" : "lost", profile.Exp);
