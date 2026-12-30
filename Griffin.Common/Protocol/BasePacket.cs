@@ -1,5 +1,6 @@
 using Google.Protobuf;
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.Reflection;
 
 namespace Griffin.Common.Protocol
@@ -65,9 +66,18 @@ namespace Griffin.Common.Protocol
             return type is null ? null : Activator.CreateInstance(type) as IMessage;
         }
 
+        private static readonly ConcurrentDictionary<ushort, (MessageParser? Parser, string? Error)> ParserCache = new();
+        private static Assembly? cachedProtoAssembly;
+
         public static BasePacket FromIMessageBytes(ushort rawMsgId, byte[] rawIMessage)
         {
             return new BasePacket(rawMsgId, rawIMessage);
+        }
+
+        /// <summary>Wraps already-serialized wire bytes together with their source <see cref="IMessage"/> without reflection re-parsing.</summary>
+        public static BasePacket FromIMessageBytes(ushort rawMsgId, byte[] rawIMessage, IMessage? message)
+        {
+            return new BasePacket(rawMsgId, rawIMessage, message);
         }
 
         public BasePacket(ushort msgId, IMessage message)
@@ -99,11 +109,33 @@ namespace Griffin.Common.Protocol
             this.Message = ResolveMessage();
         }
 
+        public BasePacket(ushort msgId, byte[] rawIMessage, IMessage? preParsedMessage)
+        {
+            if (rawIMessage is null)
+            {
+                throw new ArgumentNullException(nameof(rawIMessage));
+            }
+
+            ushort messageLen = checked((ushort)rawIMessage.Length);
+
+            this.Header = new BasePacketHeader(msgId, messageLen);
+            this.RawPacketData = GC.AllocateUninitializedArray<byte>(BasePacketHeader.HeaderLength + messageLen);
+            BinaryPrimitives.WriteUInt16LittleEndian(this.RawPacketData, msgId);
+            BinaryPrimitives.WriteUInt16LittleEndian(this.RawPacketData.AsSpan(2), messageLen);
+            rawIMessage.CopyTo(this.RawPacketData.AsSpan(BasePacketHeader.HeaderLength));
+            this.Message = preParsedMessage;
+        }
+
         private IMessage? ResolveMessage()
         {
             try
             {
                 return ResolveMessageCore();
+            }
+            catch (TargetInvocationException ex) when (ex.InnerException is InvalidOperationException or InvalidDataException or InvalidProtocolBufferException)
+            {
+                UnresolvedReason = ex.InnerException.Message;
+                return null;
             }
             catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException or InvalidProtocolBufferException)
             {
@@ -114,15 +146,31 @@ namespace Griffin.Common.Protocol
 
         private IMessage ResolveMessageCore()
         {
+            (MessageParser? parser, string? error) = ParserCache.GetOrAdd(Header.RawMsgId, ResolveParserForId);
+            if (parser is null)
+            {
+                throw new InvalidOperationException(error ?? $"No parser available for raw msg id {Header.RawMsgId}.");
+            }
+
+            IMessage? parsedMessage = parser.ParseFrom(this.RawPacketData.AsSpan(BasePacketHeader.HeaderLength));
+            if (parsedMessage is null)
+            {
+                throw new InvalidOperationException($"Parser for raw msg id {Header.RawMsgId} returned null.");
+            }
+
+            return parsedMessage;
+        }
+
+        private static (MessageParser? Parser, string? Error) ResolveParserForId(ushort rawMsgId)
+        {
             if (!MsgIdResolver.TryResolve(
-                    Header.RawMsgId,
+                    rawMsgId,
                     out MsgId _,
                     out string protoName,
                     out string? translatedProtoClassName
                 ))
             {
-                throw new InvalidOperationException(
-                    $"Unknown raw msg id {Header.RawMsgId} (not in MsgId; the client is probably newer than the protos).");
+                return (null, $"Unknown raw msg id {rawMsgId} (not in MsgId; the client is probably newer than the protos).");
             }
 
             string[] candidateClassNames = translatedProtoClassName is not null
@@ -133,55 +181,37 @@ namespace Griffin.Common.Protocol
             Type? targetType = ResolveProtoType(protoAssembly, candidateClassNames);
             if (targetType is null)
             {
-                throw new InvalidDataException(
-                    $"Type not found in assembly '{protoAssembly.GetName().Name}'. Tried: {string.Join(", ", candidateClassNames)}."
-                );
+                return (null, $"Type not found in assembly '{protoAssembly.GetName().Name}'. Tried: {string.Join(", ", candidateClassNames)}.");
             }
 
             PropertyInfo? parserProperty = targetType.GetProperty("Parser", BindingFlags.Static | BindingFlags.Public);
-            if (parserProperty is null)
+            if (parserProperty?.GetValue(null) is not MessageParser parser)
             {
-                throw new InvalidOperationException($"Type {targetType.FullName} does not expose a public static Parser property.");
+                return (null, $"Type {targetType.FullName} does not expose a valid public static MessageParser Parser property.");
             }
 
-            object? parserInstance = parserProperty.GetValue(null);
-            if (parserInstance is null)
-            {
-                throw new InvalidOperationException($"Type {targetType.FullName} returned a null Parser instance.");
-            }
-
-            MethodInfo? parseFromMethod = parserInstance
-                .GetType()
-                .GetMethod("ParseFrom", [typeof(byte[])]);
-
-            if (parseFromMethod is null)
-            {
-                throw new InvalidOperationException($"Parser for {targetType.FullName} does not expose ParseFrom(byte[]).");
-            }
-
-            IMessage? parsedMessage = parseFromMethod.Invoke(parserInstance, [this.RawIMessageData]) as IMessage;
-            if (parsedMessage is null)
-            {
-                throw new InvalidOperationException($"Parser for {targetType.FullName} returned null.");
-            }
-
-            return parsedMessage;
+            return (parser, null);
         }
 
         private static Assembly GetProtoAssembly()
         {
+            if (cachedProtoAssembly is not null)
+            {
+                return cachedProtoAssembly;
+            }
+
             const string protoAssemblyName = "Griffin.Common.Proto";
             Assembly? loaded = AppDomain.CurrentDomain
                 .GetAssemblies()
                 .FirstOrDefault(a => string.Equals(a.GetName().Name, protoAssemblyName, StringComparison.Ordinal));
             if (loaded is not null)
             {
-                return loaded;
+                return cachedProtoAssembly = loaded;
             }
 
             try
             {
-                return Assembly.Load(new AssemblyName(protoAssemblyName));
+                return cachedProtoAssembly = Assembly.Load(new AssemblyName(protoAssemblyName));
             }
             catch (Exception ex)
             {

@@ -41,6 +41,7 @@ namespace Griffin.GameServer.Services
     {
         public const string StateKey = "mod.refine";
 
+        private static int levelsGen = -1;
         private static Dictionary<uint, List<(uint Permille, uint Weight, uint Level)>>? levels;
         private static readonly object Gate = new();
 
@@ -97,7 +98,8 @@ namespace Griffin.GameServer.Services
         {
             lock (Gate)
             {
-                if (levels is null)
+                int gen = TableService.Generation;
+                if (levels is null || levelsGen != gen)
                 {
                     levels = [];
                     foreach (PolarityAffixData row in tables.GetTable<PolarityAffixData>())
@@ -112,6 +114,7 @@ namespace Griffin.GameServer.Services
 
                         levels[TableFields.U(row, 1)] = list;
                     }
+                    levelsGen = gen;
                 }
 
                 WeaponModData? mod = tables.GetTable<WeaponModData>().FirstOrDefault(row => row.Id == modStcId);

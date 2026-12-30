@@ -35,9 +35,20 @@ public sealed class PlayerLevelService(
     private Dictionary<uint, PlayerLevelData> Levels() =>
         levelTable ??= tableService.GetTable<PlayerLevelData>().ToDictionary(row => row.Id);
 
+    private bool IsFreshAccount(uint uid)
+    {
+        bool? stored = accountState.Get<bool?>(uid, FreshStartOptions.StateKey);
+        if (stored.HasValue)
+        {
+            FreshStartOptions.Remember(uid, stored.Value);
+            return stored.Value;
+        }
+        return FreshStartOptions.IsFresh(uid);
+    }
+
     public uint GetLevel(uint uid)
     {
-        if (!FreshStartOptions.IsEnabled)
+        if (!IsFreshAccount(uid))
             return MaxLevel;
 
         uint? stored = accountState.Get<uint?>(uid, LevelKey);
@@ -46,7 +57,7 @@ public sealed class PlayerLevelService(
 
     public uint GetExp(uint uid)
     {
-        if (!FreshStartOptions.IsEnabled)
+        if (!IsFreshAccount(uid))
             return 0;
 
         return accountState.Get<uint?>(uid, ExpKey) ?? 0u;
@@ -54,7 +65,7 @@ public sealed class PlayerLevelService(
 
     public void EnsureInitialized(uint uid)
     {
-        if (!FreshStartOptions.IsEnabled)
+        if (!IsFreshAccount(uid))
             return;
 
         if (accountState.Get<uint?>(uid, LevelKey) is null)
@@ -65,7 +76,7 @@ public sealed class PlayerLevelService(
 
     public uint GetGunLevelCap(uint uid)
     {
-        if (!FreshStartOptions.IsEnabled)
+        if (!IsFreshAccount(uid))
             return MaxLevel;
 
         uint lv = GetLevel(uid);
@@ -74,7 +85,7 @@ public sealed class PlayerLevelService(
 
     public uint GetWeaponLevelCap(uint uid)
     {
-        if (!FreshStartOptions.IsEnabled)
+        if (!IsFreshAccount(uid))
             return MaxLevel;
 
         uint lv = GetLevel(uid);
@@ -83,7 +94,7 @@ public sealed class PlayerLevelService(
 
     public uint ExpToReach(uint uid, uint level)
     {
-        if (!FreshStartOptions.IsEnabled)
+        if (!IsFreshAccount(uid))
             return 0;
         uint current = GetLevel(uid);
         if (level <= current)
@@ -98,7 +109,7 @@ public sealed class PlayerLevelService(
 
     public void SetLevel(uint uid, uint level, List<IMessage> messages)
     {
-        if (!FreshStartOptions.IsEnabled)
+        if (!IsFreshAccount(uid))
             return;
         level = Math.Clamp(level, 1, MaxLevel);
         lock (AccountLock.For(uid))
@@ -112,7 +123,7 @@ public sealed class PlayerLevelService(
     public bool AddExp(uint uid, uint amount, List<IMessage> messages, out List<(uint ItemId, uint Count)> upgradeRewards)
     {
         upgradeRewards = [];
-        if (!FreshStartOptions.IsEnabled || amount == 0)
+        if (!IsFreshAccount(uid) || amount == 0)
             return false;
 
         lock (AccountLock.For(uid))

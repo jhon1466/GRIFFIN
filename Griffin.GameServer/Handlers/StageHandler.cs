@@ -54,8 +54,20 @@ namespace Griffin.GameServer.Handlers
             }
             else if (connection.Account is not null && week.SquadFor(connection.Account.Uid, request.StageId) is { Count: > 0 } weekSquad)
             {
+                // Restrict the deployment screen to the exact squad locked for this phase (same pattern as GuildWarExplore above):
+                // leaving LineupGuns empty makes the client fall back to the entire owned roster and lets players reuse dolls from earlier phases.
+                Dictionary<uint, GunEntity> owned = gunService.GetPlayerGuns(connection.Account.Uid).GroupBy(g => g.GunId).ToDictionary(g => g.Key, g => g.First());
                 response.Lineup.AddRange(weekSquad);
                 response.Sequence.AddRange(weekSquad);
+                foreach (uint id in weekSquad)
+                {
+                    if (owned.TryGetValue(id, out GunEntity? gun))
+                        response.LineupGuns[id] = gun.ToProtoGunCharacter();
+                    else if (id >= 100000 && tableService.GetTable<GunPresetData>().FirstOrDefault(r => r.Id == id) is { } preset)
+                        response.LineupGuns[id] = new Gun { Id = TableFields.U(preset, 2), Preset = GunPresetType.Preset, PresetId = id, Level = TableFields.U(preset, 3) };
+                }
+
+                response.BEKFFNBBCCM = (uint)weekSquad.Count;
             }
             else if (connection.Account is not null && accountState.Get<PendingStage>(connection.Account.Uid, "stage.pending") is { RougePlan: not 0 } rougePending)
             {
@@ -230,6 +242,58 @@ namespace Griffin.GameServer.Handlers
             // Charge before opening the stage so the client cannot start a paid run without stamina.
             uint costItem = TableFields.U(stage, 8);
             uint costAmount = TableFields.U(stage, 9);
+            // Validate mode-specific entry preconditions BEFORE deducting stamina/items/resources so refused
+            // entries never lose stamina or tickets.
+            // a battle node of the 遗珍回收 map (Rouge 1 plans 600002/600003 OR Rouge 2 plan 600004)
+            GPNFHGOODHA? rougeOther = request.Other?.Rouge;
+            LLNGDCKAAPD? rouge2Other = request.Other?.RougeV2;
+            uint rougePlan = 0;
+            uint rougeNode = 0;
+            if (rougeOther is not null && rougeOther.PlanId != 0)
+            {
+                if (rouge.BeginBattle(connection.Account.Uid, rougeOther.PlanId, rougeOther.PMFFONMEDCP, stage.Id) is { } rougeError)
+                {
+                    connection.RefuseRouge(MsgId.MsgCsStageStart, rougeError);
+                    return;
+                }
+                rougePlan = rougeOther.PlanId;
+                rougeNode = rougeOther.PMFFONMEDCP;
+            }
+            else if (rouge2Other is not null && rouge2Other.PlanId != 0)
+            {
+                if (rouge2.BeginBattle(connection.Account.Uid, rouge2Other.PlanId, rouge2Other.JBEONCNOEEA, stage.Id) is { } rouge2Error)
+                {
+                    connection.RefuseRouge(MsgId.MsgCsStageStart, rouge2Error);
+                    return;
+                }
+                rougePlan = rouge2Other.PlanId;
+                rougeNode = rouge2Other.JBEONCNOEEA;
+            }
+            else
+            {
+                rougeOther = null;
+                rouge2Other = null;
+            }
+
+            // a battle of the weekly mode 要塞伯爵 (A-131): the attempt has to be started and the stage has to be the one of the level
+            AEMFCIEIHLK? weeklyOther = request.Other?.Weekly;
+            if (weeklyOther is not null && (weeklyOther.Status == SimCombatWeekly.Types.Status.Final
+                    ? week.BeginBossBattle(connection.Account.Uid, weeklyOther.KNPHEBDLFFP, stage.Id)
+                    : week.BeginBattle(connection.Account.Uid, stage.Id)) is { } weekError)
+            {
+                connection.Refuse(MsgId.MsgCsStageStart, weekError);
+                return;
+            }
+
+            // a mission of the guild battle (尘烟前线, R-80): in a guild, with a battle chance
+            // (the spent battle chance goes AFTER SC_StageStart: the first message of the request's sequence is its answer, R-87)
+            List<Google.Protobuf.IMessage> guildPush = [];
+            if (guildBattle.Begin(connection.Account.Uid, stage.Id, guildPush) is { } guildError)
+            {
+                connection.Refuse(MsgId.MsgCsStageStart, guildError);
+                return;
+            }
+
             uint cafeStamina = 0;
             long cafeDay = 0;
             // Test switch of the campaign sweep (scripts/campaign-sweep-list.py): thousands of stages in one run cannot be paid with the stamina of one account.
@@ -293,56 +357,6 @@ namespace Griffin.GameServer.Handlers
                     questProgress.AddCondition(connection.Account.Uid, conditionClass: 2, link: "1000", amount: costAmount);
             }
 
-            // a battle node of the 遗珍回收 map (Rouge 1 plans 600002/600003 OR Rouge 2 plan 600004)
-            GPNFHGOODHA? rougeOther = request.Other?.Rouge;
-            LLNGDCKAAPD? rouge2Other = request.Other?.RougeV2;
-            uint rougePlan = 0;
-            uint rougeNode = 0;
-            if (rougeOther is not null && rougeOther.PlanId != 0)
-            {
-                if (rouge.BeginBattle(connection.Account.Uid, rougeOther.PlanId, rougeOther.PMFFONMEDCP, stage.Id) is { } rougeError)
-                {
-                    connection.RefuseRouge(MsgId.MsgCsStageStart, rougeError);
-                    return;
-                }
-                rougePlan = rougeOther.PlanId;
-                rougeNode = rougeOther.PMFFONMEDCP;
-            }
-            else if (rouge2Other is not null && rouge2Other.PlanId != 0)
-            {
-                if (rouge2.BeginBattle(connection.Account.Uid, rouge2Other.PlanId, rouge2Other.JBEONCNOEEA, stage.Id) is { } rouge2Error)
-                {
-                    connection.RefuseRouge(MsgId.MsgCsStageStart, rouge2Error);
-                    return;
-                }
-                rougePlan = rouge2Other.PlanId;
-                rougeNode = rouge2Other.JBEONCNOEEA;
-            }
-            else
-            {
-                rougeOther = null;
-                rouge2Other = null;
-            }
-
-            // a battle of the weekly mode 要塞伯爵 (A-131): the attempt has to be started and the stage has to be the one of the level
-            AEMFCIEIHLK? weeklyOther = request.Other?.Weekly;
-            if (weeklyOther is not null && (weeklyOther.Status == SimCombatWeekly.Types.Status.Final
-                    ? week.BeginBossBattle(connection.Account.Uid, weeklyOther.KNPHEBDLFFP, stage.Id)
-                    : week.BeginBattle(connection.Account.Uid, stage.Id)) is { } weekError)
-            {
-                connection.Refuse(MsgId.MsgCsStageStart, weekError);
-                return;
-            }
-
-            // a mission of the guild battle (尘烟前线, R-80): in a guild, with a battle chance
-            // (the spent battle chance goes AFTER SC_StageStart: the first message of the request's sequence is its answer, R-87)
-            List<Google.Protobuf.IMessage> guildPush = [];
-            if (guildBattle.Begin(connection.Account.Uid, stage.Id, guildPush) is { } guildError)
-            {
-                connection.Refuse(MsgId.MsgCsStageStart, guildError);
-                return;
-            }
-
             // a heroic chapter battle (英雄模式): the client names the level the enemies scale to in
             // StageOther.hero_chapter; without it the battle level stayed at the stage's recommended
             // level and the in-battle units showed the normal-mode level while the preview showed the heroic one
@@ -393,6 +407,17 @@ namespace Griffin.GameServer.Handlers
                 Log.Warning("Account {Uid} requested stage entry without a valid pending stage.", connection.Account.Uid);
                 connection.Send(new SC_StageInto());
                 return;
+            }
+
+            if (pending!.Weekly && week.SquadFor(connection.Account.Uid, stage.Id) is { Count: > 0 } weeklySquad)
+            {
+                HashSet<uint> allowed = weeklySquad.ToHashSet();
+                if (request.Guns.Values.Any(id => !allowed.Contains(id)))
+                {
+                    Log.Warning("SimCombatWeek: account {Uid} attempted to field dolls outside locked squad for stage {StageId}.", connection.Account.Uid, stage.Id);
+                    connection.Refuse(MsgId.MsgCsStageInto, HNINDAOJCKP.ClientInputInvalid);
+                    return;
+                }
             }
 
             // the squad of a 遗珍回收 battle names GunPresetData ids, not characters: it is not the player's own last team (A-123)

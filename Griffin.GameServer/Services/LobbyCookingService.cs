@@ -35,8 +35,9 @@ namespace Griffin.GameServer.Services
         public long CoffeeDay { get; set; } = -1;
         public uint CoffeeBuff { get; set; }
         public uint ActiveCoffeeBuff(long now) => CoffeeDay == GameDay.Number(now) ? CoffeeBuff : 0;
-        // Keep the existing maxed lobby in veteran mode. Fresh accounts build the cafe from level one.
-        public uint CafeLevel { get; set; } = FreshStartOptions.IsEnabled ? 1u : 5u;
+        // Default 0 here; Load(uid) resolves 1 (fresh-start) vs 5 (veteran) using the TARGET account's mode,
+        // preventing cross-account profile views from poisoning cached CafeLevel.
+        public uint CafeLevel { get; set; }
         public uint CoffeeGuest { get; set; }
         public uint DrinksMade { get; set; }
         public HashSet<uint> CafeClaims { get; set; } = [];
@@ -161,13 +162,12 @@ namespace Griffin.GameServer.Services
         private const uint IngredientType = 173;
         private const uint StackLimit = 999;
         private const uint ProficiencyBonusRank = 5;
-        private static readonly object Gate = new();
 
         // ----- reads -----
 
         internal static (uint Dishes, uint Drinks) CollectionCounts(IAccountStateService state, uint uid)
         {
-            lock (Gate)
+            lock (AccountLock.For(uid))
             {
                 var saved = state.Get<CookState>(uid, StateKey);
                 // A level-up changes the value for an existing kind. A free special requires no learning.
@@ -180,7 +180,7 @@ namespace Griffin.GameServer.Services
 
         public EOBBIJAPFPD Info(uint uid)
         {
-            lock (Gate)
+            lock (AccountLock.For(uid))
             {
                 CookState state = Load(uid);
                 EOBBIJAPFPD.Types.CKLGALBLAPO group = new() { CJMDEFFJFLM = state.Milestones.GetValueOrDefault(1u) };
@@ -195,7 +195,7 @@ namespace Griffin.GameServer.Services
 
         public Activities Bag(uint uid)
         {
-            lock (Gate)
+            lock (AccountLock.For(uid))
             {
                 Activities bag = new();
                 foreach (BagDish entry in Load(uid).Bag.Where(b => b.Count > 0))
@@ -213,13 +213,13 @@ namespace Griffin.GameServer.Services
 
         public uint Proficiency(uint uid)
         {
-            lock (Gate)
+            lock (AccountLock.For(uid))
                 return Load(uid).Proficiency;
         }
 
         public (uint Group, uint Level, bool Used) Dinner(uint uid)
         {
-            lock (Gate)
+            lock (AccountLock.For(uid))
             {
                 CookState state = Load(uid);
                 bool today = state.DinnerDay == Day(Now());
@@ -229,7 +229,7 @@ namespace Griffin.GameServer.Services
 
         public (uint BuffRow, uint CondimentBuff, bool Used) DinnerForClient(uint uid)
         {
-            lock (Gate)
+            lock (AccountLock.For(uid))
             {
                 CookState state = Load(uid);
                 if (state.DinnerDay != Day(Now()))
@@ -254,7 +254,7 @@ namespace Griffin.GameServer.Services
 
         public HNINDAOJCKP StartCook(uint uid, uint group, uint gun, List<IMessage> messages)
         {
-            lock (Gate)
+            lock (AccountLock.For(uid))
             {
                 if (DinnerLevel(Load(uid), group) == 0
                     || !tableService.GetTable<LobbyCookBuffData>().Any(r => TableFields.U(r, 3) == group && TableFields.U(r, 6) == 1))
@@ -289,7 +289,7 @@ namespace Griffin.GameServer.Services
 
         public HNINDAOJCKP Cook(uint uid, IReadOnlyList<uint> ingredients, uint gun, uint wildcardId, List<IMessage> messages)
         {
-            lock (Gate)
+            lock (AccountLock.For(uid))
             {
                 if (ingredients.Count == 0)
                     return HNINDAOJCKP.ClientInputInvalid;
@@ -373,19 +373,26 @@ namespace Griffin.GameServer.Services
 
         public IReadOnlyList<uint> FoodRows(uint uid, uint gunId)
         {
-            List<uint> rows = [];
-            foreach ((string key, uint total) in Load(uid).Satiety)
+            lock (AccountLock.For(uid))
             {
-                string[] parts = key.Split(':');
-                if (parts.Length == 3 && uint.TryParse(parts[0], out uint gun) && gun == gunId && uint.TryParse(parts[1], out uint primary) && uint.TryParse(parts[2], out uint sub)
-                    && LevelRow(primary, sub, total) is { } row)
-                    rows.Add(TableFields.U(row, 6));
-            }
+                List<uint> rows = [];
+                foreach ((string key, uint total) in Load(uid).Satiety)
+                {
+                    string[] parts = key.Split(':');
+                    if (parts.Length == 3 && uint.TryParse(parts[0], out uint gun) && gun == gunId && uint.TryParse(parts[1], out uint primary) && uint.TryParse(parts[2], out uint sub)
+                        && LevelRow(primary, sub, total) is { } row)
+                        rows.Add(TableFields.U(row, 6));
+                }
 
-            return rows;
+                return rows;
+            }
         }
 
-        public ulong FoodBytes(uint uid, uint gunId) => FoodBytesOf(Load(uid), gunId);
+        public ulong FoodBytes(uint uid, uint gunId)
+        {
+            lock (AccountLock.For(uid))
+                return FoodBytesOf(Load(uid), gunId);
+        }
 
         private static ulong FoodBytesOf(CookState state, uint gunId)
         {
@@ -412,7 +419,7 @@ namespace Griffin.GameServer.Services
 
         public HNINDAOJCKP Gift(uint uid, CS_LobbyDishGift request, List<IMessage> messages)
         {
-            lock (Gate)
+            lock (AccountLock.For(uid))
             {
                 if (request.LIMCAHKNPFJ.Count == 0 || request.LIMCAHKNPFJ.Any(i => i.Num == 0))
                     return HNINDAOJCKP.ClientInputInvalid;
@@ -528,7 +535,7 @@ namespace Griffin.GameServer.Services
 
         public HNINDAOJCKP ClaimIndex(uint uid, IReadOnlyList<uint> dishes, List<IMessage> messages)
         {
-            lock (Gate)
+            lock (AccountLock.For(uid))
             {
                 CookState state = Load(uid);
                 if (dishes.Count == 0)
@@ -557,7 +564,7 @@ namespace Griffin.GameServer.Services
 
         public HNINDAOJCKP ClaimMilestone(uint uid, uint group, List<IMessage> messages, out uint level)
         {
-            lock (Gate)
+            lock (AccountLock.For(uid))
             {
                 CookState state = Load(uid);
                 uint current = state.Milestones.GetValueOrDefault(group);
@@ -579,7 +586,7 @@ namespace Griffin.GameServer.Services
 
         public HNINDAOJCKP Favorite(uint uid, uint dish, out bool favorite)
         {
-            lock (Gate)
+            lock (AccountLock.For(uid))
             {
                 CookState state = Load(uid);
                 favorite = false;
@@ -609,7 +616,7 @@ namespace Griffin.GameServer.Services
 
         public HNINDAOJCKP UnlockSpecialCoffee(uint uid, uint kind, bool universal, List<IMessage> messages, out bool learned)
         {
-            lock (Gate)
+            lock (AccountLock.For(uid))
             {
                 learned = false;
                 var row = tableService.GetTable<LobbyCafeBuffData>().FirstOrDefault(r =>
@@ -652,7 +659,7 @@ namespace Griffin.GameServer.Services
 
         public HNINDAOJCKP UpgradeCafe(uint uid, uint lobbyLevel, out uint level)
         {
-            lock (Gate)
+            lock (AccountLock.For(uid))
             {
                 var state = Load(uid);
                 level = state.CafeLevel;
@@ -671,13 +678,13 @@ namespace Griffin.GameServer.Services
 
         public bool HasActiveCoffee(uint uid, long now)
         {
-            lock (Gate)
+            lock (AccountLock.For(uid))
                 return Load(uid).ActiveCoffeeBuff(now) != 0;
         }
 
         public SC_LobbyGetCafeInfo CafeInfo(uint uid, long now)
         {
-            lock (Gate)
+            lock (AccountLock.For(uid))
             {
                 CookState state = Load(uid);
                 var info = new SC_LobbyGetCafeInfo
@@ -701,7 +708,7 @@ namespace Griffin.GameServer.Services
             if (stamina == 0)
                 return [];
 
-            lock (Gate)
+            lock (AccountLock.For(uid))
             {
                 var state = Load(uid);
                 uint buff = state.ActiveCoffeeBuff(now);
@@ -775,7 +782,7 @@ namespace Griffin.GameServer.Services
 
         public CommonQuestCounters CafeTasks(uint uid, long now)
         {
-            lock (Gate)
+            lock (AccountLock.For(uid))
             {
                 var state = Load(uid);
                 CommonQuestCounters result = new() { Type = CommonQuestCounters.Types.Type.LobbyBedRoom };
@@ -818,7 +825,7 @@ namespace Griffin.GameServer.Services
 
         public List<uint> ClaimCafeTasks(uint uid, long now, IEnumerable<uint>? requested, List<IMessage> messages)
         {
-            lock (Gate)
+            lock (AccountLock.For(uid))
             {
                 var state = Load(uid);
                 var ids = requested?.ToHashSet();
@@ -892,7 +899,7 @@ namespace Griffin.GameServer.Services
 
         public CommonQuestCounters CafeChallenges(uint uid)
         {
-            lock (Gate)
+            lock (AccountLock.For(uid))
                 return ChallengeCounters(Load(uid));
         }
 
@@ -921,7 +928,7 @@ namespace Griffin.GameServer.Services
 
         public List<uint> ClaimCafeChallenges(uint uid, IEnumerable<uint>? requested, List<IMessage> messages)
         {
-            lock (Gate)
+            lock (AccountLock.For(uid))
             {
                 CookState state = Load(uid);
                 var ids = requested?.ToHashSet();
@@ -957,17 +964,17 @@ namespace Griffin.GameServer.Services
                 return HNINDAOJCKP.ClientInputInvalid;
 
             uint current = CurrentBarista(now);
-            if (current == 0 && updates != null && lastShift?.Args.FirstOrDefault() == guest
+            if (current != guest && updates != null && lastShift?.Args.FirstOrDefault() == guest
                 && now - lastShift.CloseTime is > 0 and <= CafeSchedule.WeekSeconds)
             {
-                // Finish a stale PC scene without crediting a topic. Restore the real checkmarks.
+                // Finish a stale PC scene (across gap OR direct adjacent-week guest switch) without crediting a topic. Restore real checkmarks.
                 updates.Add(CafeInfo(uid, now));
                 return HNINDAOJCKP.None;
             }
             if (current != guest)
                 return HNINDAOJCKP.ClientInputInvalid;
 
-            lock (Gate)
+            lock (AccountLock.For(uid))
             {
                 // PC can finish the guest scene before MakeCoffee. A topic must never consume a cup.
                 CookState state = Load(uid);
@@ -990,7 +997,7 @@ namespace Griffin.GameServer.Services
 
         public HNINDAOJCKP SetCoffeeFavorite(uint uid, uint kind, bool remove)
         {
-            lock (Gate)
+            lock (AccountLock.For(uid))
             {
                 CookState state = Load(uid);
                 if (CoffeeRecipe(state, kind) is null)
@@ -1004,7 +1011,7 @@ namespace Griffin.GameServer.Services
 
         public HNINDAOJCKP MakeCoffee(uint uid, uint kind, long now, out uint buff, out bool made)
         {
-            lock (Gate)
+            lock (AccountLock.For(uid))
             {
                 made = false;
                 buff = 0;
@@ -1053,7 +1060,7 @@ namespace Griffin.GameServer.Services
 
         public IReadOnlyDictionary<uint, uint> DinnerLevels(uint uid)
         {
-            lock (Gate)
+            lock (AccountLock.For(uid))
             {
                 CookState state = Load(uid);
                 return AllDinnerGroups().Select(g => (g, DinnerLevel(state, g))).Where(p => p.Item2 > 0).ToDictionary(p => p.g, p => p.Item2);
@@ -1062,7 +1069,7 @@ namespace Griffin.GameServer.Services
 
         public HNINDAOJCKP UpgradeDinner(uint uid, uint group, List<IMessage> messages, out uint level)
         {
-            lock (Gate)
+            lock (AccountLock.For(uid))
             {
                 level = 0;
                 if (!AllDinnerGroups().Contains(group))
@@ -1095,7 +1102,7 @@ namespace Griffin.GameServer.Services
 
         public HNINDAOJCKP UpgradeCoffee(uint uid, uint kind, List<IMessage> messages, out uint level)
         {
-            lock (Gate)
+            lock (AccountLock.For(uid))
             {
                 level = 0;
                 if (!ILobbyCookingService.CoffeeKinds.Contains(kind))
@@ -1168,7 +1175,13 @@ namespace Griffin.GameServer.Services
 
         private long LoveThreshold(uint level) => love.Threshold(level);
 
-        private CookState Load(uint uid) => accountState.Get<CookState>(uid, StateKey) ?? new CookState();
+        private CookState Load(uint uid)
+        {
+            CookState state = accountState.Get<CookState>(uid, StateKey) ?? new CookState();
+            if (state.CafeLevel == 0)
+                state.CafeLevel = FreshStartOptions.IsFresh(uid) ? 1u : 5u;
+            return state;
+        }
 
         private void Save(uint uid, CookState state) => accountState.Set(uid, StateKey, state);
 

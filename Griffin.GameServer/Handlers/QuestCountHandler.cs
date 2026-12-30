@@ -28,7 +28,7 @@ namespace Griffin.GameServer.Handlers
             string today = GameDay.Key();
             if (accountState.Get<string>(uid, PointsDayKey) == today)
                 return null;
-            int balance = itemService.GetPlayerItems(uid).FirstOrDefault(i => i.ItemId == CommonQuestHandler.DailyPointsItem)?.Count ?? 0;
+            int balance = itemService.GetBalance(uid, CommonQuestHandler.DailyPointsItem);
             SC_Items? update = null;
             if (balance > 0 && itemService.TrySpend(uid, new Dictionary<uint, int> { [CommonQuestHandler.DailyPointsItem] = balance }, out SC_Items spent))
                 update = spent;

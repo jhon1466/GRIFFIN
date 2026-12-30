@@ -9,11 +9,24 @@ namespace Griffin.GameServer.Services.Darkov
     public static class RawTables
     {
         private static readonly Dictionary<string, List<PbMsg>> Cache = [];
+        private static int cacheGen = -1;
+
+        private static void EnsureFreshLocked()
+        {
+            int gen = TableService.Generation;
+            if (cacheGen != gen)
+            {
+                Cache.Clear();
+                ByIdCache.Clear();
+                cacheGen = gen;
+            }
+        }
 
         public static IReadOnlyList<PbMsg> Rows(string name)
         {
             lock (Cache)
             {
+                EnsureFreshLocked();
                 if (Cache.TryGetValue(name, out var cached))
                     return cached;
                 var rows = new List<PbMsg>();
@@ -52,6 +65,7 @@ namespace Griffin.GameServer.Services.Darkov
             string key = name + "#" + column;
             lock (Cache)
             {
+                EnsureFreshLocked();
                 if (ByIdCache.TryGetValue(key, out var cached))
                     return cached;
                 var map = new Dictionary<ulong, PbMsg>();

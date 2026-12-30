@@ -123,11 +123,10 @@ namespace Griffin.GameServer.Services.Darkov
 
         private uint TotalExp(uint uid, uint seasonId = DefaultSeasonId)
         {
-            var items = itemService.GetPlayerItems(uid);
             uint per = PerLevel(seasonId);
-            long exp = Math.Max(0, items.FirstOrDefault(i => i.ItemId == ExpItem)?.Count ?? 0)
-                     + Math.Max(0, items.FirstOrDefault(i => i.ItemId == ExtraExpItem)?.Count ?? 0)
-                     + (long)Math.Max(0, items.FirstOrDefault(i => i.ItemId == LevelItem)?.Count ?? 0) * per;
+            long exp = Math.Max(0, itemService.GetBalance(uid, ExpItem))
+                     + Math.Max(0, itemService.GetBalance(uid, ExtraExpItem))
+                     + (long)Math.Max(0, itemService.GetBalance(uid, LevelItem)) * per;
             return (uint)Math.Min(uint.MaxValue, exp);
         }
 

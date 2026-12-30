@@ -70,6 +70,7 @@ namespace Griffin.GameServer.Handlers
             {
                 Data = ByteString.CopyFrom(initial)
             });
+            PushDarkovInfo(connection);
         }
 
         /// <summary>

@@ -99,9 +99,61 @@ namespace Griffin.GameServer.Handlers
                 // the client builds a NEW mod object from the answer (level 1): the level push goes AFTER it (A-82)
                 messages.Add(new SC_GunWeaponModPolarization { Id = mod.Id, Mod = ModPolarity.ToProto(tableService, accountState, uid, mod), FKBCLPBCILC = n });
                 messages.Add(new SC_GunWeaponModLvUp { Id = mod.Id, Level = Math.Max(1, mod.Level), Exp = mod.Field6 });
-                messages.AddRange(RefreshBatch(tableService, accountState, inventoryService, weaponMods, uid));
-                connection.SendAutoEncrypted(messages.ToArray());
+                SendWithRefreshBatch(connection, messages, tableService, accountState, inventoryService, weaponMods, uid);
             }
+        }
+
+        private const int MaxModLevelFrameBytes = 48_000;
+
+        /// <summary>
+        /// Sends the leading response messages followed by the login-style mod/weapon refresh split across ordered frames
+        /// (leading -> intact SC_GunWeaponMods -> byte-chunked SC_GunWeaponModLvUp -> SC_GunWeapons) so large inventories
+        /// never overflow the 65,535-byte framed packet limit while preserving strict client arrival order (A-92 / L701).
+        /// </summary>
+        internal static void SendWithRefreshBatch(
+            Connection connection,
+            List<Google.Protobuf.IMessage> leading,
+            ITableService tableService,
+            IAccountStateService accountState,
+            IInventoryService inventoryService,
+            IWeaponModService weaponMods,
+            uint uid)
+        {
+            if (leading.Count > 0)
+                connection.SendAutoEncrypted(leading.ToArray());
+
+            if (DedupeMods(inventoryService.GetPlayerInventory<WeaponEntity>(uid)))
+                weaponMods.Save();
+            WeaponModEntity[] mods = weaponMods.GetPlayerWeaponMods(uid);
+            SC_GunWeaponMods modList = new();
+            Dictionary<string, ModRefineState> allRefine = ModPolarity.All(accountState, uid);
+            foreach (WeaponModEntity mod in mods)
+                modList.Mods.Add(ModPolarity.ToProto(tableService, allRefine, mod));
+
+            connection.SendAutoEncrypted(modList);
+            SendModLevelChunks(connection, mods.Where(m => m.Level > 1 || m.Field6 > 0));
+            connection.SendAutoEncrypted(WeaponsMessage(inventoryService, accountState, uid));
+        }
+
+        internal static void SendModLevelChunks(Connection connection, IEnumerable<WeaponModEntity> mods)
+        {
+            List<Google.Protobuf.IMessage> chunk = [];
+            int chunkBytes = 0;
+            foreach (WeaponModEntity mod in mods)
+            {
+                SC_GunWeaponModLvUp msg = new() { Id = mod.Id, Level = Math.Max(1, mod.Level), Exp = mod.Field6 };
+                int size = msg.CalculateSize() + 16;
+                if (chunk.Count > 0 && chunkBytes + size > MaxModLevelFrameBytes)
+                {
+                    connection.SendAutoEncrypted(chunk.ToArray());
+                    chunk.Clear();
+                    chunkBytes = 0;
+                }
+                chunk.Add(msg);
+                chunkBytes += size;
+            }
+            if (chunk.Count > 0)
+                connection.SendAutoEncrypted(chunk.ToArray());
         }
 
         /// <summary>
@@ -204,9 +256,6 @@ namespace Griffin.GameServer.Handlers
                 uint amplifyGold = ModPolarity.AmplifyGold(tableService);
                 long minExp = ModPolarity.BaseExp(tableService, mod.WeaponModId);
                 int affixCount = ModPolarity.AffixCount(mod.Field7);
-                ulong rolledAffixes = polarized ? PolarizedAffixes(refine.Polarity, mod.Field7) : mod.Field7;
-                List<Google.Protobuf.IMessage> messages = [];
-                List<ulong> candidates = [];
                 foreach (DDFNNIBCBND round in request.JFMFOHAHOBL)
                 {
                     uint n = round.FKBCLPBCILC;
@@ -215,7 +264,14 @@ namespace Griffin.GameServer.Handlers
                         Refuse(HNINDAOJCKP.ClientInputInvalid);
                         return;
                     }
+                }
 
+                ulong rolledAffixes = polarized ? PolarizedAffixes(refine.Polarity, mod.Field7) : mod.Field7;
+                List<Google.Protobuf.IMessage> messages = [];
+                List<ulong> candidates = [];
+                foreach (DDFNNIBCBND round in request.JFMFOHAHOBL)
+                {
+                    uint n = round.FKBCLPBCILC;
                     Dictionary<uint, int> extra = new() { [GoldItem] = (int)(minExp * modProgress.GoldPerExp() + amplifyGold * n) };
                     if (n > 0)
                         extra[amplifyItem] = (int)(amplifyCount * n);
@@ -291,8 +347,7 @@ namespace Griffin.GameServer.Handlers
                 // the mod list and the weapons after the answer, as every other mod answer does: without them the client
                 // keeps its old accessory cards and the batch selection looked like nothing happened until the next
                 // login (the same missing refresh as A-92)
-                messages.AddRange(RefreshBatch(tableService, accountState, inventoryService, weaponMods, uid));
-                connection.SendAutoEncrypted(messages.ToArray());
+                SendWithRefreshBatch(connection, messages, tableService, accountState, inventoryService, weaponMods, uid);
             }
         }
 
@@ -414,13 +469,18 @@ namespace Griffin.GameServer.Handlers
                 return;
 
             uint uid = connection.Account.Uid;
-            Dictionary<uint, Dictionary<uint, LockSlot>> plans = accountState.Get<Dictionary<uint, Dictionary<uint, LockSlot>>>(uid, "mod.lockplans") ?? [];
-            if (!plans.TryGetValue(request.BEFHELAINLN, out Dictionary<uint, LockSlot>? slots))
-                plans[request.BEFHELAINLN] = slots = [];
+            SC_SetGunWeaponModLockPlan reply;
+            lock (AccountLock.For(uid))
+            {
+                Dictionary<uint, Dictionary<uint, LockSlot>> plans = accountState.Get<Dictionary<uint, Dictionary<uint, LockSlot>>>(uid, "mod.lockplans") ?? [];
+                if (!plans.TryGetValue(request.BEFHELAINLN, out Dictionary<uint, LockSlot>? slots))
+                    plans[request.BEFHELAINLN] = slots = [];
 
-            slots[request.ODMAMCEEMBD] = new LockSlot { Mods = request.CEAEBKMHDCJ.ToList(), Flag = request.IFKCJEAGCFH };
-            accountState.Set(uid, "mod.lockplans", plans);
-            connection.Send(PlanReply(request.BEFHELAINLN, slots));
+                slots[request.ODMAMCEEMBD] = new LockSlot { Mods = request.CEAEBKMHDCJ.ToList(), Flag = request.IFKCJEAGCFH };
+                accountState.Set(uid, "mod.lockplans", plans);
+                reply = PlanReply(request.BEFHELAINLN, slots);
+            }
+            connection.Send(reply);
         }
 
         public override void HandleDelGunWeaponModLockPlan(CS_DelGunWeaponModLockPlan request, Connection connection)
@@ -429,15 +489,20 @@ namespace Griffin.GameServer.Handlers
                 return;
 
             uint uid = connection.Account.Uid;
-            Dictionary<uint, Dictionary<uint, LockSlot>> plans = accountState.Get<Dictionary<uint, Dictionary<uint, LockSlot>>>(uid, "mod.lockplans") ?? [];
-            if (!plans.TryGetValue(request.BEFHELAINLN, out Dictionary<uint, LockSlot>? slots) || !slots.Remove(request.ODMAMCEEMBD))
+            SC_DelGunWeaponModLockPlan reply;
+            lock (AccountLock.For(uid))
             {
-                connection.Refuse(MsgId.MsgCsDelGunWeaponModLockPlan, HNINDAOJCKP.GunWeaponModLockPlanIndexNotFound);
-                return;
-            }
+                Dictionary<uint, Dictionary<uint, LockSlot>> plans = accountState.Get<Dictionary<uint, Dictionary<uint, LockSlot>>>(uid, "mod.lockplans") ?? [];
+                if (!plans.TryGetValue(request.BEFHELAINLN, out Dictionary<uint, LockSlot>? slots) || !slots.Remove(request.ODMAMCEEMBD))
+                {
+                    connection.Refuse(MsgId.MsgCsDelGunWeaponModLockPlan, HNINDAOJCKP.GunWeaponModLockPlanIndexNotFound);
+                    return;
+                }
 
-            accountState.Set(uid, "mod.lockplans", plans);
-            connection.Send(new SC_DelGunWeaponModLockPlan { CLMMDIGBOJC = PlanReply(request.BEFHELAINLN, slots).CLMMDIGBOJC });
+                accountState.Set(uid, "mod.lockplans", plans);
+                reply = new SC_DelGunWeaponModLockPlan { CLMMDIGBOJC = PlanReply(request.BEFHELAINLN, slots).CLMMDIGBOJC };
+            }
+            connection.Send(reply);
         }
 
         /// <summary>Unlocks the given mods (clears the lock flag of each mod that is owned).</summary>
@@ -478,8 +543,7 @@ namespace Griffin.GameServer.Handlers
             }
 
             messages.Add(new SC_GunWeaponModLvUp { Id = result.Id, Level = result.Level, Exp = result.Exp });
-            messages.AddRange(RefreshBatch(tableService, accountState, inventoryService, weaponMods, connection.Account.Uid));
-            connection.SendAutoEncrypted(messages.ToArray());
+            SendWithRefreshBatch(connection, messages, tableService, accountState, inventoryService, weaponMods, connection.Account.Uid);
         }
 
         /// <summary>
@@ -635,50 +699,79 @@ namespace Griffin.GameServer.Handlers
             PushMountedModLevels(connection, weaponsSent: true);
         }
 
+        internal SC_GetGunWeaponModLockPlan BuildLockPlanResponse(uint? uid)
+        {
+            (uint Index, uint[] Slots, uint PlanField2)[] defaults =
+            {
+                (0, new uint[] { 1, 2, 9 }, 2),
+                (1, new uint[] { 1, 2, 4 }, 2),
+                (2, new uint[] { 1, 2, 9 }, 2),
+                (3, new uint[] { 1, 2, 10 }, 3),
+                (4, new uint[] { 1, 2, 4 }, 2),
+                (5, new uint[] { 1, 2, 4 }, 2),
+                (6, new uint[] { 1, 2, 4 }, 2),
+                (7, new uint[] { 1, 2, 10 }, 3),
+                (8, new uint[] { 1, 2, 10 }, 3),
+                (9, new uint[] { 1, 2, 10 }, 3),
+                (10, new uint[] { 1, 2, 10 }, 3),
+                (11, new uint[] { 1, 2, 10 }, 3),
+                (12, new uint[] { 1, 2, 10 }, 3),
+                (13, new uint[] { 1, 2, 9 }, 3),
+                (14, new uint[] { 1, 2, 9 }, 3),
+                (15, new uint[] { 1, 2, 9 }, 3),
+                (16, new uint[] { 1, 2, 9 }, 3),
+            };
+
+            Dictionary<uint, Dictionary<uint, LockSlot>>? saved = null;
+            if (uid is { } accountUid)
+            {
+                lock (AccountLock.For(accountUid))
+                    saved = accountState.Get<Dictionary<uint, Dictionary<uint, LockSlot>>>(accountUid, "mod.lockplans");
+            }
+
+            SC_GetGunWeaponModLockPlan response = new SC_GetGunWeaponModLockPlan
+            {
+                DEOAAPJBIGP = new FJKJEJJPNLI
+                {
+                    KJDFHNBFOMB = false,
+                },
+            };
+            HashSet<uint> emitted = [];
+            foreach ((uint Index, uint[] Slots, uint PlanField2) plan in defaults)
+            {
+                emitted.Add(plan.Index);
+                if (saved is not null && saved.TryGetValue(plan.Index, out Dictionary<uint, LockSlot>? savedSlots))
+                {
+                    response.DEOAAPJBIGP.PMDFJCLFFPB.Add(PlanReply(plan.Index, savedSlots).CLMMDIGBOJC);
+                    continue;
+                }
+
+                SimCombatMythicInfo entry = new SimCombatMythicInfo
+                {
+                    BEFHELAINLN = plan.Index,
+                };
+                SimCombatMythicInfo.Types.DCDLLEBGAHH planValue = new SimCombatMythicInfo.Types.DCDLLEBGAHH
+                {
+                    IFKCJEAGCFH = plan.PlanField2,
+                };
+                planValue.CEAEBKMHDCJ.AddRange(plan.Slots);
+                entry.LCPMEOFCFPB[1] = planValue;
+                response.DEOAAPJBIGP.PMDFJCLFFPB.Add(entry);
+            }
+
+            if (saved is not null)
+            {
+                foreach ((uint group, Dictionary<uint, LockSlot> savedSlots) in saved.OrderBy(p => p.Key))
+                    if (emitted.Add(group))
+                        response.DEOAAPJBIGP.PMDFJCLFFPB.Add(PlanReply(group, savedSlots).CLMMDIGBOJC);
+            }
+
+            return response;
+        }
+
         public override void HandleGetGunWeaponModLockPlan(CS_GetGunWeaponModLockPlan request, Connection connection)
         {
-                (uint Index, uint[] Slots, uint PlanField2)[] plans =
-                {
-                    (0, new uint[] { 1, 2, 9 }, 2),
-                    (1, new uint[] { 1, 2, 4 }, 2),
-                    (2, new uint[] { 1, 2, 9 }, 2),
-                    (3, new uint[] { 1, 2, 10 }, 3),
-                    (4, new uint[] { 1, 2, 4 }, 2),
-                    (5, new uint[] { 1, 2, 4 }, 2),
-                    (6, new uint[] { 1, 2, 4 }, 2),
-                    (7, new uint[] { 1, 2, 10 }, 3),
-                    (8, new uint[] { 1, 2, 10 }, 3),
-                    (9, new uint[] { 1, 2, 10 }, 3),
-                    (10, new uint[] { 1, 2, 10 }, 3),
-                    (11, new uint[] { 1, 2, 10 }, 3),
-                    (12, new uint[] { 1, 2, 10 }, 3),
-                    (13, new uint[] { 1, 2, 9 }, 3),
-                    (14, new uint[] { 1, 2, 9 }, 3),
-                    (15, new uint[] { 1, 2, 9 }, 3),
-                    (16, new uint[] { 1, 2, 9 }, 3),
-                };
-                SC_GetGunWeaponModLockPlan response = new SC_GetGunWeaponModLockPlan
-                {
-                    DEOAAPJBIGP = new FJKJEJJPNLI
-                    {
-                        KJDFHNBFOMB = false,
-                    },
-                };
-                foreach ((uint Index, uint[] Slots, uint PlanField2) plan in plans)
-                {
-                    SimCombatMythicInfo entry = new SimCombatMythicInfo
-                    {
-                        BEFHELAINLN = plan.Index,
-                    };
-                    SimCombatMythicInfo.Types.DCDLLEBGAHH planValue = new SimCombatMythicInfo.Types.DCDLLEBGAHH
-                    {
-                        IFKCJEAGCFH = plan.PlanField2,
-                    };
-                    planValue.CEAEBKMHDCJ.AddRange(plan.Slots);
-                    entry.LCPMEOFCFPB[1] = planValue;
-                    response.DEOAAPJBIGP.PMDFJCLFFPB.Add(entry);
-                }
-                connection.Send(1, response);
+            connection.Send(1, BuildLockPlanResponse(connection.Account?.Uid));
         }
 
         public override void HandleGunWeaponMods(CS_GunWeaponMods request, Connection connection)
@@ -702,10 +795,8 @@ namespace Griffin.GameServer.Handlers
             // A mod mounted on a weapon is looked up by the client's level-up handler (NGBFNMONBGC.NNKMHHNHAIB) through that weapon:
             // pushed before SC_GunWeapons it threw a NullReferenceException at every login. Loose mods go now; mounted ones once both
             // lists have been sent (see PushMountedModLevels).
-            List<Google.Protobuf.IMessage> batch = [response];
-            foreach (WeaponModEntity mod in mods.Where(m => (m.Level > 1 || m.Field6 > 0) && !response.OKPBGHGHPCH.ContainsKey(m.Id)))
-                batch.Add(new SC_GunWeaponModLvUp { Id = mod.Id, Level = Math.Max(1, mod.Level), Exp = mod.Field6 });
-            connection.SendAutoEncrypted(batch.ToArray());
+            connection.SendAutoEncrypted(response);
+            SendModLevelChunks(connection, mods.Where(m => (m.Level > 1 || m.Field6 > 0) && !response.OKPBGHGHPCH.ContainsKey(m.Id)));
             PushMountedModLevels(connection, modsSent: true);
         }
 
@@ -729,12 +820,8 @@ namespace Griffin.GameServer.Handlers
                 foreach (uint equipped in weapon.EquippedModIds ?? [])
                     if (equipped != 0)
                         mounted.Add(equipped);
-            List<Google.Protobuf.IMessage> batch = [];
-            foreach (WeaponModEntity mod in weaponMods.GetPlayerWeaponMods(connection.Account.Uid))
-                if (mounted.Contains(mod.Id) && (mod.Level > 1 || mod.Field6 > 0))
-                    batch.Add(new SC_GunWeaponModLvUp { Id = mod.Id, Level = Math.Max(1, mod.Level), Exp = mod.Field6 });
-            if (batch.Count > 0)
-                connection.SendAutoEncrypted(batch.ToArray());
+            SendModLevelChunks(connection, weaponMods.GetPlayerWeaponMods(connection.Account.Uid)
+                .Where(mod => mounted.Contains(mod.Id) && (mod.Level > 1 || mod.Field6 > 0)));
         }
 
         public override void HandleGunWeaponSkinItems(CS_GunWeaponSkinItems request, Connection connection)
@@ -921,10 +1008,7 @@ namespace Griffin.GameServer.Handlers
 
                     weaponRepository.SaveChanges();
                     if (cleared.Count > 0)
-                    {
-                        cleared.AddRange(RefreshBatch(tableService, accountState, inventoryService, weaponMods, uid));
-                        connection.SendAutoEncrypted(cleared.ToArray());
-                    }
+                        SendWithRefreshBatch(connection, cleared, tableService, accountState, inventoryService, weaponMods, uid);
 
                     return;
                 }
@@ -950,8 +1034,7 @@ namespace Griffin.GameServer.Handlers
                 }
 
                 List<Google.Protobuf.IMessage> taken = [new SC_GunWeaponModBelong { WeaponId = 0, Slot = request.Slot, WeaponModId = removed }];
-                taken.AddRange(RefreshBatch(tableService, accountState, inventoryService, weaponMods, uid));
-                connection.SendAutoEncrypted(taken.ToArray());
+                SendWithRefreshBatch(connection, taken, tableService, accountState, inventoryService, weaponMods, uid);
                 return;
             }
 
@@ -1068,9 +1151,16 @@ namespace Griffin.GameServer.Handlers
 
             if (weapon.GunId != 0 && weapon.GunId != request.GunId)
             {
-                GunEntity otherGun = guns.First(g => g.GunId == weapon.GunId);
-                otherGun.WeaponId = previous.Id;
-                previous.GunId = otherGun.GunId;
+                GunEntity? otherGun = guns.FirstOrDefault(g => g.GunId == weapon.GunId);
+                if (otherGun is not null)
+                {
+                    otherGun.WeaponId = previous.Id;
+                    previous.GunId = otherGun.GunId;
+                }
+                else
+                {
+                    previous.GunId = 0;
+                }
             }
             else
             {

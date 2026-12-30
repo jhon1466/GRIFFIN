@@ -38,72 +38,93 @@ namespace Griffin.GameServer.Handlers
                 return;
 
             uint uid = connection.Account.Uid;
-            GunEntity? gun = request.GunId == 0 ? null : gunService.GetPlayerGuns(uid).FirstOrDefault(g => g.GunId == request.GunId);
-            WeaponEntity? weapon = request.WeaponId == 0 ? null : inventoryService.GetPlayerInventory<WeaponEntity>(uid).FirstOrDefault(w => w.Id == request.WeaponId);
-            if (gun is null && weapon is null)
+            lock (AccountLock.For(uid))
             {
-                connection.Refuse(MsgId.MsgCsActicityResetWeaponOrGun, HNINDAOJCKP.GunNotFound);
-                return;
-            }
-
-            List<Google.Protobuf.IMessage> messages = [];
-            if (gun is not null)
-            {
-                Dictionary<uint, long> refund = [];
-                foreach (GunLevelExpData row in tableService.GetTable<GunLevelExpData>().Where(r => r.Level > 1 && r.Level <= (uint)gun.Level))
+                GunEntity? gun = request.GunId == 0 ? null : gunService.GetPlayerGuns(uid).FirstOrDefault(g => g.GunId == request.GunId);
+                WeaponEntity? weapon = request.WeaponId == 0 ? null : inventoryService.GetPlayerInventory<WeaponEntity>(uid).FirstOrDefault(w => w.Id == request.WeaponId);
+                if (gun is null && weapon is null)
                 {
-                    refund[ICharacterProgressService.ExpResource] = refund.GetValueOrDefault(ICharacterProgressService.ExpResource) + row.Exp;
-                    refund[ICharacterProgressService.GoldResource] = refund.GetValueOrDefault(ICharacterProgressService.GoldResource) + row.Gold;
+                    connection.Refuse(MsgId.MsgCsActicityResetWeaponOrGun, HNINDAOJCKP.GunNotFound);
+                    return;
                 }
 
-                refund[ICharacterProgressService.ExpResource] = refund.GetValueOrDefault(ICharacterProgressService.ExpResource) + gun.Exp;
-                GunData? data = tableService.GetTable<GunData>().FirstOrDefault(g => g.Id == gun.GunId);
-                uint group = data is null ? 0 : TableFields.U(data, 35);
-                for (uint gunClass = 1; gunClass < Math.Max(1u, gun.GunClass); gunClass++)
+                List<Google.Protobuf.IMessage> messages = [];
+                if (gun is not null)
                 {
-                    GunClassData? classRow = tableService.GetTable<GunClassData>().FirstOrDefault(c => TableFields.U(c, 2) == group && TableFields.U(c, 3) == gunClass);
-                    if (classRow is not null)
-                        foreach ((uint item, uint count) in TableFields.Map(classRow, 7))
-                            refund[item] = refund.GetValueOrDefault(item) + count;
+                    Dictionary<uint, long> refund = [];
+                    foreach (GunLevelExpData row in tableService.GetTable<GunLevelExpData>().Where(r => r.Level > 1 && r.Level <= (uint)gun.Level))
+                    {
+                        refund[ICharacterProgressService.ExpResource] = refund.GetValueOrDefault(ICharacterProgressService.ExpResource) + row.Exp;
+                        refund[ICharacterProgressService.GoldResource] = refund.GetValueOrDefault(ICharacterProgressService.GoldResource) + row.Gold;
+                    }
+
+                    refund[ICharacterProgressService.ExpResource] = refund.GetValueOrDefault(ICharacterProgressService.ExpResource) + gun.Exp;
+                    GunData? data = tableService.GetTable<GunData>().FirstOrDefault(g => g.Id == gun.GunId);
+                    uint group = data is null ? 0 : TableFields.U(data, 35);
+                    for (uint gunClass = 1; gunClass < Math.Max(1u, gun.GunClass); gunClass++)
+                    {
+                        GunClassData? classRow = tableService.GetTable<GunClassData>().FirstOrDefault(c => TableFields.U(c, 2) == group && TableFields.U(c, 3) == gunClass);
+                        if (classRow is not null)
+                            foreach ((uint item, uint count) in TableFields.Map(classRow, 7))
+                                refund[item] = refund.GetValueOrDefault(item) + count;
+                    }
+
+                    uint coreLevel = RemouldingCores.LevelOf(gun);
+                    if (coreLevel > 1)
+                    {
+                        (uint links, uint coreGold) = RemouldingCores.CostBetween(tableService, 1, coreLevel);
+                        refund[49u] = refund.GetValueOrDefault(49u) + links;
+                        refund[ICharacterProgressService.GoldResource] = refund.GetValueOrDefault(ICharacterProgressService.GoldResource) + coreGold;
+                    }
+
+                    foreach ((uint item, long count) in refund.Where(p => p.Value > 0))
+                        rewardService.Grant(uid, item, (int)Math.Min(count, int.MaxValue), messages);
+
+                    gun.Level = 1;
+                    gun.Exp = 0;
+                    gun.GunClass = 1;
+                    RemouldingCores.SetLevel(gun, 1);
+                    gun.PrivateTalentSkillItems = [0, 0, 0];
+                    gun.PublicTalentSkillItems = [0, 0, 0];
+                    gun.PublicTalentSkillItemsUid = [0, 0, 0];
+                    gun.IsAllTalentUnlock = false;
+                    gunService.Save();
+                    // the client clears the whole talent tree of the character when the reset answer arrives; the server kept the unlocked points (and their cost), so every node
+                    // the client then tried to unlock again was refused as "already unlocked" and looked blocked (A-171): the tree goes back too and its cost is refunded
+                    uint resetsBefore = gun.TalentResetNum;
+                    talents.Reset(uid, gun.GunId, messages);
+                    gun.TalentResetNum = resetsBefore;
+                    gunService.Save();
                 }
 
-                uint coreLevel = RemouldingCores.LevelOf(gun);
-                if (coreLevel > 1)
+                if (weapon is not null)
                 {
-                    (uint links, uint coreGold) = RemouldingCores.CostBetween(tableService, 1, coreLevel);
-                    refund[49u] = refund.GetValueOrDefault(49u) + links;
-                    refund[ICharacterProgressService.GoldResource] = refund.GetValueOrDefault(ICharacterProgressService.GoldResource) + coreGold;
+                    GunWeaponData? weaponData = tableService.GetTable<GunWeaponData>().FirstOrDefault(w => w.Id == weapon.WeaponId);
+                    if (weaponData is not null && (weapon.Level > 1 || weapon.CurExp > 0))
+                    {
+                        uint rank = TableFields.U(weaponData, 11);
+                        Dictionary<uint, GunWeaponExpData> expRows = tableService.GetTable<GunWeaponExpData>().ToDictionary(row => row.Id);
+                        expRows.TryGetValue((uint)Math.Max(1, weapon.Level) * 100 + rank, out GunWeaponExpData? curRow);
+                        expRows.TryGetValue(100 + rank, out GunWeaponExpData? baseRow);
+                        long refundExp = Math.Max(0, (curRow is null ? 0L : TableFields.U(curRow, 7)) - (baseRow is null ? 0L : TableFields.U(baseRow, 7))) + weapon.CurExp;
+                        uint expItem = curRow is not null ? TableFields.U(curRow, 10) : (baseRow is not null ? TableFields.U(baseRow, 10) : 8301u);
+                        if (refundExp > 0 && expItem != 0)
+                            rewardService.Grant(uid, expItem, (int)Math.Min(refundExp, int.MaxValue), messages);
+                    }
+
+                    int breakCopies = Math.Max(0, weapon.BreakTimes - 1);
+                    if (breakCopies > 0)
+                        rewardService.Grant(uid, weapon.WeaponId, breakCopies, messages);
+
+                    weapon.Level = 1;
+                    weapon.CurExp = 0;
+                    weapon.BreakTimes = 1;
+                    weaponRepositoryForReset.SaveChanges();
                 }
 
-                foreach ((uint item, long count) in refund.Where(p => p.Value > 0))
-                    rewardService.Grant(uid, item, (int)Math.Min(count, int.MaxValue), messages);
-
-                gun.Level = 1;
-                gun.Exp = 0;
-                gun.GunClass = 1;
-                RemouldingCores.SetLevel(gun, 1);
-                gun.PrivateTalentSkillItems = [0, 0, 0];
-                gun.PublicTalentSkillItems = [0, 0, 0];
-                gun.IsAllTalentUnlock = false;
-                gunService.Save();
-                // the client clears the whole talent tree of the character when the reset answer arrives; the server kept the unlocked points (and their cost), so every node
-                // the client then tried to unlock again was refused as "already unlocked" and looked blocked (A-171): the tree goes back too and its cost is refunded
-                uint resetsBefore = gun.TalentResetNum;
-                talents.Reset(uid, gun.GunId, messages);
-                gun.TalentResetNum = resetsBefore;
-                gunService.Save();
+                messages.Add(new SC_ActicityResetWeaponOrGun { IKDMNOBMIFE = request.IKDMNOBMIFE, GunId = request.GunId, WeaponId = request.WeaponId });
+                connection.SendAutoEncrypted(messages.ToArray());
             }
-
-            if (weapon is not null)
-            {
-                weapon.Level = 1;
-                weapon.CurExp = 0;
-                weapon.BreakTimes = 1;
-                weaponRepositoryForReset.SaveChanges();
-            }
-
-            messages.Add(new SC_ActicityResetWeaponOrGun { IKDMNOBMIFE = request.IKDMNOBMIFE, GunId = request.GunId, WeaponId = request.WeaponId });
-            connection.SendAutoEncrypted(messages.ToArray());
         }
 
         // Remoulding plugins and cores: no plugin or core exists on the account (the list is empty), so acting on one is "not found".

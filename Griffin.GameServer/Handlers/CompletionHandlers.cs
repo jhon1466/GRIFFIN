@@ -54,6 +54,14 @@ namespace Griffin.GameServer.Handlers
         public override void HandleBattlePlayerReadyForAction(CS_BattlePlayerReadyForAction request, Connection connection) { }
     }
 
+    /// <summary>Client keepalive heartbeats carry no server-side reply; accept cleanly without logging warnings or touching Postgres.</summary>
+    public sealed class HeartBeatHandler : HeartBeatHandlerBase
+    {
+        public override void HandleHeartBeat(CS_HeartBeat request, Connection connection) { }
+
+        public override void HandleBattleHeartBeat(CS_BattleHeartBeat request, Connection connection) { }
+    }
+
     /// <summary>
     /// Hero (hard) mode of a chapter. The client keeps it in <c>Chapter</c> field 7 and rebuilds every chapter from <c>SC_Chapters</c>, so a choice
     /// that was only echoed was lost at the next chapter list: "continue" after a heroic stage opened the next one in normal mode (A-283).
@@ -110,37 +118,40 @@ namespace Griffin.GameServer.Handlers
             List<IMessage> messages = [];
             if (request.Types_.Contains(CommonQuestCounters.Types.Type.Daily))
             {
-                DailyQuestClaimState state = accountState.Get<DailyQuestClaimState>(uid, "quest.daily.claims") ?? new DailyQuestClaimState();
-                if (state.Day != CommonQuestHandler.ChinaDateKey())
-                    state = new DailyQuestClaimState { Day = CommonQuestHandler.ChinaDateKey() };
-
-                foreach (DailyQuestData quest in tableService.GetTable<DailyQuestData>())
+                lock (AccountLock.For(uid))
                 {
-                    if (state.ClaimedQuests.Contains(quest.Id) || !questProgress.IsComplete(uid, quest.Id))
-                        continue;
-                    int before = messages.Count;
-                    foreach ((uint item, uint count) in quest.RewardList)
-                        if (count > 0 && count <= int.MaxValue)
-                            rewardService.Grant(uid, item, (int)count, messages);
-                    if (messages.Count > before || quest.RewardList.Count == 0)
-                        state.ClaimedQuests.Add(quest.Id);
-                }
+                    DailyQuestClaimState state = accountState.Get<DailyQuestClaimState>(uid, "quest.daily.claims") ?? new DailyQuestClaimState();
+                    if (state.Day != CommonQuestHandler.ChinaDateKey())
+                        state = new DailyQuestClaimState { Day = CommonQuestHandler.ChinaDateKey() };
 
-                uint points = questProgress.GetPoints(uid);
-                foreach (uint phaseId in tableService.GetTable<DailyRewardGroupData>().Where(g => g.Id == 1).SelectMany(g => g.RewardList))
-                {
-                    DailyRewardData? phase = tableService.GetTable<DailyRewardData>().FirstOrDefault(r => r.Id == phaseId);
-                    if (phase is null || state.ClaimedPhases.Contains(phaseId) || points < phase.Value)
-                        continue;
-                    int before = messages.Count;
-                    foreach ((uint item, uint count) in phase.RewardList)
-                        if (count > 0 && count <= int.MaxValue)
-                            rewardService.Grant(uid, item, (int)count, messages);
-                    if (messages.Count > before)
-                        state.ClaimedPhases.Add(phaseId);
-                }
+                    foreach (DailyQuestData quest in tableService.GetTable<DailyQuestData>())
+                    {
+                        if (state.ClaimedQuests.Contains(quest.Id) || !questProgress.IsComplete(uid, quest.Id))
+                            continue;
+                        int before = messages.Count;
+                        foreach ((uint item, uint count) in quest.RewardList)
+                            if (count > 0 && count <= int.MaxValue)
+                                rewardService.Grant(uid, item, (int)count, messages);
+                        if (messages.Count > before || quest.RewardList.Count == 0)
+                            state.ClaimedQuests.Add(quest.Id);
+                    }
 
-                accountState.Set(uid, "quest.daily.claims", state);
+                    uint points = questProgress.GetPoints(uid);
+                    foreach (uint phaseId in tableService.GetTable<DailyRewardGroupData>().Where(g => g.Id == 1).SelectMany(g => g.RewardList))
+                    {
+                        DailyRewardData? phase = tableService.GetTable<DailyRewardData>().FirstOrDefault(r => r.Id == phaseId);
+                        if (phase is null || state.ClaimedPhases.Contains(phaseId) || points < phase.Value)
+                            continue;
+                        int before = messages.Count;
+                        foreach ((uint item, uint count) in phase.RewardList)
+                            if (count > 0 && count <= int.MaxValue)
+                                rewardService.Grant(uid, item, (int)count, messages);
+                        if (messages.Count > before)
+                            state.ClaimedPhases.Add(phaseId);
+                    }
+
+                    accountState.Set(uid, "quest.daily.claims", state);
+                }
             }
 
             if (request.Types_.Contains(CommonQuestCounters.Types.Type.LobbyBedRoom))

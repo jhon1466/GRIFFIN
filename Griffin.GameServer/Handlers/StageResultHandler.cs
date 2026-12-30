@@ -111,10 +111,25 @@ namespace Griffin.GameServer.Handlers
 
         public override void HandleStageResultConfirm(CS_StageResultConfirm request, Connection connection)
         {
+            bool pushWeekInfo = false;
             if (connection.Account is not null)
-                accountState.Set<StageHandler.PendingStage?>(connection.Account.Uid, "stage.pending", null);
+            {
+                uint uid = connection.Account.Uid;
+                accountState.Set<StageHandler.PendingStage?>(uid, "stage.pending", null);
+                week.ConfirmStageResult(uid, request.StageId, out pushWeekInfo);
+            }
 
             connection.Send(new SC_StageResultConfirm());
+
+            if (pushWeekInfo && connection.Account is not null)
+            {
+                // Final phase of a weekly level/boss just settled: push SC_SimCombatWeekInfo AFTER
+                // SC_StageResultConfirm so client IDEAFEIPKMO runs first, and the lobby then sees
+                // entry.f2 = 0 (settled) with updated maxScore and objectives.
+                var extra = new List<Google.Protobuf.IMessage>();
+                (ushort infoId, byte[] infoPayload) = week.BuildInfo(connection.Account.Uid, extra);
+                connection.SendRawPacketsWith([(infoId, infoPayload)], extra.ToArray());
+            }
         }
 
         public override void HandleStageResult(CS_StageResult request, Connection connection)
@@ -620,10 +635,14 @@ namespace Griffin.GameServer.Handlers
                 BattleResult = battleResult,
                 StageOther = new StageOther { Weekly = new AEMFCIEIHLK { Id = pending.WeeklyId, Status = pending.WeeklyBoss != 0 ? SimCombatWeekly.Types.Status.Final : SimCombatWeekly.Types.Status.StepB, KNPHEBDLFFP = pending.WeeklyBoss, Score = score } },
             });
-            // the result screen shows the objective of the fight ("kill the boss once in phase 3") from the entry of the boss in the info: it is sent again with the answer, so the
-            // objective that this win completed is already marked when the screen reads it (A-135)
-            (ushort infoId, byte[] infoPayload) = week.BuildInfo(uid, extra);
-            connection.SendRawPacketsWith([(infoId, infoPayload)], extra.ToArray());
+            // Do NOT push SC_SimCombatWeekInfo here: the client buffers the phase result from
+            // SC_SimCombatWeekStepBscore (11924) and commits entry.f2 only on CS_StageResultConfirm
+            // (DLOEMLBCMAL.IDEAFEIPKMO). Pushing 11921 early shifts PHDPNOHMKIK() by +1 (making Phase 2
+            // of a 3-phase boss show "Settle") or resets it to 0 on clear (making Phase 3 show "Continue"
+            // and crash out-of-range when clicked). Completed objectives are already updated via
+            // SC_CommonQuestCountUpdate sent before SC_StageResult.
+            if (extra.Count > 0)
+                connection.SendAutoEncrypted(extra.ToArray());
             accountState.Set<StageHandler.PendingStage?>(uid, "stage.pending", null);
             Log.Information("SimCombatWeek: account {Uid} {Result} stage {Stage}: score {Score}.", uid, battleResult, stage.Id, score);
         }

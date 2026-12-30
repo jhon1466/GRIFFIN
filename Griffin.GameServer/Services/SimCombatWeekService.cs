@@ -25,6 +25,9 @@ namespace Griffin.GameServer.Services
         /// <summary>A battle of the attempt ended; a win scores and moves on to the next squad (the score push is added to <paramref name="messages"/>).</summary>
         void EndBattle(uint uid, bool won, uint points, IReadOnlyCollection<uint> challenges, List<IMessage> messages);
 
+        /// <summary>Confirms the pending battle result when the client sends <c>CS_StageResultConfirm</c>; sets <paramref name="shouldPushInfo"/> when the final phase just settled.</summary>
+        void ConfirmStageResult(uint uid, uint stageId, out bool shouldPushInfo);
+
         /// <summary>Opens the next level once the current one is cleared.</summary>
         HNINDAOJCKP? StartNextStorey(uint uid, out SC_SimCombatWeekStartNextStorey? reply);
 
@@ -87,7 +90,28 @@ namespace Griffin.GameServer.Services
             public List<uint> QuestsClaimed { get; set; } = [];
             /// <summary>Objectives paid by the first versions (they paid at once, A-134) or marked with the old rules (A-135/A-136): never paid twice.</summary>
             public List<uint> QuestsPaid { get; set; } = [];
+            public WeekRollback? Unconfirmed { get; set; }
             public int Version { get; set; }
+        }
+
+        public sealed class WeekRollback
+        {
+            public uint Key { get; set; }
+            public uint PrevScore { get; set; }
+            public uint PrevBest { get; set; }
+            public bool HadBest { get; set; }
+        }
+
+        public sealed class BossRollback
+        {
+            public uint Key { get; set; }
+            public uint PrevScore { get; set; }
+            public uint PrevBest { get; set; }
+            public int PrevClears { get; set; }
+            public bool HadKeyWon { get; set; }
+            public bool HadKeyScore { get; set; }
+            public uint PrevKeyScore { get; set; }
+            public PhaseFacts? PrevAttempt { get; set; }
         }
 
         public sealed class BossState
@@ -107,6 +131,7 @@ namespace Griffin.GameServer.Services
             public Dictionary<string, List<uint>> KeyAch { get; set; } = [];
             /// <summary>What the report of each phase won in the attempt in progress said (A-138): the objectives that need several phases are judged with these.</summary>
             public Dictionary<string, PhaseFacts> Attempt { get; set; } = [];
+            public BossRollback? Unconfirmed { get; set; }
         }
 
         /// <summary>What the battle report of one phase says about it (A-139); the same extraction is used by the server and by the log re-evaluation tool.</summary>
@@ -726,7 +751,7 @@ namespace Griffin.GameServer.Services
             if (state.TicketsWeek == state.Week)
                 return;
             state.TicketsWeek = state.Week;
-            int have = itemService.GetPlayerItems(uid).FirstOrDefault(i => i.ItemId == TicketItem)?.Count ?? 0;
+            int have = itemService.GetBalance(uid, TicketItem);
             if (have < WeeklyTickets)
                 rewardService.Grant(uid, TicketItem, WeeklyTickets - have, messages);
         }
@@ -785,19 +810,84 @@ namespace Griffin.GameServer.Services
             lock (AccountLock.For(uid))
             {
                 WeekState state = Load(uid);
-                foreach ((string bossKey, BossState b) in state.Bosses.Where(pair => pair.Value.Started && !pair.Value.Cleared))
+                foreach ((string bossKey, BossState b) in state.Bosses.Where(pair => pair.Value.Started))
                     if (BossRow(uint.Parse(bossKey)) is { } bossRow)
                     {
-                        int pending = bossRow.Keys.FindIndex(key => !b.Done.Contains(key));
-                        if (pending >= 0 && bossRow.Stages[pending] == stageId && b.Lineups.TryGetValue(bossRow.Keys[pending].ToString(), out List<uint>? bossSquad))
-                            return bossSquad;
+                        if (!b.Cleared)
+                        {
+                            int pending = bossRow.Keys.FindIndex(key => !b.Done.Contains(key));
+                            if (pending >= 0 && bossRow.Stages[pending] == stageId && b.Lineups.TryGetValue(bossRow.Keys[pending].ToString(), out List<uint>? bossSquad))
+                                return bossSquad;
+                        }
+
+                        if (b.Unconfirmed is { Key: > 0 } u)
+                        {
+                            int idx = bossRow.Keys.IndexOf(u.Key);
+                            if (idx >= 0 && bossRow.Stages[idx] == stageId && b.Lineups.TryGetValue(u.Key.ToString(), out List<uint>? retrySquad))
+                                return retrySquad;
+                        }
                     }
 
                 LevelRow? level = Current(Levels(), state);
-                if (level is null || !state.Started || state.Cleared)
+                if (level is null || !state.Started)
                     return [];
-                int next = level.Keys.FindIndex(key => !state.Done.Contains(key));
-                return next >= 0 && level.Stages[next] == stageId && state.Lineups.TryGetValue(level.Keys[next].ToString(), out List<uint>? squad) ? squad : [];
+                if (!state.Cleared)
+                {
+                    int next = level.Keys.FindIndex(key => !state.Done.Contains(key));
+                    if (next >= 0 && level.Stages[next] == stageId && state.Lineups.TryGetValue(level.Keys[next].ToString(), out List<uint>? squad))
+                        return squad;
+                }
+
+                if (state.Unconfirmed is { Key: > 0 } wu)
+                {
+                    int idx = level.Keys.IndexOf(wu.Key);
+                    if (idx >= 0 && level.Stages[idx] == stageId && state.Lineups.TryGetValue(wu.Key.ToString(), out List<uint>? retrySquad))
+                        return retrySquad;
+                }
+
+                return [];
+            }
+        }
+
+        public void ConfirmStageResult(uint uid, uint stageId, out bool shouldPushInfo)
+        {
+            shouldPushInfo = false;
+            if (stageId == 0)
+                return;
+            lock (AccountLock.For(uid))
+            {
+                WeekState state = Load(uid);
+                bool changed = false;
+                foreach ((string bossKey, BossState b) in state.Bosses)
+                {
+                    if (b.Unconfirmed is not { Key: > 0 } u)
+                        continue;
+                    LevelRow? row = BossRow(uint.Parse(bossKey));
+                    int idx = row?.Keys.IndexOf(u.Key) ?? -1;
+                    if (row is not null && idx >= 0 && row.Stages[idx] == stageId)
+                    {
+                        b.Unconfirmed = null;
+                        changed = true;
+                        if (b.Cleared)
+                            shouldPushInfo = true;
+                    }
+                }
+
+                if (state.Unconfirmed is { Key: > 0 } wu)
+                {
+                    LevelRow? level = Current(Levels(), state);
+                    int idx = level?.Keys.IndexOf(wu.Key) ?? -1;
+                    if (level is not null && idx >= 0 && level.Stages[idx] == stageId)
+                    {
+                        state.Unconfirmed = null;
+                        changed = true;
+                        if (state.Cleared)
+                            shouldPushInfo = true;
+                    }
+                }
+
+                if (changed)
+                    Save(uid, state);
             }
         }
 
@@ -828,9 +918,15 @@ namespace Griffin.GameServer.Services
 
                 HashSet<uint> owned = gunService.GetPlayerGuns(uid).Select(g => g.GunId).ToHashSet();
                 HashSet<uint> presets = tables.GetTable<GunPresetData>().Select(row => row.Id).ToHashSet();
+                HashSet<uint> usedGuns = [];
                 for (int i = 0; i < level.Keys.Count; i++)
-                    if (squads[i].Count == 0 || squads[i].Any(id => !(id < 100000 ? owned.Contains(id) : presets.Contains(id))))
+                {
+                    if (squads[i].Count == 0)
                         return HNINDAOJCKP.ClientInputInvalid;
+                    foreach (uint id in squads[i])
+                        if (!(id < 100000 ? owned.Contains(id) : presets.Contains(id)) || !usedGuns.Add(id))
+                            return HNINDAOJCKP.ClientInputInvalid;
+                }
 
                 TopUpTickets(uid, state, messages);
                 if (!itemService.TrySpend(uid, Cost(), out SC_Items update))
@@ -844,6 +940,7 @@ namespace Griffin.GameServer.Services
                 state.Cleared = false;
                 state.Done = [];
                 state.Score = 0;
+                state.Unconfirmed = null;
                 state.Attempts++;
                 state.Lineups = [];
                 for (int i = 0; i < level.Keys.Count; i++)
@@ -864,6 +961,29 @@ namespace Griffin.GameServer.Services
             {
                 WeekState state = Load(uid);
                 LevelRow? level = Current(Levels(), state);
+                if (level is not null && state.Unconfirmed is { Key: > 0 } u)
+                {
+                    int retryIdx = level.Keys.IndexOf(u.Key);
+                    if (retryIdx >= 0 && level.Stages[retryIdx] == stageId)
+                    {
+                        // "retry" button on the victory screen skips CS_StageResultConfirm and directly re-enters the same phase stage: roll back the unconfirmed phase win cleanly
+                        state.Done.Remove(u.Key);
+                        state.Score = u.PrevScore;
+                        state.Cleared = false;
+                        if (u.HadBest)
+                            state.Best[level.Storey.ToString()] = u.PrevBest;
+                        else
+                            state.Best.Remove(level.Storey.ToString());
+                        state.Unconfirmed = null;
+                        Save(uid, state);
+                        Log.Information("SimCombatWeek: account {Uid} retries squad {Key} of level {Level}.", uid, u.Key, state.Level + 1);
+                        return null;
+                    }
+
+                    state.Unconfirmed = null;
+                    Save(uid, state);
+                }
+
                 if (level is not null && (state.Cleared || !state.Started) && state.Lineups.Count > 0 && level.Stages.Count > 0 && level.Stages[0] == stageId)
                 {
                     // "re-challenge" of the result screen (A-142): the client enters the first battle again without a new start, so a new attempt with the same squads begins here
@@ -873,6 +993,7 @@ namespace Griffin.GameServer.Services
                     state.Cleared = false;
                     state.Done = [];
                     state.Score = 0;
+                    state.Unconfirmed = null;
                     state.Attempts++;
                     Save(uid, state);
                     Log.Information("SimCombatWeek: account {Uid} re-challenges level {Level} (attempt {Attempts}).", uid, state.Level + 1, state.Attempts);
@@ -898,6 +1019,9 @@ namespace Griffin.GameServer.Services
                 uint next = level.Keys.FirstOrDefault(key => !state.Done.Contains(key));
                 if (!won || next == 0)
                     return;
+
+                bool hadBest = state.Best.TryGetValue(level.Storey.ToString(), out uint prevBest);
+                state.Unconfirmed = new WeekRollback { Key = next, PrevScore = state.Score, HadBest = hadBest, PrevBest = prevBest };
 
                 // The score of a squad: the points the battle report holds, or an even share of the middle rating (3) of the level (A-131).
                 var bands = Ratings(level.Number);
@@ -943,6 +1067,7 @@ namespace Griffin.GameServer.Services
                 state.Done = [];
                 state.Lineups = [];
                 state.Score = 0;
+                state.Unconfirmed = null;
                 state.Attempts = 0;
                 Save(uid, state);
                 reply = new SC_SimCombatWeekStartNextStorey { Storey = levels[state.Level].Storey, Status = SimCombatWeekly.Types.Status.StepB };
@@ -978,9 +1103,15 @@ namespace Griffin.GameServer.Services
                     return HNINDAOJCKP.ClientInputInvalid;
                 HashSet<uint> owned = gunService.GetPlayerGuns(uid).Select(g => g.GunId).ToHashSet();
                 HashSet<uint> presets = tables.GetTable<GunPresetData>().Select(r => r.Id).ToHashSet();
+                HashSet<uint> usedGuns = [];
                 for (int i = 0; i < row.Keys.Count; i++)
-                    if (squads[i].Count == 0 || squads[i].Any(id => !(id < 100000 ? owned.Contains(id) : presets.Contains(id))))
+                {
+                    if (squads[i].Count == 0)
                         return HNINDAOJCKP.ClientInputInvalid;
+                    foreach (uint id in squads[i])
+                        if (!(id < 100000 ? owned.Contains(id) : presets.Contains(id)) || !usedGuns.Add(id))
+                            return HNINDAOJCKP.ClientInputInvalid;
+                }
                 TopUpTickets(uid, state, messages);
                 if (!itemService.TrySpend(uid, Cost(), out SC_Items update))
                 {
@@ -998,6 +1129,7 @@ namespace Griffin.GameServer.Services
                 b.Challenges = [];
                 b.Attempt = [];
                 b.Lineups = [];
+                b.Unconfirmed = null;
                 for (int i = 0; i < row.Keys.Count; i++)
                     b.Lineups[row.Keys[i].ToString()] = squads[i].ToList();
                 Save(uid, state);
@@ -1014,6 +1146,37 @@ namespace Griffin.GameServer.Services
                 WeekState state = Load(uid);
                 LevelRow? row = BossRow(boss);
                 BossState b = BossStateOf(state, boss);
+                if (row is not null && b.Unconfirmed is { Key: > 0 } u)
+                {
+                    int retryIdx = row.Keys.IndexOf(u.Key);
+                    if (retryIdx >= 0 && row.Stages[retryIdx] == stageId)
+                    {
+                        // "retry" button on the victory screen skips CS_StageResultConfirm and directly re-enters the same phase stage: roll back the unconfirmed phase win cleanly
+                        b.Done.Remove(u.Key);
+                        b.Score = u.PrevScore;
+                        b.Best = u.PrevBest;
+                        b.Clears = u.PrevClears;
+                        b.Cleared = false;
+                        if (!u.HadKeyWon)
+                            b.KeysWon.Remove(u.Key);
+                        if (u.HadKeyScore)
+                            b.KeyScores[u.Key.ToString()] = u.PrevKeyScore;
+                        else
+                            b.KeyScores.Remove(u.Key.ToString());
+                        if (u.PrevAttempt is not null)
+                            b.Attempt[u.Key.ToString()] = u.PrevAttempt;
+                        else
+                            b.Attempt.Remove(u.Key.ToString());
+                        b.Unconfirmed = null;
+                        Save(uid, state);
+                        Log.Information("SimCombatWeek: account {Uid} retries squad {Key} of boss {Boss}.", uid, u.Key, boss);
+                        return null;
+                    }
+
+                    b.Unconfirmed = null;
+                    Save(uid, state);
+                }
+
                 if (row is not null && (b.Cleared || !b.Started) && b.Lineups.Count > 0 && row.Stages[0] == stageId)
                 {
                     // "re-challenge" of the result screen (A-142): a new attempt with the same squads
@@ -1025,6 +1188,7 @@ namespace Griffin.GameServer.Services
                     b.Score = 0;
                     b.Attempts++;
                     b.Attempt = [];
+                    b.Unconfirmed = null;
                     Save(uid, state);
                     Log.Information("SimCombatWeek: account {Uid} re-challenges boss {Boss} (attempt {Attempts}).", uid, boss, b.Attempts);
                     return null;
@@ -1049,6 +1213,20 @@ namespace Griffin.GameServer.Services
                 uint next = row.Keys.FirstOrDefault(key => !b.Done.Contains(key));
                 if (next == 0)
                     return;
+
+                bool hadKeyScore = b.KeyScores.TryGetValue(next.ToString(), out uint prevKeyScore);
+                b.Unconfirmed = new BossRollback
+                {
+                    Key = next,
+                    PrevScore = b.Score,
+                    PrevBest = b.Best,
+                    PrevClears = b.Clears,
+                    HadKeyWon = b.KeysWon.Contains(next),
+                    HadKeyScore = hadKeyScore,
+                    PrevKeyScore = prevKeyScore,
+                    PrevAttempt = b.Attempt.GetValueOrDefault(next.ToString()),
+                };
+
                 // the boss levels have no rating table (WeeklyScoreRankData stops at level 10): the score of a phase is what the report says (PhaseFacts.Score: its points, or the hit points the boss lost, A-139)
                 uint gain = Math.Max(1, facts.Score);
                 b.Score += gain;
@@ -1085,6 +1263,8 @@ namespace Griffin.GameServer.Services
                 b.Done = [];
                 b.Lineups = [];
                 b.Score = 0;
+                b.Attempt = [];
+                b.Unconfirmed = null;
                 Save(uid, state);
             }
         }
@@ -1100,6 +1280,7 @@ namespace Griffin.GameServer.Services
                 state.Done = [];
                 state.Lineups = [];
                 state.Score = 0;
+                state.Unconfirmed = null;
                 Save(uid, state);
             }
         }

@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using Google.Protobuf;
 using Griffin.Common.Networking;
@@ -64,8 +65,14 @@ namespace Griffin.GameServer.Services
             {
                 Connection.OutgoingFilter = previous;
                 drops.Dispose();
-                if (drops.Items.Count == 0)
+#pragma warning disable CS0618
+                bool unwinding = Marshal.GetExceptionPointers() != IntPtr.Zero;
+#pragma warning restore CS0618
+                if (unwinding || drops.Items.Count == 0)
+                {
+                    drops.Items.Clear();
                     return;
+                }
                 List<IMessage> feedback = [];
                 PurchaseFeedback.Add(feedback, drops.Items);
                 drops.Items.Clear();

@@ -39,13 +39,26 @@ namespace Griffin.Common.Packets
                     }
 
                     var entry = new HandlerEntry(type, method, requestType, attr.RespMsgId);
-                    if (!_map.TryAdd(attr.ReqMsgId, entry))
+                    if (_map.TryGetValue(attr.ReqMsgId, out var existing))
                     {
+                        bool existingIsStub = existing.Method.DeclaringType?.IsAbstract == true;
+                        bool newIsStub = method.DeclaringType?.IsAbstract == true;
+                        if (existingIsStub && !newIsStub)
+                        {
+                            _map[attr.ReqMsgId] = entry;
+                            logger?.LogInformation("Mapped {MsgId} -> {Type}.{Method} (reply: {Reply})",
+                                attr.ReqMsgId, type.Name, method.Name, attr.RespMsgId);
+                            continue;
+                        }
+                        if (!existingIsStub && newIsStub)
+                            continue;
+
                         logger?.LogWarning("Duplicate handler for {MsgId}; {Type}.{Method} ignored",
                             attr.ReqMsgId, type.Name, method.Name);
                         continue;
                     }
 
+                    _map[attr.ReqMsgId] = entry;
                     logger?.LogInformation("Mapped {MsgId} -> {Type}.{Method} (reply: {Reply})",
                         attr.ReqMsgId, type.Name, method.Name, attr.RespMsgId);
                 }

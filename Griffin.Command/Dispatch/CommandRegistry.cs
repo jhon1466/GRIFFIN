@@ -23,11 +23,29 @@ public sealed class CommandRegistry
                         ? RegexOptions.IgnoreCase | RegexOptions.Compiled
                         : RegexOptions.Compiled;
                     var pattern = new Regex($"^(?:{x.Attr.Pattern})$", regexOptions);
-                    return new ArgumentRegistration(x.Attr.Name, x.Attr.Description, x.Attr.Required, x.Attr.Flags, pattern, x.Prop);
+                    return new ArgumentRegistration(
+                        x.Attr.Name,
+                        x.Attr.Description,
+                        x.Attr.Required,
+                        x.Attr.Flags,
+                        pattern,
+                        x.Prop,
+                        x.Attr.DescriptionEn,
+                        x.Attr.DescriptionZh,
+                        x.Attr.DescriptionJa);
                 })
                 .ToList();
 
-            var reg = new CommandRegistration(attr.Name, attr.Description, attr.Usage, attr.AllowedSources, type, args);
+            var reg = new CommandRegistration(
+                attr.Name,
+                attr.Description,
+                attr.Usage,
+                attr.AllowedSources,
+                type,
+                args,
+                attr.DescriptionEn,
+                attr.DescriptionZh,
+                attr.DescriptionJa);
 
             if (!_commands.TryAdd(attr.Name, reg))
             {

@@ -89,6 +89,7 @@ namespace Griffin.GameServer.Handlers
         private const uint GridNormal = 2, GridShop = 10, GridBuild = 11;
 
         private static readonly Dictionary<uint, Dictionary<uint, Grid>> MapCache = [];
+        private static int mapCacheGen = -1;
 
         private static string Key(uint theme) => $"richman.{theme}";
 
@@ -133,8 +134,14 @@ namespace Griffin.GameServer.Handlers
         /// <summary>Board grids of a map (MissionMapData rows listed by MissionMapByMapIdData with column 4 = 1), keyed by point id.</summary>
         private Dictionary<uint, Grid> Board(uint map)
         {
+            int gen = TableService.Generation;
             lock (MapCache)
             {
+                if (mapCacheGen != gen)
+                {
+                    MapCache.Clear();
+                    mapCacheGen = gen;
+                }
                 if (MapCache.TryGetValue(map, out var cached))
                     return cached;
             }
@@ -168,7 +175,10 @@ namespace Griffin.GameServer.Handlers
             }
 
             lock (MapCache)
-                MapCache[map] = grids;
+            {
+                if (mapCacheGen == gen)
+                    MapCache[map] = grids;
+            }
             return grids;
         }
 

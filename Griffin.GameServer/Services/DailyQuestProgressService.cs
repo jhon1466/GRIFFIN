@@ -50,15 +50,16 @@ public sealed class DailyQuestProgressService(
                 return sync;
             }).ToList();
 
-    private void Push(uint accountUid, IEnumerable<uint> questIds)
+    private void Push(uint accountUid, List<SC_PlayerStatusCounterSync> syncs)
     {
-        if (connections is null)
+        if (connections is null || syncs.Count == 0)
             return;
-        List<SC_PlayerStatusCounterSync> syncs = Syncs(questIds.Distinct().Select(id => (id, GetProgress(accountUid, id))));
-        if (syncs.Count == 0)
-            return;
+        Google.Protobuf.IMessage[] payload = syncs.Cast<Google.Protobuf.IMessage>().ToArray();
         foreach (Connection connection in connections.Connections.Where(c => c.Account?.Uid == accountUid))
-            connection.SendAutoEncrypted(syncs.Cast<Google.Protobuf.IMessage>().ToArray());
+        {
+            try { connection.SendBackgroundPush(payload); }
+            catch { }
+        }
     }
 
     private const string StateKey = "quest.daily.progress";
@@ -76,7 +77,6 @@ public sealed class DailyQuestProgressService(
         || (row.Reward == 3621 && row.Link == "32007") || (row.Reward == 4110 && row.Link == "32017");
     private const uint PointsPerCompletedMission = 20;
     private static readonly TimeSpan ChinaOffset = TimeSpan.FromHours(8);
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<uint, object> Locks = new();
 
     public uint GetProgress(uint accountUid, uint questId)
     {
@@ -115,7 +115,8 @@ public sealed class DailyQuestProgressService(
 
         battlepass?.OnCondition(accountUid, conditionClass, link, amount);
         eventTasks?.OnCondition(accountUid, conditionClass, link, amount);
-        lock (Locks.GetOrAdd(accountUid, static _ => new object()))
+        List<SC_PlayerStatusCounterSync> toPush;
+        lock (AccountLock.For(accountUid))
         {
             DailyQuestProgressState state = GetState(accountUid);
             List<uint> changed = [];
@@ -132,8 +133,10 @@ public sealed class DailyQuestProgressService(
             }
 
             accountState.Set(accountUid, StateKey, state);
-            Push(accountUid, changed);
+            toPush = changed.Count > 0 ? Syncs(changed.Distinct().Select(id => (id, GetProgress(accountUid, id)))) : [];
         }
+
+        Push(accountUid, toPush);
     }
 
     private DailyQuestData? Find(uint questId) =>

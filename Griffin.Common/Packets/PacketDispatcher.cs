@@ -9,6 +9,14 @@ using Griffin.Common.Protocol;
 
 namespace Griffin.Common.Packets
 {
+    /// <summary>
+    /// Central packet dispatch pipeline for each incoming <see cref="BasePacket"/>:
+    /// <list type="number">
+    ///   <item><see cref="IRawPacketHandler"/> implementations (raw wire-byte handlers for modes with stale/partial <c>.proto</c>) run first and short-circuit on <c>true</c>.</item>
+    ///   <item>Typed <c>[PacketHandler(MsgId.*)]</c> methods execute inside a single per-packet DI scope wrapped by <see cref="AccountScope"/> and <see cref="RequestScope"/>.</item>
+    ///   <item><see cref="TryAutoReply"/> synthesizes empty replies ONLY for unhandled read-only queries; state-changing actions must never receive fabricated successes and instead return an explicit error.</item>
+    /// </list>
+    /// </summary>
     public sealed class PacketDispatcher(
             IServiceProvider rootProvider,
             PacketHandlerRegistry registry,
@@ -54,24 +62,24 @@ namespace Griffin.Common.Packets
 
         public void Dispatch(Connection connection, BasePacket packet)
         {
+            // Single per-packet scope reused across raw handlers and typed handler (cuts scope & DbContext allocations in half).
+            using var scope = rootProvider.CreateScope();
+
             // raw handlers first: they read the wire bytes themselves
+            foreach (IRawPacketHandler raw in scope.ServiceProvider.GetServices<IRawPacketHandler>())
             {
-                using IServiceScope rawScope = rootProvider.CreateScope();
-                foreach (IRawPacketHandler raw in rawScope.ServiceProvider.GetServices<IRawPacketHandler>())
+                try
                 {
-                    try
+                    if (raw.TryHandle(connection, (ushort)packet.RawMsgId, packet.RawIMessageData))
                     {
-                        if (raw.TryHandle(connection, (ushort)packet.RawMsgId, packet.RawIMessageData))
-                        {
-                            connection.SendKept();
-                            return;
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        logger.LogError(ex, "{Handler} failed for raw id {RawMsgId}", raw.GetType().Name, packet.RawMsgId);
+                        connection.SendKept();
                         return;
                     }
+                }
+                catch (Exception ex)
+                {
+                    logger.LogError(ex, "{Handler} failed for raw id {RawMsgId}", raw.GetType().Name, packet.RawMsgId);
+                    return;
                 }
             }
 
@@ -109,7 +117,6 @@ namespace Griffin.Common.Packets
                 return;
             }
 
-            using var scope = rootProvider.CreateScope();
             var handler = scope.ServiceProvider.GetRequiredService(entry.Type);
 
             int sentBefore = connection.SentMessageCount;

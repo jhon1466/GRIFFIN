@@ -36,7 +36,7 @@ namespace Griffin.GameServer.Services
         {
             ulong baseExp = FreshStartOptions.IsEnabled ? 0UL : ILobbyProgressService.BaseExp;
             ulong exp = baseExp
-                + (ulong)Math.Max(0, itemService.GetPlayerItems(uid).FirstOrDefault(i => i.ItemId == ILobbyProgressService.ExpItem)?.Count ?? 0);
+                + (ulong)Math.Max(0, itemService.GetBalance(uid, ILobbyProgressService.ExpItem));
             uint level = 1;
             foreach (IMessage row in tableService.GetTable<LobbyLevelExpData>().OrderBy(r => TableFields.U(r, 1)))
                 if (TableFields.U(row, 2) <= exp || TableFields.U(row, 1) == 1)

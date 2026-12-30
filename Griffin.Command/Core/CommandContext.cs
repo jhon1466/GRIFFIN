@@ -10,12 +10,11 @@ public sealed class CommandContext
     public required ILogger Logger { get; init; }
     public Action<string>? ClientReplyCallback { get; init; }
     public IReadOnlyDictionary<string, string> RawArgs { get; init; } = new Dictionary<string, string>();
+    public CommandLanguage Language { get; init; } = CommandLanguage.En;
 
     public void Reply(string message)
     {
-        if (Source == CommandSource.Client && ClientReplyCallback is not null)
-            ClientReplyCallback(message);
-
+        ClientReplyCallback?.Invoke(message);
         Logger.LogInformation("[Cmd] {Message}", message);
     }
 }

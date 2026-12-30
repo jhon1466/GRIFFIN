@@ -31,6 +31,13 @@ namespace Griffin.Common.Table
         ];
 
         private static readonly object UpdateGate = new();
+        private static int _generation;
+
+        /// <summary>Monotonically incremented whenever tables are cleared/reloaded so secondary static caches can invalidate themselves.</summary>
+        public static int Generation => Volatile.Read(ref _generation);
+
+        /// <summary>Raised after <see cref="ClearCache"/> evicts cached tables.</summary>
+        public static event Action? CacheCleared;
 
         public bool UpdateTo(string version)
         {
@@ -156,18 +163,7 @@ namespace Griffin.Common.Table
             var versionPath = Path.Combine(tablesDir, "version.txt");
             var expectedVersion = StaticConfig.StcVersion;
 
-            if (Directory.Exists(tablesDir))
-            {
-                var oldVersion = File.Exists(versionPath) ? File.ReadAllText(versionPath).Trim() : "unknown";
-                var backupDir = $"{tablesDir}.bak-{oldVersion}";
-                for (var i = 2; Directory.Exists(backupDir); i++)
-                    backupDir = $"{tablesDir}.bak-{oldVersion}-{i}";
-
-                Directory.Move(tablesDir, backupDir);
-                logger.LogInformation("Previous tables moved to {Dir}", backupDir);
-            }
-
-            // a set of this version moved aside earlier (Tables.bak-VERSION) comes back without downloading it again
+            // Restore an archived copy of this exact version if present, without re-downloading.
             string? kept = Directory.GetDirectories(Path.GetDirectoryName(tablesDir)!, Path.GetFileName(tablesDir) + ".bak-" + expectedVersion + "*")
                 .Where(dir => File.Exists(Path.Combine(dir, "version.txt"))
                     && string.Equals(File.ReadAllText(Path.Combine(dir, "version.txt")).Trim(), expectedVersion, StringComparison.Ordinal))
@@ -175,29 +171,57 @@ namespace Griffin.Common.Table
                 .FirstOrDefault();
             if (kept is not null)
             {
+                if (Directory.Exists(tablesDir))
+                {
+                    var oldVersion = File.Exists(versionPath) ? File.ReadAllText(versionPath).Trim() : "unknown";
+                    var backupDir = $"{tablesDir}.bak-{oldVersion}";
+                    for (var i = 2; Directory.Exists(backupDir); i++)
+                        backupDir = $"{tablesDir}.bak-{oldVersion}-{i}";
+                    Directory.Move(tablesDir, backupDir);
+                }
+
                 Directory.Move(kept, tablesDir);
                 logger.LogInformation("Restored tables {Version} from {Dir}", expectedVersion, kept);
                 return;
             }
 
-            Directory.CreateDirectory(tablesDir);
-
-            if (TryCopyFromClientCache(tablesDir, expectedVersion))
-                return;
-
+            var stagingDir = $"{tablesDir}.tmp-{expectedVersion}-{Guid.NewGuid():N}";
             var zipPath = Path.Combine(Path.GetTempPath(), $"bk_stc_pb_{expectedVersion}.zip");
             try
             {
-                var url = StaticConfig.StcTableZipUrl;
-                logger.LogInformation("Downloading and extracting tables from {Url}, this may take a while...", url);
-                var zipBytes = FetchTables(url);
-                File.WriteAllBytes(zipPath, zipBytes);
+                Directory.CreateDirectory(stagingDir);
+                bool ready = TryCopyFromClientCache(stagingDir, expectedVersion);
+                if (!ready)
+                {
+                    var url = StaticConfig.StcTableZipUrl;
+                    logger.LogInformation("Downloading and extracting tables from {Url}, this may take a while...", url);
+                    var zipBytes = FetchTables(url);
+                    File.WriteAllBytes(zipPath, zipBytes);
 
-                ZipFile.ExtractToDirectory(zipPath, tablesDir);
-                File.WriteAllText(versionPath, expectedVersion);
+                    ZipFile.ExtractToDirectory(zipPath, stagingDir);
+                    File.WriteAllText(Path.Combine(stagingDir, "version.txt"), expectedVersion);
 
-                var tableCount = Directory.EnumerateFiles(tablesDir, "*.bytes").Count();
-                logger.LogInformation("Downloaded {Count} tables, version {Version}, to {Dir}", tableCount, expectedVersion, tablesDir);
+                    var tableCount = Directory.EnumerateFiles(stagingDir, "*.bytes").Count();
+                    logger.LogInformation("Downloaded {Count} tables, version {Version}, to {Dir}", tableCount, expectedVersion, tablesDir);
+                }
+
+                // Swap into place only after the new set is fully ready on disk.
+                if (Directory.Exists(tablesDir))
+                {
+                    var oldVersion = File.Exists(versionPath) ? File.ReadAllText(versionPath).Trim() : "unknown";
+                    var backupDir = $"{tablesDir}.bak-{oldVersion}";
+                    for (var i = 2; Directory.Exists(backupDir); i++)
+                        backupDir = $"{tablesDir}.bak-{oldVersion}-{i}";
+                    Directory.Move(tablesDir, backupDir);
+                    logger.LogInformation("Previous tables moved to {Dir}", backupDir);
+                }
+
+                Directory.Move(stagingDir, tablesDir);
+            }
+            catch
+            {
+                try { if (Directory.Exists(stagingDir)) Directory.Delete(stagingDir, recursive: true); } catch { }
+                throw;
             }
             finally
             {
@@ -343,6 +367,8 @@ namespace Griffin.Common.Table
         {
             var count = caches.Count;
             caches.Clear();
+            Interlocked.Increment(ref _generation);
+            CacheCleared?.Invoke();
             logger.LogInformation("Table cache cleared ({Count} entries evicted)", count);
         }
 

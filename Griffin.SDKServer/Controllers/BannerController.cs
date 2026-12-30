@@ -16,15 +16,17 @@ namespace Griffin.SDKServer.Controllers
         private const long DefaultEndTimeTs = 2145916799;
 
         [HttpGet]
-        public IResult GetBanner(
+        public async Task<IResult> GetBanner(
             [FromQuery(Name = "game_channel_id")] string? gameChannelId,
             [FromQuery(Name = "type_id")] string? typeId,
             [FromQuery] string? t,
             [FromQuery] string? language,
-            [FromQuery(Name = "sub_id")] string? subId)
+            [FromQuery(Name = "sub_id")] string? subId,
+            CancellationToken ct)
         {
             // the lobby banners follow the official list (they change with every event); the old fixed list is only the fallback
-            if (Official(Request.QueryString.Value ?? "") is { } official)
+            string cacheKey = $"{gameChannelId}|{typeId}|{language}|{subId}";
+            if (await OfficialAsync(Request.QueryString.Value ?? "", cacheKey, ct) is { } official)
                 return Results.Content(official, "application/json");
             int channel = int.TryParse(gameChannelId, out int parsedChannel) ? parsedChannel : 5;
             int type = int.TryParse(typeId, out int parsedType) ? parsedType : 1;
@@ -35,13 +37,13 @@ namespace Griffin.SDKServer.Controllers
         private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(8) };
         private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime At, string Body)> Cache = new();
 
-        private static string? Official(string query)
+        private static async Task<string?> OfficialAsync(string query, string cacheKey, CancellationToken ct)
         {
-            if (Cache.TryGetValue(query, out var hit) && DateTime.UtcNow - hit.At < TimeSpan.FromMinutes(10))
+            if (Cache.TryGetValue(cacheKey, out var hit) && DateTime.UtcNow - hit.At < TimeSpan.FromMinutes(10))
                 return hit.Body;
             try
             {
-                string body = Http.GetStringAsync(OfficialBannerUrl + query).GetAwaiter().GetResult();
+                string body = await Http.GetStringAsync(OfficialBannerUrl + query, ct);
                 if (System.Text.Json.Nodes.JsonNode.Parse(body) is not System.Text.Json.Nodes.JsonObject root
                     || root["code"]?.GetValue<int>() != 0 || root["data"] is not System.Text.Json.Nodes.JsonArray items)
                     return hit.Body;
@@ -52,7 +54,9 @@ namespace Griffin.SDKServer.Controllers
                         if (item?["pic_name"]?.GetValue<string>() is { } pic)
                             item["pic_url"] = $"{cdnOrigin}/website/platform/{pic}";
                 body = root.ToJsonString();
-                Cache[query] = (DateTime.UtcNow, body);
+                if (Cache.Count > 64)
+                    Cache.Clear();
+                Cache[cacheKey] = (DateTime.UtcNow, body);
                 return body;
             }
             catch (Exception)

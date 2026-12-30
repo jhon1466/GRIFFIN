@@ -2507,13 +2507,6 @@ namespace Griffin.GameServer.Handlers
                           PhaseRewards = { },
                           JGOJBNHMJJH = { },
                       },
-                      new CommonQuestCounters
-                      {
-                          Type = CommonQuestCounters.Types.Type.Motorcycle,
-                          Rewards = { },
-                          PhaseRewards = { },
-                          JGOJBNHMJJH = { },
-                      },
                       cooking.CafeChallenges(connection.Account.Uid),
                       loadingPictures.Counters(connection.Account.Uid),
                       new CommonQuestCounters
@@ -2692,12 +2685,14 @@ namespace Griffin.GameServer.Handlers
             {
                 Counters =
                 {
-                        guideQuests.Counters(connection.Account.Uid),
-                    }            };
+                    new CommonQuestCounters
+                    {
+                        Type = CommonQuestCounters.Types.Type.Achievement,
+                    },
+                },
+            };
 
             List<GunData> gunData = tableService.GetTable<GunData>();
-
-            countSection6.Counters[0].Type = CommonQuestCounters.Types.Type.Achievement;
 
             foreach (GunEntity gun in gunService.GetPlayerGuns(connection.Account.Uid))
             {

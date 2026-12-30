@@ -16,6 +16,7 @@ namespace Griffin.GameServer.Services
     /// </summary>
     public static class ModAffixes
     {
+        private static int cacheGen = -1;
         private static Dictionary<uint, uint[]>? slotGroups;
         private static Dictionary<uint, uint[]>? groupAffixes;
         private static Dictionary<uint, (uint Property, uint Min, uint Max, uint Step)>? affixes;
@@ -23,9 +24,12 @@ namespace Griffin.GameServer.Services
 
         private static void Build(ITableService tables)
         {
+            int gen = TableService.Generation;
+            if (slotGroups is not null && cacheGen == gen)
+                return;
             lock (Gate)
             {
-                if (slotGroups is not null)
+                if (slotGroups is not null && cacheGen == gen)
                     return;
 
                 var plans = new Dictionary<uint, uint[]>();
@@ -43,6 +47,7 @@ namespace Griffin.GameServer.Services
                 groupAffixes = groups;
                 affixes = rows;
                 slotGroups = plans;
+                cacheGen = gen;
             }
         }
 

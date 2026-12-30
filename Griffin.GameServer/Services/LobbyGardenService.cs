@@ -77,133 +77,161 @@ namespace Griffin.GameServer.Services
             return default;
         }
 
-        public FOMLKMNAKEC Info(uint uid) => ToProto(Load(uid));
+        public FOMLKMNAKEC Info(uint uid)
+        {
+            lock (AccountLock.For(uid))
+                return ToProto(Load(uid));
+        }
 
         public FOMLKMNAKEC? Plant(uint uid, uint plantId)
         {
-            GardenState state = Load(uid);
-            if (state.PlantId != 0)
-                return Fail<FOMLKMNAKEC>(HNINDAOJCKP.ClientInputInvalid);
+            lock (AccountLock.For(uid))
+            {
+                GardenState state = Load(uid);
+                if (state.PlantId != 0)
+                    return Fail<FOMLKMNAKEC>(HNINDAOJCKP.ClientInputInvalid);
 
-            if (!tableService.GetTable<LobbyPlantData>().Any(p => TableFields.U(p, 1) == plantId))
-                return Fail<FOMLKMNAKEC>(HNINDAOJCKP.ClientInputInvalid);
+                if (!tableService.GetTable<LobbyPlantData>().Any(p => TableFields.U(p, 1) == plantId))
+                    return Fail<FOMLKMNAKEC>(HNINDAOJCKP.ClientInputInvalid);
 
-            long now = Now();
-            state.PlantId = plantId;
-            state.Exp = 0;
-            state.Vitality = MaxVitality;
-            state.LastWaterDay = -1;
-            state.LastDecayDay = Day(now);
-            state.LastWaterTime = 0;
-            state.PlantedAt = now;
-            state.WitheredAt = 0;
-            state.FertilizerUses = 0;
-            Save(uid, state);
-            return ToProto(state);
+                long now = Now();
+                state.PlantId = plantId;
+                state.Exp = 0;
+                state.Vitality = MaxVitality;
+                state.LastWaterDay = -1;
+                state.LastDecayDay = Day(now);
+                state.LastWaterTime = 0;
+                state.PlantedAt = now;
+                state.WitheredAt = 0;
+                state.FertilizerUses = 0;
+                Save(uid, state);
+                return ToProto(state);
+            }
         }
 
         public (uint Vitality, long Time)? Water(uint uid, uint plantId)
         {
-            GardenState state = Load(uid);
-            if (state.PlantId == 0 || state.PlantId != plantId || Withered(state))
-                return Fail<(uint, long)?>(HNINDAOJCKP.ClientInputInvalid);
+            lock (AccountLock.For(uid))
+            {
+                GardenState state = Load(uid);
+                if (state.PlantId == 0 || state.PlantId != plantId || Withered(state))
+                    return Fail<(uint, long)?>(HNINDAOJCKP.ClientInputInvalid);
 
-            long now = Now();
-            if (state.LastWaterDay == Day(now))
-                return Fail<(uint, long)?>(HNINDAOJCKP.LobbyOperationTooFast);
+                long now = Now();
+                if (state.LastWaterDay == Day(now))
+                    return Fail<(uint, long)?>(HNINDAOJCKP.LobbyOperationTooFast);
 
-            state.LastWaterDay = Day(now);
-            state.LastWaterTime = now;
-            state.Vitality = Math.Min(MaxVitality, state.Vitality + 1);
-            state.Exp = Math.Min(MaxExp(), state.Exp + Config(4, 10));
-            Save(uid, state);
-            return (state.Vitality, now);
+                state.LastWaterDay = Day(now);
+                state.LastWaterTime = now;
+                state.Vitality = Math.Min(MaxVitality, state.Vitality + 1);
+                state.Exp = Math.Min(MaxExp(), state.Exp + Config(4, 10));
+                Save(uid, state);
+                return (state.Vitality, now);
+            }
         }
 
         public (uint Exp, uint Vitality)? Fertilise(uint uid, uint plantId, List<IMessage> messages)
         {
-            GardenState state = Load(uid);
-            if (state.PlantId == 0 || state.PlantId != plantId || Withered(state) || state.Exp >= MaxExp())
-                return Fail<(uint, uint)?>(HNINDAOJCKP.ClientInputInvalid);
+            lock (AccountLock.For(uid))
+            {
+                GardenState state = Load(uid);
+                if (state.PlantId == 0 || state.PlantId != plantId || Withered(state) || state.Exp >= MaxExp())
+                    return Fail<(uint, uint)?>(HNINDAOJCKP.ClientInputInvalid);
 
-            uint fertiliser = Config(10, 1610002);
-            if (!itemUse.Spend(uid, new Dictionary<uint, int> { [fertiliser] = 1 }, messages))
-                return Fail<(uint, uint)?>(HNINDAOJCKP.ItemNotEnough);
+                uint fertiliser = Config(10, 1610002);
+                if (!itemUse.Spend(uid, new Dictionary<uint, int> { [fertiliser] = 1 }, messages))
+                    return Fail<(uint, uint)?>(HNINDAOJCKP.ItemNotEnough);
 
-            uint step = Math.Min(state.FertilizerUses + 1, 22);
-            uint gain = tableService.GetTable<LobbyPlantAccelerateData>().Where(r => TableFields.U(r, 1) == step).Select(r => TableFields.U(r, 2)).FirstOrDefault();
-            state.FertilizerUses++;
-            state.Exp = Math.Min(MaxExp(), state.Exp + gain);
-            state.Vitality = Math.Min(MaxVitality, state.Vitality + 1);
-            Save(uid, state);
-            return (state.Exp, state.Vitality);
+                uint step = Math.Min(state.FertilizerUses + 1, 22);
+                uint gain = tableService.GetTable<LobbyPlantAccelerateData>().Where(r => TableFields.U(r, 1) == step).Select(r => TableFields.U(r, 2)).FirstOrDefault();
+                state.FertilizerUses++;
+                state.Exp = Math.Min(MaxExp(), state.Exp + gain);
+                state.Vitality = Math.Min(MaxVitality, state.Vitality + 1);
+                Save(uid, state);
+                return (state.Exp, state.Vitality);
+            }
         }
 
         public bool Harvest(uint uid, uint plantId, List<IMessage> messages)
         {
-            GardenState state = Load(uid);
-            if (state.PlantId == 0 || state.PlantId != plantId || Withered(state) || state.Exp < BloomExp())
-                return Fail<bool>(HNINDAOJCKP.ClientInputInvalid);
+            lock (AccountLock.For(uid))
+            {
+                GardenState state = Load(uid);
+                if (state.PlantId == 0 || state.PlantId != plantId || Withered(state) || state.Exp < BloomExp())
+                    return Fail<bool>(HNINDAOJCKP.ClientInputInvalid);
 
-            IMessage? row = tableService.GetTable<LobbyPlantData>().FirstOrDefault(p => TableFields.U(p, 1) == plantId);
-            IReadOnlyList<uint> flowers = row is null ? [] : TableFields.List(row, 4);
-            long days = (Now() - state.PlantedAt) / 86400;
-            uint flower = flowers.Count > 1 && days <= Config(2, 4) ? flowers[1] : flowers.FirstOrDefault();
-            if (flower != 0)
-                rewardService.Grant(uid, flower, 1, messages);
+                IMessage? row = tableService.GetTable<LobbyPlantData>().FirstOrDefault(p => TableFields.U(p, 1) == plantId);
+                IReadOnlyList<uint> flowers = row is null ? [] : TableFields.List(row, 4);
+                long days = (Now() - state.PlantedAt) / 86400;
+                uint flower = flowers.Count > 1 && days <= Config(2, 4) ? flowers[1] : flowers.FirstOrDefault();
+                if (flower != 0)
+                    rewardService.Grant(uid, flower, 1, messages);
 
-            Log.Information("Garden: account {Uid} harvested plant {Plant} after {Days} day(s): flower {Flower}.", uid, plantId, days, flower);
-            Save(uid, new GardenState { RoomId = state.RoomId, Decorations = state.Decorations, PointTime = state.PointTime });
-            return true;
+                Log.Information("Garden: account {Uid} harvested plant {Plant} after {Days} day(s): flower {Flower}.", uid, plantId, days, flower);
+                Save(uid, new GardenState { RoomId = state.RoomId, Decorations = state.Decorations, PointTime = state.PointTime });
+                return true;
+            }
         }
 
         public bool Dig(uint uid, uint plantId)
         {
-            GardenState state = Load(uid);
-            if (state.PlantId == 0 || state.PlantId != plantId)
-                return Fail<bool>(HNINDAOJCKP.ClientInputInvalid);
+            lock (AccountLock.For(uid))
+            {
+                GardenState state = Load(uid);
+                if (state.PlantId == 0 || state.PlantId != plantId)
+                    return Fail<bool>(HNINDAOJCKP.ClientInputInvalid);
 
-            Save(uid, new GardenState { RoomId = state.RoomId, Decorations = state.Decorations, PointTime = state.PointTime });
-            return true;
+                Save(uid, new GardenState { RoomId = state.RoomId, Decorations = state.Decorations, PointTime = state.PointTime });
+                return true;
+            }
         }
 
         public uint? Rescue(uint uid, uint plantId, List<IMessage> messages)
         {
-            GardenState state = Load(uid);
-            long now = Now();
-            if (state.PlantId == 0 || state.PlantId != plantId || !Withered(state) || now - state.WitheredAt > Config(7, 7) * 86400L)
-                return Fail<uint?>(HNINDAOJCKP.ClientInputInvalid);
+            lock (AccountLock.For(uid))
+            {
+                GardenState state = Load(uid);
+                long now = Now();
+                if (state.PlantId == 0 || state.PlantId != plantId || !Withered(state) || now - state.WitheredAt > Config(7, 7) * 86400L)
+                    return Fail<uint?>(HNINDAOJCKP.ClientInputInvalid);
 
-            Dictionary<uint, int> cost = [];
-            if (tableService.GetTable<LobbyPlantingConfigData>().FirstOrDefault() is { } config)
-                foreach ((uint item, uint count) in TableFields.Map(config, 8))
-                    cost[item] = (int)count;
+                Dictionary<uint, int> cost = [];
+                if (tableService.GetTable<LobbyPlantingConfigData>().FirstOrDefault() is { } config)
+                    foreach ((uint item, uint count) in TableFields.Map(config, 8))
+                        cost[item] = (int)count;
 
-            if (!itemUse.Spend(uid, cost, messages))
-                return Fail<uint?>(HNINDAOJCKP.ItemNotEnough);
+                if (!itemUse.Spend(uid, cost, messages))
+                    return Fail<uint?>(HNINDAOJCKP.ItemNotEnough);
 
-            state.Vitality = 1;
-            state.WitheredAt = 0;
-            state.LastDecayDay = Day(now);
-            Save(uid, state);
-            return state.Vitality;
+                state.Vitality = 1;
+                state.WitheredAt = 0;
+                state.LastDecayDay = Day(now);
+                Save(uid, state);
+                return state.Vitality;
+            }
         }
 
         public bool Dress(uint uid, IEnumerable<uint> decorations)
         {
-            GardenState state = Load(uid);
-            state.Decorations = decorations.Distinct().ToList();
-            Save(uid, state);
-            return true;
+            lock (AccountLock.For(uid))
+            {
+                GardenState state = Load(uid);
+                state.Decorations = decorations.Distinct().ToList();
+                Save(uid, state);
+                return true;
+            }
         }
 
         public long? SetPoint(uint uid, int roomId)
         {
-            GardenState state = Load(uid);
-            state.RoomId = roomId;
-            state.PointTime = Now();
-            Save(uid, state);
-            return state.PointTime;
+            lock (AccountLock.For(uid))
+            {
+                GardenState state = Load(uid);
+                state.RoomId = roomId;
+                state.PointTime = Now();
+                Save(uid, state);
+                return state.PointTime;
+            }
         }
 
         private static long Now() => DateTimeOffset.UtcNow.ToUnixTimeSeconds();

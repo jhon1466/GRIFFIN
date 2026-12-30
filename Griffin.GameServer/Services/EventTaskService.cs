@@ -64,7 +64,6 @@ namespace Griffin.GameServer.Services
         private const string StateKey = "event.tasks";
         public const uint FreeSkinCounterSystem = 52;
         public const uint RubyCounterSystem = 44;
-        private static readonly System.Collections.Concurrent.ConcurrentDictionary<uint, object> Locks = new();
 
         /// <summary>
         /// The (condition class, link) pairs the server reports through IDailyQuestProgressService.AddCondition. A task whose class is not
@@ -141,19 +140,22 @@ namespace Griffin.GameServer.Services
 
         public IEnumerable<CommonQuestCounters> Counters(uint uid)
         {
-            lock (Locks.GetOrAdd(uid, static _ => new object()))
+            List<CommonQuestCounters> result;
+            lock (AccountLock.For(uid))
             {
                 EventTaskState state = Load(uid);
                 Save(uid, state);
-                return
+                result =
                 [
                     Build(CommonQuestCounters.Types.Type.ActivityFreeSkin, FreeSkinTasks(), state.FreeSkin, state.FreeSkinClaimed),
                     Build(CommonQuestCounters.Types.Type.RubyShop, RubyTasks(), state.Ruby, state.RubyClaimed),
                     MainCounters(uid, state),
                     MotoCounters(uid, state),
-                    .. (fitness is null ? (IEnumerable<CommonQuestCounters>)[] : [fitness.Counters(uid)]),
                 ];
             }
+            if (fitness is not null)
+                result.Add(fitness.Counters(uid));
+            return result;
         }
 
         private static List<SC_PlayerStatusCounterSync> Syncs(uint system, IEnumerable<(uint Id, uint Value)> values) =>
@@ -167,14 +169,21 @@ namespace Griffin.GameServer.Services
 
         public IReadOnlyList<SC_PlayerStatusCounterSync> CounterSyncs(uint uid)
         {
-            EventTaskState state;
-            lock (Locks.GetOrAdd(uid, static _ => new object()))
-                state = Load(uid);
-            return Syncs(FreeSkinCounterSystem, FreeSkinTasks().Select(t => (t.Id, Progress(state.FreeSkin, t))))
-                .Concat(Syncs(RubyCounterSystem, RubyTasks().Select(t => (t.Id, Progress(state.Ruby, t)))))
-                .Concat(Syncs(MainTaskCounterSystem, MainTasks().Select(t => (t.Id, MainProgress(uid, t)))))
-                .Concat(Syncs(MotoCounterSystem, MotoTasks().Select(t => (t.Id, MotoProgress(uid, t)))))
-                .Concat(fitness?.CounterSyncs(uid) ?? []).ToList();
+            List<SC_PlayerStatusCounterSync> result;
+            lock (AccountLock.For(uid))
+            {
+                EventTaskState state = Load(uid);
+                HashSet<uint> cleared = ClearedStages(uid);
+                Dictionary<uint, uint> best = BestScores(uid);
+                result = Syncs(FreeSkinCounterSystem, FreeSkinTasks().Select(t => (t.Id, Progress(state.FreeSkin, t))))
+                    .Concat(Syncs(RubyCounterSystem, RubyTasks().Select(t => (t.Id, Progress(state.Ruby, t)))))
+                    .Concat(Syncs(MainTaskCounterSystem, MainTasks().Select(t => (t.Id, cleared.Contains(t.Stage) ? t.Need : 0))))
+                    .Concat(Syncs(MotoCounterSystem, MotoTasks().Select(t => (t.Id, Math.Min(t.Need, best.GetValueOrDefault(t.Stage))))))
+                    .ToList();
+            }
+            if (fitness is not null)
+                result.AddRange(fitness.CounterSyncs(uid));
+            return result;
         }
 
         // ---- event main tasks (ActivityMainTaskData, counter system 43) ----
@@ -183,6 +192,7 @@ namespace Griffin.GameServer.Services
 
         public sealed record MainTask(uint Id, uint Stage, uint Need, IReadOnlyList<(uint Key, uint Value)> Reward);
 
+        private static int mainTasksGen = -1;
         private static IReadOnlyList<MainTask>? mainTasks;
         private static readonly System.Text.RegularExpressions.Regex StageCode = new(@"[A-Z]{1,4}-\d+-\d+", System.Text.RegularExpressions.RegexOptions.Compiled);
 
@@ -193,8 +203,10 @@ namespace Griffin.GameServer.Services
         /// </summary>
         private IReadOnlyList<MainTask> MainTasks()
         {
-            if (mainTasks is not null)
-                return mainTasks;
+            int gen = TableService.Generation;
+            IReadOnlyList<MainTask>? cached = mainTasks;
+            if (cached is not null && mainTasksGen == gen)
+                return cached;
             List<ActivityMainTaskData> rows = tableService.GetTable<ActivityMainTaskData>().Where(r => TableFields.U(r, 1) != 0).ToList();
             HashSet<long> wanted = rows.Select(r => r.Des?.Id ?? 0L).Where(i => i != 0).ToHashSet();
             Dictionary<long, string> texts = tableService.GetTable<LangPackageTableCnData>().Where(r => wanted.Contains(r.Id))
@@ -247,14 +259,13 @@ namespace Griffin.GameServer.Services
                 tasks.Add(new MainTask(TableFields.U(row, 1), stage, Math.Max(1u, TableFields.U(row, 7)), reward));
             }
             Log.Information("Event main tasks with a stage condition: {Count} of {Total}.", tasks.Count, rows.Count);
+            mainTasksGen = gen;
             return mainTasks = tasks;
         }
 
         private HashSet<uint> ClearedStages(uint uid) =>
             (accountState.Get<Dictionary<string, StageRecord>>(uid, "stage.records") ?? [])
                 .Where(p => p.Value.FirstPassTime != 0).Select(p => uint.TryParse(p.Key, out uint id) ? id : 0).Where(id => id != 0).ToHashSet();
-
-        private uint MainProgress(uint uid, MainTask task) => ClearedStages(uid).Contains(task.Stage) ? task.Need : 0;
 
         private CommonQuestCounters MainCounters(uint uid, EventTaskState state)
         {
@@ -277,18 +288,21 @@ namespace Griffin.GameServer.Services
             List<MainTask> hit = MainTasks().Where(t => t.Stage == stageId).ToList();
             if (hit.Count == 0)
                 return [];
-            EventTaskState state;
-            lock (Locks.GetOrAdd(uid, static _ => new object()))
-                state = Load(uid);
+            CommonQuestCounters mainCounters;
+            lock (AccountLock.For(uid))
+            {
+                EventTaskState state = Load(uid);
+                mainCounters = MainCounters(uid, state);
+            }
             List<IMessage> messages = [.. Syncs(MainTaskCounterSystem, hit.Select(t => (t.Id, t.Need)))];
-            messages.Add(new SC_CommonQuestCountUpdate { Counters = MainCounters(uid, state) });
+            messages.Add(new SC_CommonQuestCountUpdate { Counters = mainCounters });
             return messages;
         }
 
         private List<uint> ClaimMain(uint uid, IEnumerable<uint> ids, List<IMessage> messages)
         {
             List<uint> claimed = [];
-            lock (Locks.GetOrAdd(uid, static _ => new object()))
+            lock (AccountLock.For(uid))
             {
                 EventTaskState state = Load(uid);
                 HashSet<uint> cleared = ClearedStages(uid);
@@ -319,6 +333,7 @@ namespace Griffin.GameServer.Services
 
         public sealed record MotoTask(uint Id, uint Condition, uint Stage, uint Need, IReadOnlyList<(uint Key, uint Value)> Reward);
 
+        private static int motoTasksGen = -1;
         private static IReadOnlyList<MotoTask>? motoTasks;
 
         /// <summary>
@@ -327,8 +342,10 @@ namespace Griffin.GameServer.Services
         /// </summary>
         private IReadOnlyList<MotoTask> MotoTasks()
         {
-            if (motoTasks is not null)
-                return motoTasks;
+            int gen = TableService.Generation;
+            IReadOnlyList<MotoTask>? cached = motoTasks;
+            if (cached is not null && motoTasksGen == gen)
+                return cached;
             List<MotoTask> tasks = [];
             foreach (IMessage row in tableService.GetTable<MotorcycleTaskData>().Cast<IMessage>())
             {
@@ -344,6 +361,7 @@ namespace Griffin.GameServer.Services
                 }
                 tasks.Add(new MotoTask(id, 1, TableFields.U(row, 5), Math.Max(1u, TableFields.U(row, 6)), reward));
             }
+            motoTasksGen = gen;
             return motoTasks = tasks;
         }
 
@@ -369,11 +387,11 @@ namespace Griffin.GameServer.Services
             return best;
         }
 
-        private uint MotoProgress(uint uid, MotoTask task) => Math.Min(task.Need, BestScores(uid).GetValueOrDefault(task.Stage));
+        private CommonQuestCounters MotoCounters(uint uid, EventTaskState state) =>
+            BuildMotoCounters(BestScores(uid), state);
 
-        private CommonQuestCounters MotoCounters(uint uid, EventTaskState state)
+        private CommonQuestCounters BuildMotoCounters(Dictionary<uint, uint> best, EventTaskState state)
         {
-            Dictionary<uint, uint> best = BestScores(uid);
             CommonQuestCounters counters = new() { Type = CommonQuestCounters.Types.Type.Motorcycle };
             foreach (MotoTask task in MotoTasks())
             {
@@ -389,19 +407,23 @@ namespace Griffin.GameServer.Services
 
         public List<IMessage> OnMotorcycleRun(uint uid)
         {
-            EventTaskState state;
-            lock (Locks.GetOrAdd(uid, static _ => new object()))
-                state = Load(uid);
-            Dictionary<uint, uint> best = BestScores(uid);
+            Dictionary<uint, uint> best;
+            CommonQuestCounters motoCounters;
+            lock (AccountLock.For(uid))
+            {
+                EventTaskState state = Load(uid);
+                best = BestScores(uid);
+                motoCounters = BuildMotoCounters(best, state);
+            }
             List<IMessage> messages = [.. Syncs(MotoCounterSystem, MotoTasks().Select(t => (t.Id, Math.Min(t.Need, best.GetValueOrDefault(t.Stage)))))];
-            messages.Add(new SC_CommonQuestCountUpdate { Counters = MotoCounters(uid, state) });
+            messages.Add(new SC_CommonQuestCountUpdate { Counters = motoCounters });
             return messages;
         }
 
         private List<uint> ClaimMoto(uint uid, IEnumerable<uint> ids, List<IMessage> messages)
         {
             List<uint> claimed = [];
-            lock (Locks.GetOrAdd(uid, static _ => new object()))
+            lock (AccountLock.For(uid))
             {
                 EventTaskState state = Load(uid);
                 Dictionary<uint, uint> best = BestScores(uid);
@@ -432,7 +454,7 @@ namespace Griffin.GameServer.Services
                 return ClaimMain(uid, ids, messages);
             bool freeSkin = type == CommonQuestCounters.Types.Type.ActivityFreeSkin;
             List<uint> claimed = [];
-            lock (Locks.GetOrAdd(uid, static _ => new object()))
+            lock (AccountLock.For(uid))
             {
                 EventTaskState state = Load(uid);
                 Dictionary<uint, uint> progress = freeSkin ? state.FreeSkin : state.Ruby;
@@ -480,18 +502,22 @@ namespace Griffin.GameServer.Services
             if (conditionClass == 0 || amount == 0)
                 return;
 
-            List<uint> changedSkin = [];
-            List<uint> changedRuby = [];
-            EventTaskState state;
-            lock (Locks.GetOrAdd(uid, static _ => new object()))
+            IMessage[]? pushMessages = null;
+            lock (AccountLock.For(uid))
             {
-                state = Load(uid);
+                EventTaskState state = Load(uid);
+                List<uint> changedSkin = [];
+                List<uint> changedRuby = [];
                 Count(FreeSkinTasks(), state.FreeSkin, state.FreeSkinClaimed, changedSkin);
                 Count(RubyTasks(), state.Ruby, state.RubyClaimed, changedRuby);
                 if (changedSkin.Count + changedRuby.Count == 0)
                     return;
                 Save(uid, state);
+                pushMessages = BuildPushMessages(state, changedSkin, changedRuby);
             }
+
+            if (pushMessages is not null && connections is not null)
+                SendPush(uid, pushMessages);
 
             void Count(IEnumerable<Task> tasks, Dictionary<uint, uint> progress, HashSet<uint> claimed, List<uint> changed)
             {
@@ -508,15 +534,13 @@ namespace Griffin.GameServer.Services
                     changed.Add(task.Id);
                 }
             }
-
-            Push(uid, state, changedSkin, changedRuby);
         }
 
-        /// <summary>Sends the new progress and, for tasks that just finished, the claimable flag.</summary>
-        private void Push(uint uid, EventTaskState state, List<uint> skin, List<uint> ruby)
+        /// <summary>Builds the new progress and, for tasks that just finished, the claimable flag.</summary>
+        private IMessage[]? BuildPushMessages(EventTaskState state, List<uint> skin, List<uint> ruby)
         {
             if (connections is null)
-                return;
+                return null;
             List<IMessage> messages = [];
             Dictionary<uint, Task> skinTasks = FreeSkinTasks().Where(t => skin.Contains(t.Id)).GroupBy(t => t.Id).ToDictionary(g => g.Key, g => g.First());
             Dictionary<uint, Task> rubyTasks = RubyTasks().Where(t => ruby.Contains(t.Id)).GroupBy(t => t.Id).ToDictionary(g => g.Key, g => g.First());
@@ -524,11 +548,7 @@ namespace Griffin.GameServer.Services
             messages.AddRange(Syncs(RubyCounterSystem, rubyTasks.Values.Select(t => (t.Id, Progress(state.Ruby, t)))));
             AddFinished(CommonQuestCounters.Types.Type.ActivityFreeSkin, skinTasks.Values, state.FreeSkin);
             AddFinished(CommonQuestCounters.Types.Type.RubyShop, rubyTasks.Values, state.Ruby);
-            if (messages.Count == 0)
-                return;
-            IMessage[] array = messages.ToArray();
-            foreach (Connection connection in connections.Connections.Where(c => c.Account?.Uid == uid))
-                connection.SendAutoEncrypted(array);
+            return messages.Count == 0 ? null : messages.ToArray();
 
             void AddFinished(CommonQuestCounters.Types.Type type, IEnumerable<Task> tasks, Dictionary<uint, uint> progress)
             {
@@ -537,6 +557,21 @@ namespace Griffin.GameServer.Services
                     counters.Rewards[task.Id] = false;
                 if (counters.Rewards.Count > 0)
                     messages.Add(new SC_CommonQuestCountUpdate { Counters = counters });
+            }
+        }
+
+        private void SendPush(uint uid, IMessage[] array)
+        {
+            foreach (Connection connection in connections!.Connections.Where(c => c.Account?.Uid == uid))
+            {
+                try
+                {
+                    connection.SendBackgroundPush(array);
+                }
+                catch (Exception ex)
+                {
+                    Log.Warning(ex, "Failed to push event task update to account {Uid}.", uid);
+                }
             }
         }
     }

@@ -35,28 +35,59 @@ namespace Griffin.GameServer.Services
 
         public ItemEntity[] GetPlayerItems(uint accountUid)
         {
-            var account = accountService.GetByUid(accountUid)
-                ?? throw new InvalidOperationException($"Account with uid '{accountUid}' was not found.");
-            return account.Items.ToArray();
+            return itemRepository.GetItemsByUid(accountUid);
         }
 
         public void AddItem(uint accountUid, ItemEntity item)
         {
-            var account = accountService.GetByUid(accountUid)
-                ?? throw new InvalidOperationException($"Account with uid '{accountUid}' was not found.");
-            account.Items.Add(item);
+            ItemEntity? existing = itemRepository.GetByItemId(accountUid, item.ItemId);
+            if (existing is not null)
+            {
+                existing.Count = (int)Math.Min((long)existing.Count + item.Count, int.MaxValue);
+                if (existing.Type == 0 && item.Type != 0)
+                    existing.Type = item.Type;
+            }
+            else
+            {
+                var account = accountService.GetByUid(accountUid)
+                    ?? throw new InvalidOperationException($"Account with uid '{accountUid}' was not found.");
+                item.Account = account;
+                itemRepository.Add(item);
+            }
             itemRepository.SaveChanges();
+        }
+
+        public int GetBalance(uint accountUid, uint itemId) =>
+            itemRepository.GetByItemId(accountUid, itemId)?.Count ?? 0;
+
+        public bool CanAfford(uint accountUid, IReadOnlyDictionary<uint, int> cost)
+        {
+            foreach ((uint itemId, int amount) in cost)
+            {
+                if (amount < 0)
+                    return false;
+                if (amount == 0)
+                    continue;
+                ItemEntity? row = itemRepository.GetByItemId(accountUid, itemId);
+                if (row is null || row.Count < amount)
+                    return false;
+            }
+            return true;
         }
 
         public void Grant(uint accountUid, uint itemId, int type, int amount)
         {
-            var account = accountService.GetByUid(accountUid)
-                ?? throw new InvalidOperationException($"Account with uid '{accountUid}' was not found.");
-            ItemEntity? existing = account.Items.FirstOrDefault(i => i.ItemId == itemId);
+            ItemEntity? existing = itemRepository.GetByItemId(accountUid, itemId);
             if (existing is null)
-                account.Items.Add(new ItemEntity { ItemId = itemId, Type = type, Count = amount });
+            {
+                var account = accountService.GetByUid(accountUid)
+                    ?? throw new InvalidOperationException($"Account with uid '{accountUid}' was not found.");
+                itemRepository.Add(new ItemEntity { Account = account, ItemId = itemId, Type = type, Count = amount });
+            }
             else
+            {
                 existing.Count = (int)Math.Min((long)existing.Count + amount, int.MaxValue);
+            }
 
             itemRepository.SaveChanges();
         }
@@ -64,37 +95,40 @@ namespace Griffin.GameServer.Services
         public bool TrySpend(uint accountUid, IReadOnlyDictionary<uint, int> cost, out Common.Proto.SC_Items update)
         {
             update = new Common.Proto.SC_Items();
-            var account = accountService.GetByUid(accountUid)
-                ?? throw new InvalidOperationException($"Account with uid '{accountUid}' was not found.");
+            var resolved = new List<(uint ItemId, int Amount, ItemEntity Row)>(cost.Count);
 
             foreach ((uint itemId, int amount) in cost)
             {
-                int have = account.Items.FirstOrDefault(i => i.ItemId == itemId)?.Count ?? 0;
-                if (amount < 0 || have < amount)
+                if (amount < 0)
                     return false;
-            }
-
-            foreach ((uint itemId, int amount) in cost)
-            {
                 if (amount == 0)
                     continue;
 
-                ItemEntity row = account.Items.First(i => i.ItemId == itemId);
+                ItemEntity? row = itemRepository.GetByItemId(accountUid, itemId);
+                if (row is null || row.Count < amount)
+                    return false;
+
+                resolved.Add((itemId, amount, row));
+            }
+
+            foreach ((uint itemId, int amount, ItemEntity row) in resolved)
+            {
                 row.Count -= amount;
                 update.Items[itemId] = row.Count;
             }
 
-            itemRepository.SaveChanges();
+            if (resolved.Count > 0)
+                itemRepository.SaveChanges();
             return true;
         }
 
         public bool RemoveItem(uint accountUid, ItemEntity item)
         {
-            var account = accountService.GetByUid(accountUid)
-                ?? throw new InvalidOperationException($"Account with uid '{accountUid}' was not found.");
-            if (!account.Items.Remove(item))
+            ItemEntity? existing = itemRepository.GetByItemId(accountUid, item.ItemId);
+            if (existing is null)
                 return false;
 
+            itemRepository.Remove(existing);
             itemRepository.SaveChanges();
             return true;
         }
@@ -103,6 +137,8 @@ namespace Griffin.GameServer.Services
     public interface IItemService : IGameService
     {
         ItemEntity[] GetPlayerItems(uint accountUid);
+        int GetBalance(uint accountUid, uint itemId);
+        bool CanAfford(uint accountUid, IReadOnlyDictionary<uint, int> cost);
         void AddItem(uint accountUid, ItemEntity item);
         bool RemoveItem(uint accountUid, ItemEntity item);
         void AddAllItems(uint accountUid);

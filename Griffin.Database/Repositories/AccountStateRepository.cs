@@ -34,6 +34,9 @@ public sealed class AccountStateRepository(GriffinDbContext db)
         {
             tracked.Json = json;
             tracked.UpdatedAt = updatedAt;
+            // Raw SQL already committed these values; mark Unchanged so a later SaveChanges() in this scope
+            // does not emit a redundant UPDATE that could overwrite a concurrent writer.
+            Db.Entry(tracked).State = EntityState.Unchanged;
         }
     }
 

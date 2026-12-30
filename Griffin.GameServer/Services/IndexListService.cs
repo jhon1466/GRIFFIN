@@ -41,8 +41,9 @@ namespace Griffin.GameServer.Services
             }
 
             // outfit items bought before they unlocked anything (ItemData type 13, column 18 = the outfit) give their outfit now (A-204)
+            ItemEntity[] playerItems = inventoryService.GetPlayerInventory<ItemEntity>(accountUid);
             Dictionary<uint, ItemData> itemRows = tableService.GetTable<ItemData>().Where(row => row.Type == RewardService.CostumeItemType).ToDictionary(row => row.Id);
-            foreach (ItemEntity item in inventoryService.GetPlayerInventory<ItemEntity>(accountUid))
+            foreach (ItemEntity item in playerItems)
             {
                 OwnCostume(item.ItemId);
                 if (itemRows.TryGetValue(item.ItemId, out ItemData? outfitItem) && RewardService.CostumeOfItem(tableService, outfitItem) is { } outfit)
@@ -69,12 +70,30 @@ namespace Griffin.GameServer.Services
                     OwnCostume(Handlers.IndexHandler.ReadCostumeId(placement));
 
             // the avatar, frame and couple story of every outfit owned before they came with it (gashapon, GM Tools): added once (R-127)
-            HashSet<uint> bag = inventoryService.GetPlayerInventory<ItemEntity>(accountUid).Where(item => item.Count > 0).Select(item => item.ItemId).ToHashSet();
+            Dictionary<uint, ItemEntity> itemsById = playerItems.GroupBy(item => item.ItemId).ToDictionary(g => g.Key, g => g.First());
+            List<ItemEntity> addedGifts = [];
+            Dictionary<uint, ItemData>? allItemsById = null;
             foreach ((uint costumeId, List<uint> gifts) in RewardService.OutfitGifts(tableService))
                 if (ownedCostumes.Contains(costumeId))
                     foreach (uint gift in gifts)
-                        if (bag.Add(gift) && tableService.GetTable<ItemData>().FirstOrDefault(row => row.Id == gift) is { } giftRow)
-                            inventoryService.Add(accountUid, new ItemEntity { ItemId = gift, Type = giftRow.Type, Count = 1 });
+                        if (!itemsById.TryGetValue(gift, out ItemEntity? existing) || existing.Count <= 0)
+                        {
+                            allItemsById ??= tableService.GetTable<ItemData>().GroupBy(row => row.Id).ToDictionary(g => g.Key, g => g.First());
+                            if (!allItemsById.TryGetValue(gift, out ItemData? giftRow))
+                                continue;
+                            // ItemService.AddItem safely merges into an existing Count == 0 row instead of tripping unique-index 23505
+                            ItemEntity added = new() { ItemId = gift, Type = giftRow.Type, Count = 1 };
+                            inventoryService.Add(accountUid, added);
+                            if (existing is not null)
+                                existing.Count = Math.Max(1, existing.Count);
+                            else
+                            {
+                                itemsById[gift] = added;
+                                addedGifts.Add(added);
+                            }
+                        }
+            if (addedGifts.Count > 0)
+                playerItems = [.. playerItems, .. addedGifts];
 
             HashSet<uint> knownWeaponSkins = tableService.GetTable<WeaponSkinData>()
                 .Select(skin => skin.Id)
@@ -82,7 +101,7 @@ namespace Griffin.GameServer.Services
             HashSet<uint> ownedWeaponSkins = inventoryService.GetPlayerInventory<WeaponSkinEntity>(accountUid)
                 .Select(skin => skin.WeaponSkinId)
                 .ToHashSet();
-            foreach (ItemEntity item in inventoryService.GetPlayerInventory<ItemEntity>(accountUid))
+            foreach (ItemEntity item in playerItems)
             {
                 if (knownWeaponSkins.Contains(item.ItemId) && ownedWeaponSkins.Add(item.ItemId))
                     inventoryService.Add(accountUid, new WeaponSkinEntity { WeaponSkinId = item.ItemId });
@@ -714,11 +733,15 @@ namespace Griffin.GameServer.Services
                     scIndex.Indices[20].Details[weapon.WeaponId] = false;
             }
 
-            // Entries the player already opened in the index are no longer new.
+            // Entries the player already opened in the index are no longer new (non-profile types where false = already seen).
             foreach (Griffin.Common.Proto.Index index in scIndex.Indices.Values)
+            {
+                if (SeenFlagTypes.Contains(index.Type))
+                    continue;
                 foreach (uint id in index.Details.Keys.ToList())
                     if (read.Contains(Handlers.IndexHandler.Key(index.Type, id)))
                         index.Details[id] = false;
+            }
 
             foreach (CostumeEntity costume in inventoryService.GetPlayerInventory<CostumeEntity>(accountUid))
             {
@@ -758,7 +781,7 @@ namespace Griffin.GameServer.Services
 
             // a costume part bought before the parts were registered sits in the bag as an item of type 14: the client only lets the part be worn
             // when it is in collection index 14 (A-232)
-            foreach (ItemEntity item in inventoryService.GetPlayerInventory<ItemEntity>(accountUid))
+            foreach (ItemEntity item in playerItems)
                 if (item.Type == RewardService.CostumePartItemType && item.Count > 0)
                     scIndex.Indices[14].Details.TryAdd(item.ItemId, false);
 
@@ -781,7 +804,7 @@ namespace Griffin.GameServer.Services
                     if (scIndex.Indices.TryGetValue(type, out Griffin.Common.Proto.Index? index))
                         index.Details.Clear();
             }
-            foreach (ItemEntity item in inventoryService.GetPlayerInventory<ItemEntity>(accountUid))
+            foreach (ItemEntity item in playerItems)
             {
                 if (item.Count <= 0)
                     continue;
@@ -807,7 +830,7 @@ namespace Griffin.GameServer.Services
             foreach (uint type in SeenFlagTypes)
                 if (scIndex.Indices.TryGetValue(type, out Griffin.Common.Proto.Index? seen))
                     foreach (uint id in seen.Details.Keys.ToList())
-                        seen.Details[id] = read.Contains(Handlers.IndexHandler.Key(type, id));
+                        seen.Details[id] = true;
 
             return scIndex;
         }

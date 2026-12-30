@@ -7,7 +7,14 @@ using Griffin.GameServer.Services;
 
 namespace Griffin.GameServer.Commands;
 
-[Command("inventory", "Gestiona el inventario del jugador", "inventory addall [type] | inventory provision", CommandSource.Client)]
+[Command(
+    "inventory",
+    "Desbloqueo masivo: addall entrega todo (muñecas, armas, módulos, trajes, objetos y monedas); provision solo rellena objetos faltantes o en 0",
+    "inventory addall [type] | inventory provision",
+    CommandSource.Client,
+    DescriptionEn = "Bulk unlock & refill: addall grants ALL dolls/weapons/mods/skins/costumes/items & refills currencies (or one category); provision only fills missing/0 base items",
+    DescriptionZh = "全图鉴批量发放：addall 一键解锁全角色/武器/配件/涂装/时装/道具并补满所有货币（也可加分类单发）；provision 仅补全数量为 0 的基础道具（不改已有余额、不强发新角色）",
+    DescriptionJa = "所持品の一括解放：addall で全人形・武器・付属品・衣装・アイテム・通貨を一括配布（カテゴリ単体指定も可）；provision は不足/0 の基礎アイテムのみ補充")]
 public sealed class InventoryCommand(IInventoryService inventoryService, ITableService tableService, IProvisioningService provisioning, IAccountStateService accountState, ILoveBackfillService loveBackfill, IGunService gunService, IGunListService gunList, IAchievementService achievements, IIndexListService indexList) : ICommand
 {
     private const int ItemsPerResponse = 7000;
@@ -43,20 +50,48 @@ public sealed class InventoryCommand(IInventoryService inventoryService, ITableS
         ["avgduo"] = InventoryType.AvgDuo,
     };
 
-    [Argument("provision", "Crea o sube desde 0 los objetos que listan las tablas del cliente (monedas, regalos, ingredientes, llaves, muebles); los saldos positivos se conservan", pattern: "true", flags: ArgumentFlags.Optional | ArgumentFlags.IgnoreCase)]
+    [Argument(
+        "provision",
+        "Solo crea o sube desde 0 los objetos base faltantes (monedas, regalos, ingredientes, llaves, muebles); nunca reduce saldos positivos ni añade muñecas",
+        pattern: "true",
+        flags: ArgumentFlags.Optional | ArgumentFlags.IgnoreCase,
+        DescriptionEn = "Only create or raise missing/zero base items (currencies, gifts, ingredients, keys, furniture); keeps positive balances and does not add dolls",
+        DescriptionZh = "基础补给模式：只把缺失或数量为 0 的基础道具（货币、礼物、食材、互动钥匙、家具等）补齐；不改动已有正数余额，也不会发角色",
+        DescriptionJa = "基礎補充モード：未所持または 0 の基礎アイテム（通貨・ギフト・食材・家具など）のみ補充し、既存の正残高や人形は変更しません")]
     public bool Provision { get; set; }
 
-    [Argument("addall", "Añade todas las entradas de un tipo de inventario o de todos", pattern: "true", flags: ArgumentFlags.Optional | ArgumentFlags.IgnoreCase)]
+    [Argument(
+        "addall",
+        "Desbloquea todas las entradas de una categoría o de todo el juego (muñecas, armas, módulos, trajes, objetos, recursos, chips de apoyo y llaves de afinidad)",
+        pattern: "true",
+        flags: ArgumentFlags.Optional | ArgumentFlags.IgnoreCase,
+        DescriptionEn = "Unlock everything in one category, or ALL categories at once (dolls, weapons, mods, skins, costumes, items, currencies, support chips & affinity keys)",
+        DescriptionZh = "全解锁模式：直接加 /inventory addall 会一键发齐全部角色、武器、配件、涂装、时装、道具、货币、支援芯片和契合共键；也可在后面跟分类名只发一类",
+        DescriptionJa = "全解放モード：/inventory addall で全人形・武器・付属品・衣装・アイテム・通貨・支援チップ・契合キーを一括配布（後ろにカテゴリ名指定も可）")]
     public bool AddAll { get; set; }
 
-    [Argument("type", "Tipo de inventario (opcional)", pattern: "gun|char|character|weapon|weaponmod|weaponskin|weaponmodskin|item|characterskin|costume|costumepart|background|avgduo", flags: ArgumentFlags.Optional | ArgumentFlags.IgnoreCase)]
+    [Argument(
+        "type",
+        "Categoría opcional para addall: gun | weapon | weaponmod | weaponskin | weaponmodskin | item | costume | costumepart | background | avgduo",
+        pattern: "gun|char|character|weapon|weaponmod|weaponskin|weaponmodskin|item|characterskin|costume|costumepart|background|avgduo",
+        flags: ArgumentFlags.Optional | ArgumentFlags.IgnoreCase,
+        DescriptionEn = "Optional category for addall: gun (dolls), weapon, weaponmod, weaponskin, weaponmodskin, item (items+currencies), costume, costumepart, background, avgduo",
+        DescriptionZh = "配合 addall 使用的可选分类：gun(全部人形) | weapon(武器) | weaponmod(配件) | weaponskin(武器涂装) | weaponmodskin(配件涂装) | item(道具与货币) | costume(时装) | costumepart(时装部件) | background(背景) | avgduo(双人剧情)",
+        DescriptionJa = "addall 用の任意カテゴリ：gun(人形) | weapon(武器) | weaponmod(付属品) | weaponskin(武器塗装) | weaponmodskin(付属品塗装) | item(アイテム＆通貨) | costume(衣装) | costumepart(衣装パーツ) | background(背景) | avgduo(ペアストーリー)")]
     public string? Type { get; set; }
 
     public void Execute(CommandContext ctx)
     {
+        CommandLanguage lang = ctx.Language;
+
         if (ctx.Connection?.Account is null)
         {
-            ctx.Reply("Debes haber iniciado sesión para usar este comando.");
+            ctx.Reply(CommandLang.Format(
+                lang,
+                "必须先登录账号才能使用此命令。",
+                "You must be logged in to use this command.",
+                "このコマンドを使用するにはログインが必要です。",
+                "Debes haber iniciado sesión para usar este comando."));
             return;
         }
 
@@ -68,13 +103,23 @@ public sealed class InventoryCommand(IInventoryService inventoryService, ITableS
             if (report.ResourceUpdate is not null)
                 ctx.Connection.SendAutoEncrypted(report.ResourceUpdate);
             SendInventoryResponses(ctx, [InventoryType.Item]);
-            ctx.Reply($"Aprovisionado: {report.ItemsAdded} objeto(s) añadidos, {report.ItemsRepaired} subidos desde 0, {report.ResourcesRepaired} recurso(s) subidos desde 0.");
+            ctx.Reply(CommandLang.Format(
+                lang,
+                $"基础补给完成：新增 {report.ItemsAdded} 个道具，补齐 {report.ItemsRepaired} 个零数量道具，补齐 {report.ResourcesRepaired} 项零余额资源。",
+                $"Provisioned: {report.ItemsAdded} item(s) added, {report.ItemsRepaired} raised from 0, {report.ResourcesRepaired} resource(s) raised from 0.",
+                $"基礎補充完了：{report.ItemsAdded} 個のアイテムを追加、{report.ItemsRepaired} 個を 0 から補充、{report.ResourcesRepaired} 種の資源を 0 から補充しました。",
+                $"Aprovisionado: {report.ItemsAdded} objeto(s) añadidos, {report.ItemsRepaired} subidos desde 0, {report.ResourcesRepaired} recurso(s) subidos desde 0."));
             return;
         }
 
         if (!AddAll && !ctx.RawArgs.ContainsKey("addall"))
         {
-            ctx.Reply("Uso: /inventory addall [tipo]");
+            ctx.Reply(CommandLang.Format(
+                lang,
+                "用法：/inventory addall [分类] 或 /inventory provision",
+                "Usage: /inventory addall [type] | /inventory provision",
+                "使用法：/inventory addall [カテゴリ] | /inventory provision",
+                "Uso: /inventory addall [tipo] | /inventory provision"));
             return;
         }
 
@@ -84,7 +129,12 @@ public sealed class InventoryCommand(IInventoryService inventoryService, ITableS
         {
             if (!TypeAliases.TryGetValue(requestedType, out var resolvedType))
             {
-                ctx.Reply($"Tipo desconocido '{requestedType}'. Tipos válidos: gun|char|character|weapon|weaponmod|weaponskin|weaponmodskin|item|characterskin|costume|costumepart|background|avgduo");
+                ctx.Reply(CommandLang.Format(
+                    lang,
+                    $"未知分类 '{requestedType}'。可选分类：gun|char|character|weapon|weaponmod|weaponskin|weaponmodskin|item|characterskin|costume|costumepart|background|avgduo",
+                    $"Unknown type '{requestedType}'. Valid types: gun|char|character|weapon|weaponmod|weaponskin|weaponmodskin|item|characterskin|costume|costumepart|background|avgduo",
+                    $"不明なカテゴリ '{requestedType}'。有効値：gun|char|character|weapon|weaponmod|weaponskin|weaponmodskin|item|characterskin|costume|costumepart|background|avgduo",
+                    $"Tipo desconocido '{requestedType}'. Tipos válidos: gun|char|character|weapon|weaponmod|weaponskin|weaponmodskin|item|characterskin|costume|costumepart|background|avgduo"));
                 return;
             }
 
@@ -97,7 +147,12 @@ public sealed class InventoryCommand(IInventoryService inventoryService, ITableS
             ProvisionReport refill = provisioning.Provision(accountUid, refill: true, full: true);
             if (refill.ResourceUpdate is not null)
                 ctx.Connection.SendAutoEncrypted(refill.ResourceUpdate);
-            ctx.Reply($"Recursos y objetos rellenados: {refill.ItemsAdded} añadidos, {refill.ItemsRepaired} subidos, {refill.ResourcesRepaired} recurso(s) subidos.");
+            ctx.Reply(CommandLang.Format(
+                lang,
+                $"资源与道具已补满：新增 {refill.ItemsAdded} 个，补充 {refill.ItemsRepaired} 个，补充资源 {refill.ResourcesRepaired} 项。",
+                $"Resources and items refilled: {refill.ItemsAdded} added, {refill.ItemsRepaired} topped up, {refill.ResourcesRepaired} resource(s) topped up.",
+                $"資源とアイテムを満タン補充：{refill.ItemsAdded} 個追加、{refill.ItemsRepaired} 個補充、資源 {refill.ResourcesRepaired} 種を補充しました。",
+                $"Recursos y objetos rellenados: {refill.ItemsAdded} añadidos, {refill.ItemsRepaired} subidos, {refill.ResourcesRepaired} recurso(s) subidos."));
             // the client keeps the balances it was sent: without this the screens kept showing the old amounts until the next login
             SendInventoryResponses(ctx, [InventoryType.Item]);
         }
@@ -106,13 +161,17 @@ public sealed class InventoryCommand(IInventoryService inventoryService, ITableS
         {
             // the support chips of the heavy ordnance corps (base chips of 框架拓展, core chips): fresh-start accounts own none until now (R-76)
             accountState.Set<bool?>(accountUid, SupportChips.GrantedKey, true);
-            ctx.Reply("Chips de apoyo del cuerpo de artillería pesada añadidos (vuelve a abrir la pantalla).");
+            ctx.Reply(CommandLang.Format(
+                lang,
+                "已发放火力支援小队支援芯片（重新打开对应界面即可生效）。",
+                "Heavy ordnance support chips granted (reopen the screen to view them).",
+                "重装部隊の支援チップを配布しました（該当画面を開き直すと反映されます）。",
+                "Chips de apoyo del cuerpo de artillería pesada añadidos (vuelve a abrir la pantalla)."));
         }
 
         if (requestedType is null)
         {
             AddAllTypes(accountUid, ctx);
-            ctx.Reply("Se añadieron todos los tipos de inventario (sin los objetos con errores).");
         }
         else
         {
@@ -147,28 +206,67 @@ public sealed class InventoryCommand(IInventoryService inventoryService, ITableS
             .Where(type => type != InventoryType.Item)
             .ToArray();
 
+        int totalAdded = 0;
+        int totalExisting = 0;
+        List<string> breakdown = [];
         foreach (InventoryType type in types)
         {
+            int before = CountInventoryType(accountUid, type);
             AddInventoryType(accountUid, type);
-            ctx.Reply($"Se añadieron todas las entradas de tipo {type.ToString().ToLowerInvariant()}.");
+            int after = CountInventoryType(accountUid, type);
+            int added = Math.Max(0, after - before);
+            totalAdded += added;
+            totalExisting += before;
+            breakdown.Add($"{type.ToString().ToLowerInvariant()}(+{added}/{after})");
         }
 
-        SendInventoryResponses(ctx, types);
+        SendInventoryResponses(ctx, types, silent: true);
 
         // affinity keys (契合键) of every owned doll: they are public talent keys, not inventory items, so the loop above misses them
         var keys = loveBackfill.GrantAffinityKeys(accountUid, gunService.GetPlayerGuns(accountUid).Select(g => g.GunId));
         foreach (var key in keys)
             ctx.Connection.SendAutoEncrypted(new SC_NewPublicTalentSkillItem { PublicSkillItem = Griffin.GameServer.Handlers.PublicTalentHandler.ToProto(key.Id, key.StcId, 0) });
-        ctx.Reply($"Teclas de afinidad añadidas: {keys.Count}.");
+
+        string detail = string.Join(", ", breakdown);
+        ctx.Reply(CommandLang.Format(
+            ctx.Language,
+            $"全图鉴批量发放完成：本次新增 {totalAdded} 项，原有 {totalExisting} 项，另增 {keys.Count} 个契合共键。\n明细（+新增/总数）：{detail}\n⚠️ 提示：此命令属于测试全解锁功能，客户端界面数据已同步（如有红点或新内容未刷新，重登即可）。",
+            $"Bulk unlock finished: +{totalAdded} added, {totalExisting} already owned, +{keys.Count} affinity key(s).\nDetails (+new/total): {detail}\n⚠ Note: bulk test command; client lists synced (relogin if any screen does not refresh).",
+            $"一括解放完了：新規 +{totalAdded} 件・所持済 {totalExisting} 件・契合キー +{keys.Count} 個。\n内訳（+新規/合計）：{detail}\n⚠ 注意：テスト用一括解放コマンドです。反映されない画面がある場合は再ログインしてください。",
+            $"Desbloqueo masivo completado: +{totalAdded} añadidos, {totalExisting} ya poseídos, +{keys.Count} llave(s) de afinidad.\nDetalle (+nuevos/total): {detail}\n⚠ Aviso: comando de prueba; vuelve a entrar si alguna pantalla no se actualiza."));
     }
 
     private void AddSingleType(uint accountUid, InventoryType type, CommandContext ctx)
     {
+        int before = CountInventoryType(accountUid, type);
         AddInventoryType(accountUid, type);
-        SendInventoryResponses(ctx, [type]);
+        int after = CountInventoryType(accountUid, type);
+        int added = Math.Max(0, after - before);
+        SendInventoryResponses(ctx, [type], silent: true);
 
-        ctx.Reply($"Se añadieron todas las entradas de tipo {type.ToString().ToLowerInvariant()}.");
+        string typeName = type.ToString().ToLowerInvariant();
+        ctx.Reply(CommandLang.Format(
+            ctx.Language,
+            $"分类 {typeName} 发放完成：新增 {added} 项，已有 {before} 项（当前共 {after} 项），已同步客户端。",
+            $"Category '{typeName}' updated: +{added} added, {before} already owned ({after} total), synced to client.",
+            $"カテゴリ {typeName} 配布完了：新規 +{added} 件・所持済 {before} 件（計 {after} 件）、クライアント同期済み。",
+            $"Categoría '{typeName}' actualizada: +{added} añadidos, {before} ya poseídos ({after} en total), sincronizado."));
     }
+
+    private int CountInventoryType(uint accountUid, InventoryType type) => type switch
+    {
+        InventoryType.Gun => inventoryService.GetPlayerInventory<GunEntity>(accountUid).Length,
+        InventoryType.Weapon => inventoryService.GetPlayerInventory<WeaponEntity>(accountUid).Length,
+        InventoryType.WeaponMod => inventoryService.GetPlayerInventory<WeaponModEntity>(accountUid).Length,
+        InventoryType.WeaponSkin => inventoryService.GetPlayerInventory<WeaponSkinEntity>(accountUid).Length,
+        InventoryType.WeaponModSkin => inventoryService.GetPlayerInventory<WeaponModSkinEntity>(accountUid).Length,
+        InventoryType.Item => inventoryService.GetPlayerInventory<ItemEntity>(accountUid).Length,
+        InventoryType.Costume => inventoryService.GetPlayerInventory<CostumeEntity>(accountUid).Length,
+        InventoryType.CostumePart => inventoryService.GetPlayerInventory<CostumePartEntity>(accountUid).Length,
+        InventoryType.Background => inventoryService.GetPlayerInventory<BackgroundEntity>(accountUid).Length,
+        InventoryType.AvgDuo => inventoryService.GetPlayerInventory<AvgDuoEntity>(accountUid).Length,
+        _ => 0,
+    };
 
     private void AddInventoryType(uint accountUid, InventoryType type)
     {
@@ -211,7 +309,8 @@ public sealed class InventoryCommand(IInventoryService inventoryService, ITableS
 
     private void SendInventoryResponses(
         CommandContext ctx,
-        IEnumerable<InventoryType> types)
+        IEnumerable<InventoryType> types,
+        bool silent = false)
     {
         if (ctx.Connection?.Account is null)
             return;
@@ -227,20 +326,20 @@ public sealed class InventoryCommand(IInventoryService inventoryService, ITableS
                 case InventoryType.Gun:
                     ctx.Connection.SendAutoEncrypted(CreateGunResponse(accountUid));
                     ctx.Connection.SendAutoEncrypted(CreateGunAchievementCountSection(accountUid));
-                    ctx.Reply("Personajes actualizados.");
+                    if (!silent) ctx.Reply(CommandLang.Inline(ctx.Language, "人形已更新。", "Dolls updated.", "人形を更新しました。", "Personajes actualizados."));
                     break;
                 case InventoryType.Weapon:
                     ctx.Connection.SendAutoEncrypted(CreateWeaponResponse(accountUid));
-                    ctx.Reply("Armas actualizadas.");
+                    if (!silent) ctx.Reply(CommandLang.Inline(ctx.Language, "武器已更新。", "Weapons updated.", "武器を更新しました。", "Armas actualizadas."));
                     break;
                 case InventoryType.WeaponMod:
                     ctx.Connection.SendAutoEncrypted(CreateWeaponModResponse(accountUid));
-                    ctx.Reply("Módulos de arma actualizados.");
+                    if (!silent) ctx.Reply(CommandLang.Inline(ctx.Language, "武器配件已更新。", "Weapon mods updated.", "アタッチメントを更新しました。", "Módulos de arma actualizados."));
                     sendIndex = true;
                     break;
                 case InventoryType.WeaponSkin:
                     ctx.Connection.SendAutoEncrypted(CreateWeaponSkinResponse(accountUid));
-                    ctx.Reply("Aspectos de arma actualizados.");
+                    if (!silent) ctx.Reply(CommandLang.Inline(ctx.Language, "武器涂装已更新。", "Weapon skins updated.", "武器塗装を更新しました。", "Aspectos de arma actualizados."));
                     sendIndex = true;
                     break;
                 case InventoryType.WeaponModSkin:
@@ -252,11 +351,11 @@ public sealed class InventoryCommand(IInventoryService inventoryService, ITableS
                 case InventoryType.Item:
                     foreach (SC_Items response in CreateItemResponses(accountUid))
                         ctx.Connection.SendAutoEncrypted(response);
-                    ctx.Reply("Objetos actualizados.");
+                    if (!silent) ctx.Reply(CommandLang.Inline(ctx.Language, "道具已更新。", "Items updated.", "アイテムを更新しました。", "Objetos actualizados."));
                     sendIndex = true;
                     break;
                 case InventoryType.AvgDuo:
-                    ctx.Reply("Historias en pareja actualizadas.");
+                    if (!silent) ctx.Reply(CommandLang.Inline(ctx.Language, "双人剧情已更新。", "Duo stories updated.", "ペアストーリーを更新しました。", "Historias en pareja actualizadas."));
                     sendIndex = true;
                     break;
                 default:
@@ -274,7 +373,7 @@ public sealed class InventoryCommand(IInventoryService inventoryService, ITableS
                 .Where(item => item.Count > 0 && IndexListService.SeenFlagTypes.Contains((uint)item.Type))
                 .Select(item => Handlers.IndexHandler.Key((uint)item.Type, item.ItemId)));
         ctx.Connection.SendAutoEncrypted(indexList.Build(accountUid));
-        ctx.Reply("Índice actualizado.");
+        if (!silent) ctx.Reply(CommandLang.Inline(ctx.Language, "图鉴已更新。", "Index updated.", "図鑑を更新しました。", "Índice actualizado."));
     }
 
     // every achievement the account has, with its progress, as at login (A-291): the old section listed only the "obtain the doll" ones, without

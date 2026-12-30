@@ -20,6 +20,8 @@ namespace Griffin.Common.Utils
             ILogger logger)
         {
             string sendMode = sequenceId == 0 ? "unsequenced" : "sequenced";
+            bool debugEnabled = logger.IsEnabled(LogLevel.Debug);
+            bool anyTargeted = false;
 
             foreach (BasePacket packet in packets)
             {
@@ -32,29 +34,40 @@ namespace Griffin.Common.Utils
                 );
 
                 logger.LogInformation(
-                    "{PacketVerb} {SendMode} packet raw msg id {RawMsgId}, resolved msg id {ResolvedMsgIdName} ({ResolvedMsgIdEnumValue}), proto {ResolvedProtoName}, translated proto class {ResolvedTranslatedProtoClassName}, payload length {PayloadLength}, raw length {RawLength}",
+                    "{PacketVerb} {SendMode} packet raw msg id {RawMsgId}, resolved msg id {ResolvedMsgIdName} ({ResolvedMsgIdEnumValue}), proto {ResolvedProtoName}, payload length {PayloadLength}",
                     packetVerb,
                     sendMode,
                     packet.RawMsgId,
                     resolvedMsgId.ToString(),
                     (int)resolvedMsgId,
                     resolvedProtoName,
-                    resolvedTranslatedClassName ?? "<missing>",
-                    packet.RawIMessageData.Length,
-                    packet.RawPacketData.Length
+                    packet.RawIMessageData.Length
                 );
+
+                bool targeted = ProtocolDebug.ShouldTraceMsgId(packet.RawMsgId);
+                if (targeted)
+                    anyTargeted = true;
+                if (!targeted && !debugEnabled)
+                    continue;
+
+                LogLevel verboseLevel = targeted ? LogLevel.Information : LogLevel.Debug;
                 if (authenticationPacket)
                 {
-                    logger.LogInformation("{PacketVerb} authentication packet payload redacted", packetVerb);
+                    logger.Log(verboseLevel, "{PacketVerb} authentication packet payload redacted", packetVerb);
                 }
                 else
                 {
-                    logger.LogInformation("{PacketVerb} packet raw bytes: {Bytes}", packetVerb, HexUtils.FormatBytes(packet.RawPacketData));
-                    logger.LogInformation("{PacketVerb} packet payload bytes: {Bytes}", packetVerb, HexUtils.FormatBytes(packet.RawIMessageData));
+                    logger.Log(verboseLevel, "{PacketVerb} packet raw bytes: {Bytes}", packetVerb, HexUtils.FormatBytes(packet.RawPacketData));
+                    logger.Log(verboseLevel, "{PacketVerb} packet payload bytes: {Bytes}", packetVerb, HexUtils.FormatBytes(packet.RawIMessageData));
                 }
             }
 
-            logger.LogInformation(
+            if (!anyTargeted && !debugEnabled)
+                return;
+
+            LogLevel mainVerboseLevel = anyTargeted ? LogLevel.Information : LogLevel.Debug;
+            logger.Log(
+                mainVerboseLevel,
                 "{MainMessageVerb} {SendMode} main message seq {SequenceId} with {PacketCount} packet(s), isEncrypted {IsEncrypted}, encryptedByte {EncryptedByte}, total bytes {TotalBytes}",
                 mainMessageVerb,
                 sendMode,
@@ -65,10 +78,11 @@ namespace Griffin.Common.Utils
                 rawMainMessage.Length
             );
             if (packets.Any(IsAuthenticationPacket))
-                logger.LogInformation("{MainMessageVerb} main message bytes redacted (contains authentication packet)", mainMessageVerb);
+                logger.Log(mainVerboseLevel, "{MainMessageVerb} main message bytes redacted (contains authentication packet)", mainMessageVerb);
             else
-                logger.LogInformation("{MainMessageVerb} main message bytes: {Bytes}", mainMessageVerb, HexUtils.FormatBytes(rawMainMessage));
-            logger.LogInformation(
+                logger.Log(mainVerboseLevel, "{MainMessageVerb} main message bytes: {Bytes}", mainMessageVerb, HexUtils.FormatBytes(rawMainMessage));
+            logger.Log(
+                mainVerboseLevel,
                 "{MainMessageVerb} IMessage(s):{NewLine}{Messages}",
                 mainMessageVerb,
                 Environment.NewLine,
