@@ -13,6 +13,7 @@ using Griffin.Database.Repositories;
 using Griffin.GameServer.Extensions;
 using Griffin.GameServer.Handlers;
 using Griffin.GameServer.Services;
+using Griffin.GameServer.Services.Darkov;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
@@ -1307,7 +1308,513 @@ public static class GmAdminExtensions
             });
         });
 
+        // ---- Darkov (危区探遗) GM administration endpoints ---------------------------------------------------------------------------------------
+
+        api.MapGet("/darkov/catalog", (ITableService tables) =>
+        {
+            Dictionary<long, string> cnTexts = tables.GetTable<LangPackageTableCnData>()
+                .GroupBy(r => r.Id).ToDictionary(g => g.Key, g => g.First().Content);
+            Dictionary<uint, ItemData> itemById = tables.GetTable<ItemData>()
+                .Where(r => r.Id != 0).GroupBy(r => r.Id).ToDictionary(g => g.Key, g => g.First());
+
+            var items = RawTables.Rows("EsItemData")
+                .Where(r => r.U(1) != 0)
+                .Select(r =>
+                {
+                    uint id = (uint)r.U(1);
+                    itemById.TryGetValue(id, out ItemData? itemData);
+                    string name = itemData?.Name is { Id: > 0 } n ? cnTexts.GetValueOrDefault(n.Id, string.Empty) : string.Empty;
+                    uint itemType = (uint)Math.Max(0, itemData?.Type ?? 0);
+                    uint rank = (uint)Math.Max(1, itemData?.Rank ?? 1);
+                    uint stackMax = (uint)Math.Max(1, r.U(5));
+                    uint durMax = (uint)r.U(13);
+                    bool isCurrency = id / 10000 == 304;
+                    bool isAttachment = id / 1000000 == 306;
+                    return new
+                    {
+                        id,
+                        name = string.IsNullOrWhiteSpace(name) ? $"EsItem #{id}" : name,
+                        itemType,
+                        rank,
+                        stackMax,
+                        durMax,
+                        isCurrency,
+                        isAttachment,
+                    };
+                })
+                .OrderBy(x => x.itemType)
+                .ThenByDescending(x => x.rank)
+                .ThenBy(x => x.id)
+                .ToArray();
+
+            return Results.Ok(new { items });
+        });
+
+        api.MapGet("/accounts/{uid}/darkov", async (uint uid, GriffinDbContext db, IAccountStateService accountState, ConnectionManager connections) =>
+        {
+            if (!await db.Accounts.AnyAsync(a => a.Uid == uid))
+                return Results.NotFound(new { error = "No existe esa cuenta." });
+
+            DarkovProfile profile;
+            lock (AccountLock.For(uid))
+                profile = DarkovProfiles.Clone(DarkovProfiles.Load(accountState, uid));
+
+            static object[] SerializeSlots(List<DItem?> list) => list
+                .Select((it, idx) => it is null ? null : (object)new
+                {
+                    slot = idx,
+                    uid = it.Uid.ToString(CultureInfo.InvariantCulture),
+                    cfg = it.Cfg,
+                    count = it.Count,
+                    durCur = it.DurCur,
+                    durMax = it.DurMax,
+                    isModDur = it.IsModDur,
+                })
+                .Where(x => x is not null)
+                .ToArray()!;
+
+            uint[] standardCurrencies = [3041006, 3041001, 3041002, 3041003, 3041004, 3041005];
+            var allCurrencyIds = standardCurrencies.Concat(profile.Ammo.Keys.OrderBy(k => k)).Distinct().ToArray();
+            var currencies = allCurrencyIds.Select(cid => new { id = cid, count = profile.Ammo.GetValueOrDefault(cid) }).ToArray();
+            bool online = connections.Connections.Any(c => c.Account?.Uid == uid);
+            bool inRaid = DarkovRooms.Active.TryGetValue(uid, out DarkovRoom? activeRoom) && !activeRoom.Finished;
+
+            return Results.Ok(new
+            {
+                uid,
+                online,
+                inRaid,
+                level = profile.AccountLevel(),
+                exp = profile.Exp,
+                worldLevel = profile.WorldLevel,
+                stashSlots = profile.EffectiveStashSlots(),
+                baseStashSlots = profile.StashSlots,
+                bagSlots = profile.EffectiveBagSlots(),
+                extraBagSlots = profile.ExtraBagSlots,
+                safeBoxSlots = profile.SafeBoxSlots,
+                attachmentSlots = DarkovProfile.AttachmentStorageSlots,
+                currencies,
+                stash = SerializeSlots(profile.Stash),
+                bag = SerializeSlots(profile.Bag),
+                safeBox = SerializeSlots(profile.SafeBox),
+                attachmentStorage = SerializeSlots(profile.AttachmentStorage),
+                equip = SerializeSlots(profile.Equip),
+            });
+        });
+
+        api.MapPost("/accounts/{uid}/darkov/items", async (uint uid, DarkovGrantItemRequest request,
+            GriffinDbContext db, IAccountStateService accountState, ConnectionManager connections, ILoggerFactory loggerFactory) =>
+        {
+            if (!await db.Accounts.AnyAsync(a => a.Uid == uid))
+                return Results.NotFound(new { error = "No existe esa cuenta." });
+            if (request.ItemId == 0 || request.Count == 0 || request.Count > 10_000_000)
+                return Results.BadRequest(new { error = "itemId must be positive and count must be between 1 and 10,000,000." });
+
+            PbMsg? info = RawTables.ById("EsItemData").GetValueOrDefault(request.ItemId);
+            if (info is null)
+                return Results.BadRequest(new { error = "Item ID does not exist in EsItemData." });
+
+            bool isCurrency = request.ItemId / 10000 == 304;
+            bool isAttachment = request.ItemId / 1000000 == 306;
+            uint stackLimit = (uint)Math.Max(1, info.U(5));
+            uint durMax = (uint)info.U(13);
+            if (!isCurrency && (isAttachment || durMax > 0 || stackLimit <= 1) && request.Count > 50)
+                return Results.BadRequest(new { error = "Non-stackable / durability items are capped at 50 per operation." });
+
+            string target = (request.Target ?? "auto").Trim().ToLowerInvariant();
+            var changedSlots = new List<PbW>();
+            var changedMoney = new HashSet<uint>();
+            bool capChanged = false;
+            uint addedCount = 0;
+            DarkovProfile savedProfile;
+
+            lock (AccountLock.For(uid))
+            {
+                DarkovProfile profile = DarkovProfiles.Load(accountState, uid);
+                if (isCurrency)
+                {
+                    profile.Ammo[request.ItemId] = (uint)Math.Min(uint.MaxValue, (ulong)profile.Ammo.GetValueOrDefault(request.ItemId) + request.Count);
+                    profile.RecordGallery(request.ItemId);
+                    changedMoney.Add(request.ItemId);
+                    addedCount = request.Count;
+                }
+                else if (request.ItemId == 3141001)
+                {
+                    profile.Exp += request.Count;
+                    addedCount = request.Count;
+                }
+                else if (request.ItemId == 3221001)
+                {
+                    profile.WeekQuestPoints += request.Count;
+                    addedCount = request.Count;
+                }
+                else if (request.ItemId == 33800001)
+                {
+                    profile.ExtraBagSlots = Math.Min(40, profile.ExtraBagSlots + (int)request.Count);
+                    profile.Normalize();
+                    capChanged = true;
+                    addedCount = request.Count;
+                }
+                else if (request.ItemId == 33800002)
+                {
+                    profile.StashSlots = Math.Min(350, profile.StashSlots + (int)request.Count);
+                    profile.Normalize();
+                    capChanged = true;
+                    addedCount = request.Count;
+                }
+                else if (request.ItemId == 33800003)
+                {
+                    profile.SafeBoxSlots = Math.Min(9, profile.SafeBoxSlots + (int)request.Count);
+                    profile.Normalize();
+                    capChanged = true;
+                    addedCount = request.Count;
+                }
+                else
+                {
+                    (uint Type, List<DItem?> List)[] destinations = target switch
+                    {
+                        "bag" => [(0u, profile.Bag)],
+                        "safebox" => [(1u, profile.SafeBox)],
+                        "stash" => [(3u, profile.Stash)],
+                        "attachments" => [(11u, profile.AttachmentStorage)],
+                        _ when isAttachment => [(11u, profile.AttachmentStorage), (3u, profile.Stash)],
+                        _ => [(3u, profile.Stash), (0u, profile.Bag)],
+                    };
+                    addedCount = GrantIntoDarkovContainers(profile, request.ItemId, request.Count, stackLimit, durMax, isAttachment, destinations, changedSlots);
+                    if (addedCount == 0)
+                        return Results.BadRequest(new { error = "Target Darkov container has no free space." });
+                }
+
+                DarkovProfiles.Save(accountState, uid, profile);
+                savedProfile = DarkovProfiles.Clone(profile);
+            }
+
+            PushDarkovLiveUpdate(connections, accountState, uid, savedProfile, changedSlots, changedMoney, fullSync: capChanged || request.ItemId is 3141001 or 3221001, loggerFactory);
+            await AuditAsync(app, uid, "darkov.item_grant", new { request.ItemId, requested = request.Count, added = addedCount, target });
+            return Results.Ok(new
+            {
+                uid,
+                itemId = request.ItemId,
+                countAdded = addedCount,
+                target,
+                online = connections.Connections.Any(c => c.Account?.Uid == uid),
+            });
+        });
+
+        api.MapPost("/accounts/{uid}/darkov/items/update", async (uint uid, DarkovUpdateItemRequest request,
+            GriffinDbContext db, IAccountStateService accountState, ConnectionManager connections, ILoggerFactory loggerFactory) =>
+        {
+            if (!await db.Accounts.AnyAsync(a => a.Uid == uid))
+                return Results.NotFound(new { error = "No existe esa cuenta." });
+
+            var changedSlots = new List<PbW>();
+            DarkovProfile savedProfile;
+            lock (AccountLock.For(uid))
+            {
+                DarkovProfile profile = DarkovProfiles.Load(accountState, uid);
+                if (!TryResolveDarkovContainer(profile, request.Container, out uint ctype, out List<DItem?>? list) || list is null)
+                    return Results.BadRequest(new { error = "Invalid Darkov container." });
+                if (request.Slot < 0 || request.Slot >= list.Count || list[request.Slot] is not { } item)
+                    return Results.NotFound(new { error = "No item found in that slot." });
+
+                if (request.Count is uint newCount)
+                {
+                    if (newCount == 0)
+                    {
+                        list[request.Slot] = null;
+                    }
+                    else
+                    {
+                        uint lim = (uint)Math.Max(1, RawTables.ById("EsItemData").GetValueOrDefault(item.Cfg)?.U(5) ?? 999);
+                        item.Count = Math.Min(newCount, Math.Max(lim, 9999u));
+                    }
+                }
+                if (request.Repair == true && list[request.Slot] is { DurMax: > 0 } rep)
+                    rep.DurCur = rep.DurMax;
+
+                changedSlots.Add(DarkovHub.Slot(ctype, request.Slot, list[request.Slot]));
+                DarkovProfiles.Save(accountState, uid, profile);
+                savedProfile = DarkovProfiles.Clone(profile);
+            }
+
+            PushDarkovLiveUpdate(connections, accountState, uid, savedProfile, changedSlots, [], fullSync: false, loggerFactory);
+            await AuditAsync(app, uid, "darkov.item_update", new { request.Container, request.Slot, request.Count, request.Repair });
+            return Results.Ok(new { uid, request.Container, request.Slot, updated = true });
+        });
+
+        api.MapPost("/accounts/{uid}/darkov/items/remove", async (uint uid, DarkovRemoveItemRequest request,
+            GriffinDbContext db, IAccountStateService accountState, ConnectionManager connections, ILoggerFactory loggerFactory) =>
+        {
+            if (!await db.Accounts.AnyAsync(a => a.Uid == uid))
+                return Results.NotFound(new { error = "No existe esa cuenta." });
+
+            var changedSlots = new List<PbW>();
+            int removedSlots = 0;
+            DarkovProfile savedProfile;
+            lock (AccountLock.For(uid))
+            {
+                DarkovProfile profile = DarkovProfiles.Load(accountState, uid);
+                if (!TryResolveDarkovContainer(profile, request.Container, out uint ctype, out List<DItem?>? list) || list is null)
+                    return Results.BadRequest(new { error = "Invalid Darkov container." });
+
+                if (request.Slot < 0)
+                {
+                    if (request.ConfirmUid != uid)
+                        return Results.BadRequest(new { error = "confirmUid must match target UID to clear an entire container." });
+                    for (int i = 0; i < list.Count; i++)
+                    {
+                        if (list[i] is not null)
+                        {
+                            list[i] = null;
+                            changedSlots.Add(DarkovHub.Slot(ctype, i, null));
+                            removedSlots++;
+                        }
+                    }
+                }
+                else
+                {
+                    if (request.Slot >= list.Count || list[request.Slot] is null)
+                        return Results.NotFound(new { error = "Slot is already empty." });
+                    list[request.Slot] = null;
+                    changedSlots.Add(DarkovHub.Slot(ctype, request.Slot, null));
+                    removedSlots = 1;
+                }
+
+                DarkovProfiles.Save(accountState, uid, profile);
+                savedProfile = DarkovProfiles.Clone(profile);
+            }
+
+            PushDarkovLiveUpdate(connections, accountState, uid, savedProfile, changedSlots, [], fullSync: request.Slot < 0, loggerFactory);
+            await AuditAsync(app, uid, "darkov.item_remove", new { request.Container, request.Slot, removedSlots });
+            return Results.Ok(new { uid, request.Container, removedSlots });
+        });
+
+        api.MapPost("/accounts/{uid}/darkov/profile", async (uint uid, DarkovUpdateProfileRequest request,
+            GriffinDbContext db, IAccountStateService accountState, ConnectionManager connections, ILoggerFactory loggerFactory) =>
+        {
+            if (!await db.Accounts.AnyAsync(a => a.Uid == uid))
+                return Results.NotFound(new { error = "No existe esa cuenta." });
+
+            var changedMoney = new HashSet<uint>();
+            bool fullSync = false;
+            DarkovProfile savedProfile;
+            lock (AccountLock.For(uid))
+            {
+                DarkovProfile profile = DarkovProfiles.Load(accountState, uid);
+                if (request.WorldLevel is uint wl)
+                {
+                    profile.WorldLevel = Math.Clamp(wl, 1u, 6u);
+                    fullSync = true;
+                }
+                if (request.Exp is uint exp)
+                {
+                    profile.Exp = Math.Min(exp, 50_000_000u);
+                    profile.Level = profile.AccountLevel();
+                    fullSync = true;
+                }
+                if (request.StashSlots is int ss)
+                {
+                    profile.StashSlots = Math.Clamp(ss, DarkovProfile.BaseStashSlots, 350);
+                    fullSync = true;
+                }
+                if (request.SafeBoxSlots is int sb)
+                {
+                    profile.SafeBoxSlots = Math.Clamp(sb, 1, 9);
+                    fullSync = true;
+                }
+                if (request.ExtraBagSlots is int eb)
+                {
+                    profile.ExtraBagSlots = Math.Clamp(eb, 0, 40);
+                    fullSync = true;
+                }
+                if (request.Currencies is { Count: > 0 })
+                {
+                    foreach ((string rawCid, uint amount) in request.Currencies)
+                    {
+                        if (!uint.TryParse(rawCid, out uint cid) || cid / 10000 != 304) continue;
+                        profile.Ammo[cid] = amount;
+                        profile.RecordGallery(cid);
+                        changedMoney.Add(cid);
+                    }
+                }
+                profile.Normalize();
+                DarkovProfiles.Save(accountState, uid, profile);
+                savedProfile = DarkovProfiles.Clone(profile);
+            }
+
+            PushDarkovLiveUpdate(connections, accountState, uid, savedProfile, [], changedMoney, fullSync: fullSync, loggerFactory);
+            await AuditAsync(app, uid, "darkov.profile_update", new { request.WorldLevel, request.Exp, request.StashSlots, request.SafeBoxSlots, request.ExtraBagSlots, currencies = changedMoney.Count });
+            return Results.Ok(new
+            {
+                uid,
+                level = savedProfile.AccountLevel(),
+                exp = savedProfile.Exp,
+                worldLevel = savedProfile.WorldLevel,
+                stashSlots = savedProfile.EffectiveStashSlots(),
+                safeBoxSlots = savedProfile.SafeBoxSlots,
+                bagSlots = savedProfile.EffectiveBagSlots(),
+                online = connections.Connections.Any(c => c.Account?.Uid == uid),
+            });
+        });
+
+        api.MapPost("/accounts/{uid}/darkov/kit", async (uint uid, DarkovKitRequest request,
+            GriffinDbContext db, IAccountStateService accountState, ConnectionManager connections, ILoggerFactory loggerFactory) =>
+        {
+            if (!await db.Accounts.AnyAsync(a => a.Uid == uid))
+                return Results.NotFound(new { error = "No existe esa cuenta." });
+
+            string kit = (request.Kit ?? "starter_max").Trim().ToLowerInvariant();
+            var changedSlots = new List<PbW>();
+            var changedMoney = new HashSet<uint>();
+            int grantedStacks = 0;
+            DarkovProfile savedProfile;
+
+            lock (AccountLock.For(uid))
+            {
+                DarkovProfile profile = DarkovProfiles.Load(accountState, uid);
+                var esItems = RawTables.ById("EsItemData");
+                void AddCfg(uint cfg, uint count)
+                {
+                    if (!esItems.TryGetValue(cfg, out PbMsg? info)) return;
+                    if (cfg / 10000 == 304)
+                    {
+                        profile.Ammo[cfg] = Math.Max(profile.Ammo.GetValueOrDefault(cfg), count);
+                        profile.RecordGallery(cfg);
+                        changedMoney.Add(cfg);
+                        grantedStacks++;
+                        return;
+                    }
+                    uint lim = (uint)Math.Max(1, info.U(5));
+                    uint dur = (uint)info.U(13);
+                    bool isAtt = cfg / 1000000 == 306;
+                    var dests = isAtt
+                        ? new (uint, List<DItem?>)[] { (11u, profile.AttachmentStorage) }
+                        : new (uint, List<DItem?>)[] { (3u, profile.Stash), (0u, profile.Bag) };
+                    if (GrantIntoDarkovContainers(profile, cfg, count, lim, dur, isAtt, dests, changedSlots) > 0)
+                        grantedStacks++;
+                }
+
+                switch (kit)
+                {
+                    case "currencies":
+                        AddCfg(3041006, 1_000_000); // 新克朗
+                        AddCfg(3041001, 500_000);   // 空白密钥
+                        AddCfg(3041002, 500);       // 制造加急凭证
+                        AddCfg(3041003, 100);       // 赛季库扩容凭证
+                        AddCfg(3041004, 100);       // 遗失物回收信标
+                        AddCfg(3041005, 50_000);    // 深域交换筹码
+                        break;
+                    case "top_gear":
+                        AddCfg(3051026, 1); // 传奇防弹头盔
+                        AddCfg(3052026, 1); // 传奇防弹背心
+                        AddCfg(3053006, 1); // 传奇战术背包
+                        AddCfg(3071016, 270); // 王牌轻型穿甲弹
+                        AddCfg(3072016, 240); // 王牌中型穿甲弹
+                        AddCfg(3073016, 80);  // 王牌重型穿甲弹
+                        AddCfg(3074016, 80);  // 王牌穿甲霰弹
+                        AddCfg(3130205, 10);  // 高级医疗补充包
+                        AddCfg(3130404, 10);  // 顶级散热器
+                        AddCfg(3130601, 5);   // 负重针
+                        AddCfg(3130603, 5);   // 移速针
+                        AddCfg(3130701, 5);   // 折光匿踪剂
+                        break;
+                    default:
+                        return Results.BadRequest(new { error = "Unknown kit. Allowed: currencies, top_gear." });
+                }
+
+                DarkovProfiles.Save(accountState, uid, profile);
+                savedProfile = DarkovProfiles.Clone(profile);
+            }
+
+            PushDarkovLiveUpdate(connections, accountState, uid, savedProfile, changedSlots, changedMoney, fullSync: true, loggerFactory);
+            await AuditAsync(app, uid, "darkov.kit", new { kit, grantedStacks });
+            return Results.Ok(new { uid, kit, grantedStacks, online = connections.Connections.Any(c => c.Account?.Uid == uid) });
+        });
+
         return app;
+    }
+
+    private static bool TryResolveDarkovContainer(DarkovProfile profile, string? name, out uint containerType, out List<DItem?>? list)
+    {
+        switch ((name ?? "").Trim().ToLowerInvariant())
+        {
+            case "bag":
+                containerType = 0; list = profile.Bag; return true;
+            case "safebox":
+                containerType = 1; list = profile.SafeBox; return true;
+            case "stash":
+                containerType = 3; list = profile.Stash; return true;
+            case "equip":
+                containerType = 5; list = profile.Equip; return true;
+            case "attachments":
+                containerType = 11; list = profile.AttachmentStorage; return true;
+            default:
+                containerType = 0; list = null; return false;
+        }
+    }
+
+    private static uint GrantIntoDarkovContainers(
+        DarkovProfile profile, uint cfg, uint amount, uint stackLimit, uint durMax, bool isModDur,
+        (uint Type, List<DItem?> List)[] destinations, List<PbW> changedSlots)
+    {
+        profile.RecordGallery(cfg);
+        uint left = amount;
+        bool stackable = durMax == 0 && !isModDur && stackLimit > 1;
+        if (stackable)
+        {
+            foreach ((uint ctype, List<DItem?> list) in destinations)
+            {
+                for (int i = 0; i < list.Count && left > 0; i++)
+                {
+                    DItem? stack = list[i];
+                    if (stack is null || stack.Cfg != cfg || stack.HasDur || stack.Count >= stackLimit) continue;
+                    uint add = Math.Min(left, stackLimit - stack.Count);
+                    stack.Count += add;
+                    left -= add;
+                    changedSlots.Add(DarkovHub.Slot(ctype, i, stack));
+                }
+            }
+        }
+        foreach ((uint ctype, List<DItem?> list) in destinations)
+        {
+            for (int i = 0; i < list.Count && left > 0; i++)
+            {
+                if (list[i] is not null) continue;
+                uint add = stackable ? Math.Min(left, stackLimit) : 1u;
+                var fresh = new DItem { Uid = profile.NewUid(), Cfg = cfg, Count = add, IsModDur = isModDur };
+                if (durMax > 0)
+                    fresh.DurCur = fresh.DurMax = durMax;
+                list[i] = fresh;
+                left -= add;
+                changedSlots.Add(DarkovHub.Slot(ctype, i, fresh));
+            }
+        }
+        return amount - left;
+    }
+
+    private static void PushDarkovLiveUpdate(
+        ConnectionManager connections, IAccountStateService accountState, uint uid, DarkovProfile profile,
+        List<PbW> changedSlots, HashSet<uint> changedMoney, bool fullSync, ILoggerFactory loggerFactory)
+    {
+        Connection? live = connections.Connections.FirstOrDefault(c => c.Account?.Uid == uid);
+        if (live is null) return;
+        // Avoid colliding with an in-progress raid room snapshot; the DB change persists for when the player returns to hub.
+        if (DarkovRooms.Active.TryGetValue(uid, out DarkovRoom? activeRoom) && !activeRoom.Finished)
+            return;
+        try
+        {
+            if (changedSlots.Count > 0 || changedMoney.Count > 0)
+            {
+                byte[] delta = DarkovHub.Update(changedSlots, changedMoney.Count > 0 ? profile : null, changedMoney.Count > 0 ? changedMoney : null);
+                live.SendRawPacketsWith([(DarkovHub.ItemUpdate, delta)]);
+            }
+            if (fullSync)
+                DarkovRawHandler.SendInfo(accountState, live);
+        }
+        catch (Exception ex)
+        {
+            loggerFactory.CreateLogger("GmAdmin").LogWarning(ex, "Could not push Darkov GM update to connected account {Uid}.", uid);
+        }
     }
 
     private static bool FixedTimeEquals(string expected, string supplied)
@@ -1407,6 +1914,11 @@ public static class GmAdminExtensions
     public sealed record WeaponStatsRequest(int Level, int BreakTimes);
     public sealed record WeaponModAffixSlotRequest(uint Property, uint Value, uint CalibrationPermille = 0);
     public sealed record UpdateWeaponModRequest(List<WeaponModAffixSlotRequest>? Affixes, uint? PowerId = null);
+    public sealed record DarkovGrantItemRequest(uint ItemId, uint Count, string? Target = "auto");
+    public sealed record DarkovUpdateItemRequest(string Container, int Slot, uint? Count = null, bool? Repair = null);
+    public sealed record DarkovRemoveItemRequest(string Container, int Slot, uint? ConfirmUid = null);
+    public sealed record DarkovUpdateProfileRequest(uint? WorldLevel = null, uint? Exp = null, int? StashSlots = null, int? SafeBoxSlots = null, int? ExtraBagSlots = null, Dictionary<string, uint>? Currencies = null);
+    public sealed record DarkovKitRequest(string? Kit = "top_gear");
 }
 
 public sealed record EventOpenRequest(int Days);

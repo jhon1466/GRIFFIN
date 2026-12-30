@@ -10,6 +10,7 @@ import gmCatalogUrl from '../data/gm-catalog.json?url';
 import traitMapping from '../data/trait_mapping.json';
 import ServerPanel from './ServerPanel';
 import ApkPatcherPanel from './ApkPatcherPanel';
+import DarkovOpsPanel from './DarkovOpsPanel';
 import { Lights, SantaHat, Snow, SnowDrift, celebrate, createChristmas } from './Christmas';
 
 type TraitMeta = {
@@ -39,48 +40,149 @@ type WeaponSlotItem = { slot: number; mod: WeaponModDataItem | null };
 type AccountWeaponModsItem = { weaponInstanceId: number; weaponId: number; level: number; breakTimes: number; gunId: number; hasAttachments: boolean; slots: WeaponSlotItem[] };
 type AffixDraft = { slot: number; enabled: boolean; property: number; value: number; kind: number; calibrationPermille: number; options: WeaponModAffixOption[] };
 
-const DEVELOP_PROPERTY_NAMES: Record<number, string> = {
-  1: 'Attack (ATK)',
-  2: 'Life (HP)',
-  3: 'Defense (DEF)',
-  4: 'Defense (DEF)',
-  5: 'Attack %',
-  6: 'Defense %',
-  9: 'Crit Rate / Riot %',
-  10: 'Crit DMG / Assault %',
-  29: 'Attack Boost %',
-  30: 'Health Boost %',
-  31: 'Defense Boost %',
-  32: 'Crit Rate Boost %',
-  33: 'Defense Boost %',
+const DEVELOP_PROPERTY_NAMES: Record<Language, Record<number, string>> = {
+  en: {
+    1: 'Attack (ATK)',
+    2: 'Life (HP)',
+    3: 'Defense (DEF)',
+    4: 'Defense (DEF)',
+    5: 'Attack %',
+    6: 'Defense %',
+    9: 'Crit Rate / Riot %',
+    10: 'Crit DMG / Assault %',
+    29: 'Attack Boost %',
+    30: 'Health Boost %',
+    31: 'Defense Boost %',
+    32: 'Crit Rate Boost %',
+    33: 'Defense Boost %',
+  },
+  es: {
+    1: 'Ataque (ATK)',
+    2: 'Vida (HP)',
+    3: 'Defensa (DEF)',
+    4: 'Defensa (DEF)',
+    5: 'Ataque %',
+    6: 'Defensa %',
+    9: 'Prob. Crítico %',
+    10: 'Daño Crítico %',
+    29: 'Bono Ataque %',
+    30: 'Bono Vida %',
+    31: 'Bono Defensa %',
+    32: 'Bono Crítico %',
+    33: 'Bono Defensa %',
+  },
+  zh: {
+    1: '攻击',
+    2: '生命',
+    3: '防御',
+    4: '防御',
+    5: '攻击加成 %',
+    6: '防御加成 %',
+    9: '暴击率 %',
+    10: '暴击伤害 %',
+    29: '攻击加成 %',
+    30: '生命加成 %',
+    31: '防御加成 %',
+    32: '暴击加成 %',
+    33: '防御加成 %',
+  },
+  ja: {
+    1: '攻撃力',
+    2: 'HP',
+    3: '防御力',
+    4: '防御力',
+    5: '攻撃力 %',
+    6: '防御力 %',
+    9: '会心率 %',
+    10: '会心ダメージ %',
+    29: '攻撃力上昇 %',
+    30: 'HP上昇 %',
+    31: '防御力上昇 %',
+    32: '会心率上昇 %',
+    33: '防御力上昇 %',
+  },
 };
 
-const MOD_POWER_NAMES: Record<number, string> = {
-  17: 'Ultimate Pursuit',
-  18: 'Double Strategy',
-  19: 'Phase Strike',
-  20: 'Phase Resonance',
-  21: 'Emergency Repair',
-  22: 'Allay Support',
-  23: 'Physical Boost',
-  24: 'Burn Boost',
-  25: 'Freeze Boost',
-  26: 'Corrosion Boost',
-  27: 'Electric Boost',
-  28: 'Hydro Boost',
-  29: 'Tactical Calculus',
-  30: 'Shielded Recovery',
-  31: 'Close Assault',
-  32: 'Summon Boost',
+const MOD_POWER_NAMES: Record<Language, Record<number, string>> = {
+  en: {
+    17: 'Ultimate Pursuit',
+    18: 'Double Strategy',
+    19: 'Phase Strike',
+    20: 'Phase Resonance',
+    21: 'Emergency Repair',
+    22: 'Allay Support',
+    23: 'Physical Boost',
+    24: 'Burn Boost',
+    25: 'Freeze Boost',
+    26: 'Corrosion Boost',
+    27: 'Electric Boost',
+    28: 'Hydro Boost',
+    29: 'Tactical Calculus',
+    30: 'Shielded Recovery',
+    31: 'Close Assault',
+    32: 'Summon Boost',
+  },
+  es: {
+    17: 'Persecución definitiva',
+    18: 'Doble estrategia',
+    19: 'Golpe de fase',
+    20: 'Resonancia de fase',
+    21: 'Reparación de emergencia',
+    22: 'Soporte de mitigación',
+    23: 'Impulso físico',
+    24: 'Impulso de quemadura',
+    25: 'Impulso glacial',
+    26: 'Impulso corrosivo',
+    27: 'Impulso eléctrico',
+    28: 'Impulso hidro',
+    29: 'Cálculo táctico',
+    30: 'Recuperación con escudo',
+    31: 'Asalto cercano',
+    32: 'Impulso de invocación',
+  },
+  zh: {
+    17: '制胜追进',
+    18: '双重对策',
+    19: '异位打击',
+    20: '异位提振',
+    21: '应急修复',
+    22: '减伤支援',
+    23: '实弹增幅',
+    24: '灼热增幅',
+    25: '冰点增幅',
+    26: '强蚀增幅',
+    27: '电场增幅',
+    28: '激流增幅',
+    29: '战术演算',
+    30: '护盾守愈',
+    31: '迫近强攻',
+    32: '巅峰召唤',
+  },
+  ja: {
+    17: '制勝追進',
+    18: '二重対策',
+    19: '位相打撃',
+    20: '位相共鳴',
+    21: '応急修復',
+    22: '軽減支援',
+    23: '実弾増幅',
+    24: '燃焼増幅',
+    25: '氷結増幅',
+    26: '酸蝕増幅',
+    27: '電導増幅',
+    28: '濁流増幅',
+    29: '戦術演算',
+    30: 'シールド回復',
+    31: '近接強襲',
+    32: '召喚増幅',
+  },
 };
 
 const PERCENT_PROPERTIES = new Set([5, 6, 9, 10, 29, 30, 31, 32, 33]);
-const propertyLabel = (prop: number) => DEVELOP_PROPERTY_NAMES[prop] ?? `Stat #${prop}`;
 const isPercentProperty = (prop: number, kind?: number) => kind === 2 || PERCENT_PROPERTIES.has(prop);
 const formatAffixValue = (val: number, prop: number, kind?: number) =>
   isPercentProperty(prop, kind) ? `${(val / 10).toFixed(1)}%` : String(val);
 const effectiveAffixValue = (val: number, permille: number) => Math.ceil((val * (1000 + permille)) / 1000);
-const powerLabel = (id: number) => MOD_POWER_NAMES[id] ? `${MOD_POWER_NAMES[id]} (#${id})` : `Set Effect #${id}`;
 
 const routeDefs: { id: Tab; key: keyof typeof copy.es; icon: typeof LayoutDashboard }[] = [
   { id: 'server', key: 'navServer', icon: Server },
@@ -102,6 +204,7 @@ export default function GMApp() {
     return text;
   };
   const [tab, setTab] = createSignal<Tab>('server');
+  const [opsMode, setOpsMode] = createSignal<'normal' | 'darkov'>('normal');
   const [address, setAddress] = createSignal((typeof localStorage !== 'undefined' && localStorage.getItem('gm.address')) || 'https://127.0.0.1');
   const [token, setToken] = createSignal('');
   const [connected, setConnected] = createSignal(false);
@@ -660,14 +763,19 @@ export default function GMApp() {
     } catch (e) { notify(errorMessage(e), true); }
   }
 
+  const propertyLabel = (prop: number) => DEVELOP_PROPERTY_NAMES[language()]?.[prop] ?? DEVELOP_PROPERTY_NAMES.en[prop] ?? t('wmStatFallback', { id: prop });
+  const powerLabel = (id: number) => {
+    const label = MOD_POWER_NAMES[language()]?.[id] ?? MOD_POWER_NAMES.en[id];
+    return label ? `${label} (#${id})` : t('wmSetFallback', { id });
+  };
   const wmWeaponEntry = (weaponId: number) => localCatalog().weapons.find((w) => w.id === weaponId);
   const wmDollEntry = (gunId: number) => (gunId > 0 ? localCatalog().characters.find((c) => c.id === gunId) : undefined);
 
   const wmWeaponDisplayLabel = (w: AccountWeaponModsItem) => {
     const we = wmWeaponEntry(w.weaponId);
     const de = wmDollEntry(w.gunId);
-    const wName = we ? itemWeaponName(we, language()) : `Weapon #${w.weaponId}`;
-    const dName = de ? catalogName(de, language()) : w.gunId > 0 ? `Doll #${w.gunId}` : '';
+    const wName = we ? itemWeaponName(we, language()) : t('wmWeaponFallback', { id: w.weaponId });
+    const dName = de ? catalogName(de, language()) : w.gunId > 0 ? t('wmDollFallback', { id: w.gunId }) : '';
     const vTier = Math.min(6, Math.max(1, w.breakTimes || 1));
     const attachedCount = w.slots.filter((s) => s.mod !== null).length;
     return `${wName} (#${w.weaponInstanceId}) · Lv.${w.level} V${vTier}${dName ? ` · ${dName}` : ''} · ${attachedCount}/4`;
@@ -742,7 +850,7 @@ export default function GMApp() {
         ?? list.find((w) => w.hasAttachments)
         ?? list[0];
       selectWmWeapon(next, prevSlot);
-      if (!keepSelection) notify(`Loaded ${list.length} weapons (${list.filter((w) => w.hasAttachments).length} with attachments).`);
+      if (!keepSelection) notify(t('wmLoadedNotice', { total: list.length, attached: list.filter((w) => w.hasAttachments).length }));
     } catch (e) { notify(errorMessage(e), true); }
     finally { setWmLoading(false); }
   }
@@ -751,16 +859,16 @@ export default function GMApp() {
     const uid = Number(wmUid());
     const weapon = selectedWmWeapon();
     if (!Number.isInteger(uid) || uid <= 0) return notify(t('uidInvalid'), true);
-    if (!weapon) return notify('Select a weapon first.', true);
+    if (!weapon) return notify(t('wmSelectWeaponErr'), true);
     const level = Number(wmWeaponLevel());
     const breakTimes = Number(wmWeaponBreak());
-    if (!Number.isInteger(level) || level < 1 || level > 60) return notify('Weapon level must be between 1 and 60.', true);
-    if (!Number.isInteger(breakTimes) || breakTimes < 1 || breakTimes > 6) return notify('Refinement must be V1–V6 (1–6).', true);
+    if (!Number.isInteger(level) || level < 1 || level > 60) return notify(t('wmLevelRangeErr'), true);
+    if (!Number.isInteger(breakTimes) || breakTimes < 1 || breakTimes > 6) return notify(t('wmBreakRangeErr'), true);
     setWmSavingWeapon(true);
     try {
       await request('POST', `accounts/${uid}/weapons/${weapon.weaponInstanceId}/stats`, { level, breakTimes });
-      setLastAction(`Weapon #${weapon.weaponInstanceId} · Lv.${level} V${breakTimes}`);
-      notify(`Saved weapon Lv.${level} · V${breakTimes}.`);
+      setLastAction(`${t('wmWeaponFallback', { id: weapon.weaponInstanceId })} · Lv.${level} V${breakTimes}`);
+      notify(t('wmWeaponSaved', { level, tier: breakTimes }));
       await loadWeaponMods(true);
     } catch (e) { notify(errorMessage(e), true); }
     finally { setWmSavingWeapon(false); }
@@ -778,7 +886,7 @@ export default function GMApp() {
     const uid = Number(wmUid());
     const mod = selectedWmMod();
     if (!Number.isInteger(uid) || uid <= 0) return notify(t('uidInvalid'), true);
-    if (!mod) return notify('Select an equipped attachment slot first.', true);
+    if (!mod) return notify(t('wmSelectSlotErr'), true);
     setWmSavingMod(true);
     try {
       const affixes = wmDraftAffixes().map((a) => ({
@@ -789,8 +897,8 @@ export default function GMApp() {
       const payload: { affixes: typeof affixes; powerId?: number } = { affixes };
       if (mod.availablePowers.length > 0) payload.powerId = wmDraftPowerId();
       await request('POST', `accounts/${uid}/weapon-mods/${mod.modId}`, payload);
-      setLastAction(`Attachment #${mod.modId} updated`);
-      notify(`Saved attachment #${mod.modId}.`);
+      setLastAction(t('wmAttachmentSaved', { id: mod.modId }));
+      notify(t('wmAttachmentSaved', { id: mod.modId }));
       await loadWeaponMods(true);
     } catch (e) { notify(errorMessage(e), true); }
     finally { setWmSavingMod(false); }
@@ -857,7 +965,38 @@ export default function GMApp() {
 
           <Show when={tab() === 'accounts'}><div class="mb-5"><h2 class="section-title">{t('playerAccounts')}</h2><p class="section-subtitle">{t('accountSearchHint')}</p></div><div class="grid grid-cols-[.9fr_1.1fr] gap-4"><section class="surface-card overflow-hidden"><div class="border-b border-white/[0.06] p-4"><form class="flex gap-2" onSubmit={(e) => {e.preventDefault(); void searchAccounts();}}><div class="search-field"><Search size={15}/><input aria-label={t('searchUidEmail')} placeholder={t('emailPlaceholder')} value={accountQuery()} onInput={(e) => setAccountQuery(e.currentTarget.value)}/></div><button class="primary-button square" title={t('search')}><Search size={16}/></button></form><div class="mt-3 flex items-center justify-between text-[10px] text-ice-500"><span>{accounts().length} {t('results')}</span><button class="text-button" onClick={() => void searchAccounts()}><RefreshCw size={12}/> {t('queryRefresh')}</button></div></div><div class="max-h-[560px] overflow-auto"><Show when={accounts().length > 0} fallback={<div class="empty-state"><Search size={21}/><span>{t('searchAccountHint')}</span></div>}><For each={accounts()}>{(account) => <button class={`account-row ${account.selected ? 'selected' : ''}`} onClick={() => void openAccount(account)}><span class="avatar">{String(account.uid).slice(-2)}</span><span class="min-w-0 flex-1 text-left"><b>{account.email || t('guestAccount')}</b><small>UID {account.uid} · {account.isGuest ? t('guest') : t('account')}</small></span><span class="text-right"><i class={`status-dot ${account.selected ? 'online' : ''}`}></i><small class="block">{account.timeLastLogin ? new Date(account.timeLastLogin).toLocaleDateString(language()) : '—'}</small></span></button>}</For></Show></div></section><section class="surface-card min-h-[360px] overflow-hidden"><Show when={accountDetail()} fallback={<div class="empty-state h-full"><Users size={24}/><span>{t('selectAccount')}</span></div>}>{(detail) => { const a = () => detail().account as Record<string, unknown> | undefined; const inv = () => detail().inventory as Record<string, unknown> | undefined; const list = (key: string) => Array.isArray(inv()?.[key]) ? inv()?.[key] as unknown[] : []; return <><div class="flex items-center justify-between border-b border-white/[0.06] p-5"><div><div class="text-[10px] font-bold uppercase tracking-[.17em] text-aqua-300">{t('profile')}</div><h3 class="mt-1 text-lg font-bold">{String(a()?.email || t('guest'))}</h3><div class="mt-1 text-xs text-ice-500">UID {String(a()?.uid ?? '')}</div></div><div class="flex items-center gap-3"><span class={`tiny-chip ${detail().online ? '' : 'muted-chip'}`}><i class={`status-dot ${detail().online ? 'online' : ''}`}></i>{detail().online ? t('onlineStatus') : t('offlineStatus')}</span><button class="text-button" disabled={!connected() || busy() || !a()?.email} onClick={() => void resetSelectedPassword()} title={t('resetPassword')}><KeyRound size={14}/>{t('resetPassword')}</button><button class="danger-button account-delete-button" disabled={!connected() || busy() || detail().online === true} onClick={() => void deleteSelectedAccount()} title={detail().online === true ? t('deleteAccountOffline') : t('deleteAccount') }><Trash2 size={14}/>{t('deleteAccount')}</button></div></div><Show when={detail().online}><div class="border-b border-white/[0.06] px-5 py-2 text-[11px] text-ice-500">{t('deleteAccountOffline')}</div></Show>{(() => { const c = detail().commander as { fresh?: boolean; level?: number; exp?: number } | undefined; return <div class="flex items-center gap-3 border-b border-white/[0.06] px-5 py-3"><div class="min-w-0 flex-1"><div class="text-[10px] font-bold uppercase tracking-widest text-ice-500">{t('commanderLevel')}</div><div class="mt-1 text-[13px] font-semibold">{t('levelShort')} {c?.level ?? '—'} <span class="text-[11px] font-normal text-ice-500">· {c?.fresh ? t('modeFresh') : t('modeVeteran')}{c?.fresh ? ` · EXP ${c?.exp ?? 0}` : ''}</span></div><Show when={!c?.fresh}><div class="mt-1 text-[11px] text-ice-500">{t('commanderVeteranHint')}</div></Show></div><input class="input-field w-20" type="number" min="1" max="60" value={commanderLevel()} disabled={!c?.fresh} onInput={(e) => setCommanderLevel(e.currentTarget.value)}/><button class="primary-button" disabled={!connected() || busy() || !c?.fresh} onClick={() => void applyCommanderLevel()}>{t('commanderLevelApply')}</button></div>; })()}<div class="grid grid-cols-3 gap-2 border-b border-white/[0.06] p-4">{[[t('characters'), list('guns').length], [t('weapons'), list('weapons').length], [t('objects'), list('items').length], [t('costumes'), list('costumes').length], [t('modules'), list('weaponMods').length], [t('backgrounds'), list('backgrounds').length]].map(([label, value]) => <div class="metric-tile"><span>{label}</span><b>{value}</b></div>)}</div><div class="p-4"><div class="mb-2 text-[10px] font-bold uppercase tracking-widest text-ice-500">{t('characterState')}</div><div class="mb-2 flex gap-2"><select class="input-field w-20" value={bondLevel()} onChange={(e) => setBondLevel(e.currentTarget.value)}><For each={[1,2,3,4,5,6,7,8,9]}>{(n) => <option value={n} selected={n === 8}>{n}</option>}</For></select><button class="primary-button" disabled={!connected() || busy()} onClick={() => void raiseBond()}>{t('bondRaiseAll')}</button></div><AccountInventory t={t} language={language()} catalog={localCatalog()} uid={Number(a()?.uid)} guns={list('guns') as OwnedGun[]} weapons={list('weapons') as OwnedWeapon[]} items={list('items') as OwnedItem[]} costumes={list('costumes') as number[]} disabled={!connected() || busy()} raiseBond={(id) => void raiseBond(id)} remove={(id) => void removeCharacter(id)} setLevel={(id, level) => void setGunLevelOf(id, level)} giveCostumes={giveCostumesOf}/></div></>; }}</Show></section></div></Show>
 
-          <Show when={tab() === 'operations'}><div class="mb-5"><h2 class="section-title">{t('operationsTitle')}</h2><p class="section-subtitle">{t('operationsHint')}</p></div><div class="grid grid-cols-2 gap-4">
+          <Show when={tab() === 'operations'}>
+            <div class="mb-5 flex flex-wrap items-end justify-between gap-4">
+              <div><h2 class="section-title">{t('operationsTitle')}</h2><p class="section-subtitle">{t('operationsHint')}</p></div>
+              <div class="inline-flex rounded-xl border border-white/[0.1] bg-[#141719] p-1">
+                <button
+                  type="button"
+                  class={`rounded-lg px-4 py-2 text-[12px] font-bold transition ${opsMode() === 'normal' ? 'bg-gradient-to-br from-[#ff9a55] to-[#e96922] text-[#191714] shadow-[0_4px_14px_#f2762b33]' : 'text-ice-300 hover:text-white'}`}
+                  onClick={() => setOpsMode('normal')}
+                >
+                  {t('opsModeNormal')}
+                </button>
+                <button
+                  type="button"
+                  class={`rounded-lg px-4 py-2 text-[12px] font-bold transition ${opsMode() === 'darkov' ? 'bg-gradient-to-br from-[#ff9a55] to-[#e96922] text-[#191714] shadow-[0_4px_14px_#f2762b33]' : 'text-ice-300 hover:text-white'}`}
+                  onClick={() => setOpsMode('darkov')}
+                >
+                  {t('opsModeDarkov')}
+                </button>
+              </div>
+            </div>
+            <Show when={opsMode() === 'normal'} fallback={
+              <DarkovOpsPanel
+                language={language()}
+                connected={connected()}
+                busy={busy()}
+                initialUid={itemUid() || String((accountDetail()?.account as Record<string, unknown> | undefined)?.uid ?? '')}
+                request={request}
+                notify={notify}
+                setLastAction={setLastAction}
+              />
+            }>
+            <div class="grid grid-cols-2 gap-4">
             <form class="surface-card operation-card" onSubmit={grantItem}><OperationHeading icon={Gift} title={t('grantObject')} subtitle={t('objectHint')} number="01" tone="aqua"/><Field label={t('accountUid')}><input class="input-field" inputmode="numeric" placeholder="100001" value={itemUid()} onInput={(e) => setItemUid(e.currentTarget.value)}/></Field><Field label={t('searchItem')}><CatalogPicker language={language()} nameMode="item-weapon" id="items" total={localCatalog().items.length} entries={filteredItems()} selectedId={Number(itemId())} query={itemSearch()} placeholder={t('itemSearchPlaceholder')} empty={t('noMatches')} resultsLabel={t('catalogResults')} onQuery={(value) => { setItemSearch(value); setItemId(''); }} choose={(entry) => { setItemId(String(entry.id)); setItemSearch(itemWeaponName(entry, language())); }} /></Field><div class="selection-summary"><Show when={selectedItem()}>{(entry) => <><Show when={entry().image}><img src={entry().image} alt=""/></Show><span>{itemWeaponName(entry(), language())} <small>#{entry().id}</small></span></>}</Show><Show when={!selectedItem()}><span>{t('chooseItem')}</span></Show></div><Field label={t('quantity')}><input class="input-field" type="number" min="1" max="1000000" value={itemCount()} onInput={(e) => setItemCount(e.currentTarget.value)}/></Field><button class="primary-button mt-2 w-full" disabled={!connected() || busy() || !selectedItem()}><Plus size={15}/>{t('grantToAccount')}</button></form>
 
             <form class="surface-card operation-card" onSubmit={grantGun}><OperationHeading icon={Users} title={t('grantCharacter')} subtitle={t('characterHint')} number="02" tone="violet"/><Field label={t('accountUid')}><input class="input-field" inputmode="numeric" placeholder="100001" value={gunUid()} onInput={(e) => setGunUid(e.currentTarget.value)}/></Field><Field label={t('searchCharacter')}><CatalogPicker language={language()} id="characters" entries={filteredCharacters()} selectedId={Number(gunId())} query={gunSearch()} placeholder={t('characterSearchPlaceholder')} empty={t('noMatches')} resultsLabel={t('catalogResults')} onQuery={(value) => { setGunSearch(value); setGunId(''); setChosenCostumes([]); }} choose={(entry) => { setGunId(String(entry.id)); setGunSearch(catalogName(entry, language())); setChosenCostumes([]); }} /></Field><div class="selection-summary"><Show when={selectedCharacter()}>{(entry) => <><img src={entry().image || undefined} alt=""/><span>{t('selectedCharacter')}: {catalogName(entry(), language())} <small>#{entry().id}</small></span></>}</Show><Show when={!selectedCharacter()}><span>{t('chooseCharacter')}</span></Show></div><div class="grid grid-cols-2 gap-3"><Field label={t('level')}><input class="input-field" type="number" min="1" max="60" value={gunLevel()} onInput={(e) => setGunLevel(e.currentTarget.value)}/></Field><Field label={t('segment')}><input class="input-field" type="number" min="0" max="6" value={gunSegment()} onInput={(e) => setGunSegment(e.currentTarget.value)}/></Field></div><Show when={selectedCharacter()}><SkinGallery title={t('skinsHeading')} selectedLabel={t('skinsSelected')} allLabel={t('selectAll')} noneLabel={t('clearSelection')} empty={t('noSkinsFor')} language={language()} entries={costumesOfSelected()} chosen={chosenCostumes()} toggle={(id) => toggleIn(chosenCostumes, setChosenCostumes, id)} setAll={(ids) => setChosenCostumes(ids)} nameMode="character"/></Show><button class="primary-button mt-2 w-full" disabled={!connected() || busy() || !selectedCharacter()}><Zap size={15}/>{chosenCostumes().length ? t('applyWithSkins') : t('applyCharacter')}</button></form>
@@ -978,22 +1117,22 @@ export default function GMApp() {
             </form>
 
             <form class="surface-card operation-card" onSubmit={(e) => { e.preventDefault(); void loadWeaponMods(false); }}>
-              <OperationHeading icon={Wrench} title="Weapon & attachments editor" subtitle="Edit weapon level, refinement (V1–V6), attachment affixes, calibration & set effect" number="06" tone="amber"/>
+              <OperationHeading icon={Wrench} title={t('wmTitle')} subtitle={t('wmSubtitle')} number="06" tone="amber"/>
               <div class="flex items-end gap-2">
                 <div class="min-w-0 flex-1">
                   <Field label={t('accountUid')}><input class="input-field" inputmode="numeric" placeholder="100001" value={wmUid()} onInput={(e) => setWmUid(e.currentTarget.value)}/></Field>
                 </div>
-                <button type="submit" class="primary-button mb-3 shrink-0" disabled={!connected() || busy() || wmLoading()}>{wmLoading() ? <LoaderCircle class="animate-spin" size={14}/> : <RefreshCw size={14}/>} Load attachments</button>
+                <button type="submit" class="primary-button mb-3 shrink-0" disabled={!connected() || busy() || wmLoading()}>{wmLoading() ? <LoaderCircle class="animate-spin" size={14}/> : <RefreshCw size={14}/>} {t('wmLoadBtn')}</button>
               </div>
 
-              <Field label="Search weapon / doll">
+              <Field label={t('wmSearchLabel')}>
                 <div class="search-field">
                   <Search size={14}/>
-                  <input placeholder="Weapon name, Doll name, or ID…" value={wmSearch()} onInput={(e) => setWmSearch(e.currentTarget.value)} disabled={wmWeapons().length === 0}/>
+                  <input placeholder={t('wmSearchPlaceholder')} value={wmSearch()} onInput={(e) => setWmSearch(e.currentTarget.value)} disabled={wmWeapons().length === 0}/>
                 </div>
               </Field>
 
-              <Field label={`Account weapons (${filteredWmWeapons().length}/${wmWeapons().length})`}>
+              <Field label={t('wmAccountWeapons', { shown: filteredWmWeapons().length, total: wmWeapons().length })}>
                 <select
                   class="input-field w-full"
                   value={wmSelectedWeaponId()}
@@ -1003,7 +1142,7 @@ export default function GMApp() {
                     selectWmWeapon(wmWeapons().find((w) => w.weaponInstanceId === id));
                   }}
                 >
-                  <option value="0">{wmWeapons().length > 0 ? 'Select a weapon…' : 'Load an account first'}</option>
+                  <option value="0">{wmWeapons().length > 0 ? t('wmSelectWeapon') : t('wmLoadAccountFirst')}</option>
                   <For each={filteredWmWeapons()}>{(w) => (
                     <option value={w.weaponInstanceId} selected={w.weaponInstanceId === wmSelectedWeaponId()}>{wmWeaponDisplayLabel(w)}</option>
                   )}</For>
@@ -1014,16 +1153,16 @@ export default function GMApp() {
                 <>
                   <div class="mt-2 rounded-lg border border-white/[0.08] bg-[#141719] p-3">
                     <div class="mb-2 flex items-center justify-between">
-                      <span class="text-[11px] font-bold uppercase tracking-wider text-amber-300">Weapon Stats</span>
-                      <span class="text-[10px] text-ice-500">Instance #{weapon().weaponInstanceId} · ID #{weapon().weaponId}</span>
+                      <span class="text-[11px] font-bold uppercase tracking-wider text-amber-300">{t('wmWeaponStats')}</span>
+                      <span class="text-[10px] text-ice-500">{t('wmInstanceMeta', { inst: weapon().weaponInstanceId, id: weapon().weaponId })}</span>
                     </div>
                     <div class="grid grid-cols-[1fr_1fr_auto] items-end gap-2">
                       <label class="field-label !mb-0">
-                        Weapon Level (1–60)
+                        {t('wmWeaponLevel')}
                         <input class="input-field" type="number" min="1" max="60" value={wmWeaponLevel()} onInput={(e) => setWmWeaponLevel(e.currentTarget.value)}/>
                       </label>
                       <label class="field-label !mb-0">
-                        Refinement / Imprint
+                        {t('wmRefinement')}
                         <select class="input-field" value={wmWeaponBreak()} onChange={(e) => setWmWeaponBreak(e.currentTarget.value)}>
                           <option value="1" selected={wmWeaponBreak() === '1'}>V1 (1)</option>
                           <option value="2" selected={wmWeaponBreak() === '2'}>V2 (2)</option>
@@ -1034,14 +1173,14 @@ export default function GMApp() {
                         </select>
                       </label>
                       <button type="button" class="primary-button h-[39px]" disabled={!connected() || busy() || wmSavingWeapon()} onClick={() => void saveWeaponStats()}>
-                        {wmSavingWeapon() ? <LoaderCircle class="animate-spin" size={14}/> : <Check size={14}/>} Save Weapon
+                        {wmSavingWeapon() ? <LoaderCircle class="animate-spin" size={14}/> : <Check size={14}/>} {t('wmSaveWeapon')}
                       </button>
                     </div>
                   </div>
 
                   <div class="mt-3">
                     <div class="mb-2 flex items-center justify-between">
-                      <span class="text-[10px] font-bold uppercase tracking-wider text-ice-500">Attachment Slots</span>
+                      <span class="text-[10px] font-bold uppercase tracking-wider text-ice-500">{t('wmAttachmentSlots')}</span>
                       <Show when={selectedWmMod()}>{(mod) => (
                         <span class="text-[10px] text-ice-500">Mod #{mod().modId} · Stc #{mod().weaponModId}{mod().rank ? ` · ★${mod().rank}` : ''}</span>
                       )}</Show>
@@ -1055,22 +1194,22 @@ export default function GMApp() {
                             class={`flex flex-col items-center justify-center rounded-lg border px-2 py-2 text-center transition ${isActive() ? 'border-aqua-400 bg-aqua-400/15 text-white' : slotItem.mod ? 'border-white/10 bg-[#141719] text-ice-300 hover:border-aqua-300/40' : 'border-white/[0.06] bg-[#121517] text-ice-500'}`}
                             onClick={() => selectWmSlot(slotItem.slot)}
                           >
-                            <span class="text-[11px] font-bold">Slot {slotItem.slot}</span>
-                            <span class="mt-0.5 text-[9px] opacity-80">{slotItem.mod ? `#${slotItem.mod.weaponModId}` : 'Empty'}</span>
+                            <span class="text-[11px] font-bold">{t('wmSlotLabel', { n: slotItem.slot })}</span>
+                            <span class="mt-0.5 text-[9px] opacity-80">{slotItem.mod ? `#${slotItem.mod.weaponModId}` : t('wmEmpty')}</span>
                           </button>
                         );
                       }}</For>
                     </div>
                   </div>
 
-                  <Show when={selectedWmMod()} fallback={<div class="empty-log mt-3 min-h-[90px]"><span>No attachment equipped in Slot {wmSelectedSlot()}.</span></div>}>{(mod) => (
+                  <Show when={selectedWmMod()} fallback={<div class="empty-log mt-3 min-h-[90px]"><span>{t('wmNoAttachment', { n: wmSelectedSlot() })}</span></div>}>{(mod) => (
                     <div class="mt-3 rounded-lg border border-white/[0.08] bg-[#141719] p-3">
                       <div class="mb-2.5 flex items-center justify-between gap-2">
-                        <span class="text-[11px] font-bold uppercase tracking-wider text-aqua-300">Affixes & Calibration</span>
+                        <span class="text-[11px] font-bold uppercase tracking-wider text-aqua-300">{t('wmAffixesTitle')}</span>
                         <div class="flex items-center gap-1.5">
                           <button type="button" class="quiet-button !min-h-[26px] !px-2 !text-[10px]" onClick={() => setAllCalibration(0)}>0%</button>
                           <button type="button" class="quiet-button !min-h-[26px] !px-2 !text-[10px]" onClick={() => setAllCalibration(1000)}>100%</button>
-                          <button type="button" class="quiet-button !min-h-[26px] !px-2 !text-[10px]" onClick={() => setAllCalibration(2000)}>All 200%</button>
+                          <button type="button" class="quiet-button !min-h-[26px] !px-2 !text-[10px]" onClick={() => setAllCalibration(2000)}>{t('wmAll200')}</button>
                         </div>
                       </div>
 
@@ -1098,7 +1237,7 @@ export default function GMApp() {
                                       updateDraftAffix(idx(), { property: nextProp, value: nextVal, kind: opt?.kind ?? 1 });
                                     }}
                                   >
-                                    <option value="0" selected={affix.property === 0}>— Empty —</option>
+                                    <option value="0" selected={affix.property === 0}>{t('wmEmptyOption')}</option>
                                     <For each={affix.options}>{(opt) => (
                                       <option value={opt.property} selected={opt.property === affix.property}>{propertyLabel(opt.property)}</option>
                                     )}</For>
@@ -1142,7 +1281,7 @@ export default function GMApp() {
 
                       <Show when={mod().availablePowers.length > 0}>
                         <div class="mt-3">
-                          <Field label="Set Effect (3-Piece Bonus)">
+                          <Field label={t('wmSetEffect')}>
                             <select
                               class="input-field w-full"
                               value={wmDraftPowerId()}
@@ -1157,14 +1296,14 @@ export default function GMApp() {
                       </Show>
 
                       <button type="button" class="primary-button mt-2 w-full" disabled={!connected() || busy() || wmSavingMod()} onClick={() => void saveSelectedMod()}>
-                        {wmSavingMod() ? <LoaderCircle class="animate-spin" size={14}/> : <Zap size={14}/>} Save Attachment
+                        {wmSavingMod() ? <LoaderCircle class="animate-spin" size={14}/> : <Zap size={14}/>} {t('wmSaveAttachment')}
                       </button>
                     </div>
                   )}</Show>
                 </>
               )}</Show>
             </form>
-          </div><Show when={notice()}>{(n) => <div class={`result-banner mt-4 ${n().error ? 'error-banner' : ''}`}><Check size={15}/><span>{n().text}</span></div>}</Show></Show>
+          </div></Show><Show when={notice()}>{(n) => <div class={`result-banner mt-4 ${n().error ? 'error-banner' : ''}`}><Check size={15}/><span>{n().text}</span></div>}</Show></Show>
 
           <Show when={tab() === 'events'}><div class="mb-5 flex items-end justify-between"><div><h2 class="section-title">{t('eventsTitle')}</h2><p class="section-subtitle">{t('eventsHint')}</p></div><button class="quiet-button" disabled={!connected() || busy()} onClick={() => void loadEvents()}><RefreshCw size={14}/> {t('eventsLoad')}</button></div><div class="mb-4 flex items-start gap-3 rounded-lg border border-amber-400/40 bg-amber-500/10 p-3 text-[12px] leading-relaxed text-amber-200"><CircleHelp size={16} class="mt-0.5 shrink-0"/><span><b>EXPERIMENTAL</b> · {t('eventsExperimental')}</span></div><section class="surface-card p-5"><div class="mb-4 flex items-center gap-3"><label class="search-field"><Search size={14}/><input placeholder={t('eventsSearch')} value={eventQuery()} onInput={(e) => setEventQuery(e.currentTarget.value)}/></label><label class="flex items-center gap-2 text-[12px] text-ice-300"><input type="checkbox" checked={eventOnlyOpen()} onChange={(e) => setEventOnlyOpen(e.currentTarget.checked)}/>{t('eventsOnlyOpen')}</label><label class="flex items-center gap-2 text-[12px] text-ice-300">{t('eventsDays')}<input class="input-field w-20" value={eventDays()} onInput={(e) => setEventDays(e.currentTarget.value)}/></label></div><Show when={shownEvents().length > 0} fallback={<div class="empty-log"><CalendarDays size={18}/><span>{events().length ? t('eventsNone') : t('eventsLoad')}</span></div>}><div class="max-h-[560px] overflow-y-auto"><For each={shownEvents()}>{(event) => <div class="flex items-center gap-3 border-t border-white/[0.06] py-3"><img class="size-14 shrink-0 rounded-md bg-white/[0.04] object-contain" src={`/catalog/events/${event.id}.webp`} alt="" loading="lazy" onError={(e) => { e.currentTarget.style.visibility = 'hidden'; }}/><div class="min-w-0 flex-1"><div class="text-[13px] font-semibold">{eventTitle(event)} <span class="text-ice-500">#{event.id}</span></div><Show when={eventTitle(event) !== event.name && event.name}><div class="text-[11px] text-ice-500">{event.name}</div></Show><div class="mt-1 text-[11px] text-ice-500">{t('eventsType')} {event.type} · {t('eventsOfficial')}: {day(event.officialOpen)} → {day(event.officialClose)}<Show when={event.open !== null}> · <span class="text-aqua-300">{t('eventsUntil')} {day(event.close ?? 0)}</span></Show></div></div><button class={event.open !== null ? 'quiet-button' : 'primary-button'} disabled={busy()} onClick={() => void toggleEvent(event)}>{event.open !== null ? t('eventsClose') : t('eventsOpen')}</button></div>}</For></div></Show></section></Show>
           <Show when={tab() === 'commands'}><div class="mb-5"><h2 class="section-title">{t('permittedCommands')}</h2><p class="section-subtitle">{t('commandHint')}</p></div><div class="grid grid-cols-[.8fr_1.2fr] gap-4"><section class="surface-card overflow-hidden"><div class="border-b border-white/[0.06] p-4"><h3 class="card-title">{t('commandRegistry')}</h3><p class="card-caption">{t('noShell')}</p></div><div class="max-h-[500px] overflow-auto"><Show when={commands().length} fallback={<div class="empty-state">{connected() ? t('noCommands') : t('connectLoad')}</div>}><For each={commands()}>{(cmd) => <button class="command-row" onClick={() => setCommandText(cmd.usage || cmd.name)}><span class="command-mark"><Command size={15}/></span><span class="min-w-0 flex-1 text-left"><b>{cmd.name}</b><small>{cmd.description}</small></span><ArrowRight size={14} class="text-ice-500"/></button>}</For></Show></div></section><section class="surface-card p-5"><div class="mb-4 flex items-center justify-between"><div><h3 class="card-title">{t('console')}</h3><p class="card-caption">{t('argsValidated')}</p></div><span class="tiny-chip"><TerminalSquare size={12}/> GM CONSOLE</span></div><form onSubmit={executeCommand}><div class="command-input-wrap"><span class="text-aqua-300">griffin</span><span class="text-ice-500">›</span><input value={commandText()} onInput={(e) => setCommandText(e.currentTarget.value)} placeholder={t('commandPlaceholder')}/></div><button class="primary-button mt-3" disabled={!connected() || busy()}><Command size={15}/>{t('execute')}</button></form><div class="mt-5"><div class="mb-2 text-[10px] font-bold uppercase tracking-widest text-ice-500">{t('output')}</div><pre class="command-output">{commandResult() || t('outputPlaceholder')}</pre></div></section></div></Show>

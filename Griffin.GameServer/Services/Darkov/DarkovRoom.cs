@@ -1,3 +1,4 @@
+using Griffin.Common.Utils;
 using Serilog;
 
 namespace Griffin.GameServer.Services.Darkov
@@ -20,7 +21,10 @@ namespace Griffin.GameServer.Services.Darkov
         private readonly Dictionary<uint, Dictionary<uint, long>> unitAttrs = [];
         private readonly Dictionary<uint, long> attrs = [];
         private readonly Dictionary<uint, long> equipAttrBonus = [];
+        private readonly Dictionary<uint, List<(uint AttrId, long Delta)>> activeBuffAttrDeltas = [];
         private uint activeWeightBuff;
+        private long activeWeightSpeedDelta;
+        private ulong activeWeightLevel;
         private readonly HashSet<uint> deadEnemies = [];
         private readonly List<SpawnerState> spawners = [];
         private readonly List<DHero> roomHeroes = [];
@@ -274,6 +278,10 @@ namespace Griffin.GameServer.Services.Darkov
                 .M(9, new PbW().V(1, (ulong)rng.NextInt64(1, long.MaxValue)));
             var packets = new List<(ushort, byte[])> { (MsgLoadedReply, reply.ToArray()) };
 
+            // Evaluate initial carry weight BEFORE building firstBurst so Comp(6) 5030, Comp(12) 5032, and Comp(17) 100003..100008
+            // arrive atomically on frame 0 (matching Official Capture #11 7020->3334 f=25024982).
+            UpdateWeightState(Frame, [], isInitial: true);
+
             // the first burst: the seed, then the attributes, buffs, hero, quests
             packets.Add(Update(Comp(51, new PbW().V(2, Seed))));
             var attrList = new PbW();
@@ -296,6 +304,10 @@ namespace Griffin.GameServer.Services.Darkov
                     entry.B(4, [0xF1, 0x07, 0x00, 0x00]);
                 buffs.M(13, entry.V(5, 1001));
             }
+            if (activeWeightBuff != 0)
+                buffs.M(13, new PbW().V(1, activeWeightBuff).V(2, 1).M(3, new PbW().V(2, ulong.MaxValue).V(4, Frame)).V(5, 1001));
+            if (activeWeightBonusBuff != 0)
+                buffs.M(13, new PbW().V(1, activeWeightBonusBuff).V(2, 1).M(3, new PbW().V(2, ulong.MaxValue).V(4, Frame)).V(5, 1001));
 
             var firstBurst = new List<PbW> { Comp(6, attrList), Comp(17, buffs) };
             foreach (DHero h in roomHeroes)
@@ -313,17 +325,22 @@ namespace Griffin.GameServer.Services.Darkov
             }
             packets.Add(Update(firstBurst.ToArray()));
 
-            // Evaluate initial carry weight (e.g. if player enters the raid already >= 70% or >= 100% weight)
-            var initWeightComps = new List<PbW>();
-            UpdateWeightState(Frame, initWeightComps, isInitial: true);
-            if (initWeightComps.Count > 0)
-                packets.Add(Update(Frame, initWeightComps.ToArray()));
-
             // enemies, then objects, in packets that stay under the size limit
             foreach (var group in units.Values.Where(u => u.Enemy).Chunk(40))
             {
                 var comps = new List<PbW> { Comp(8, Chunk(group.Select(u => u.WriteEnemy()), 40).First()) };
                 comps.AddRange(group.Select(u => Comp(11, UnitAttrsMessage(u.Id))));
+                foreach (DUnit u in group)
+                {
+                    // Story-dormant Boss 616909 (depot 10010239) starts with passive buff 361691701 (invincible / no HP bar)
+                    // until Quest 1220 (2-20 破局) step 122004 unlocks the Nest Heart Fortress gate (verified Capture #11).
+                    if (IsDormantStoryBoss(u))
+                    {
+                        var dormant = new PbW().V(1, 361691701).V(2, 1)
+                            .M(3, new PbW().V(2, ulong.MaxValue).V(4, created)).V(5, u.Id);
+                        comps.Add(Comp(40, new PbW().V(1, u.Id).M(13, dormant)));
+                    }
+                }
                 packets.Add(Update(comps.ToArray()));
             }
             foreach (var chunk in Chunk(units.Values.Where(u => !u.Enemy).Select(u => u.WriteIobj()), 40))
@@ -417,7 +434,9 @@ namespace Griffin.GameServer.Services.Darkov
                     {
                         uint expired = activeTimedBuffs[i].BuffId;
                         activeTimedBuffs.RemoveAt(i);
-                        packets.Add(Update(lastTickFrame, Comp(18, new PbW().Packed(1, [expired]))));
+                        var expComps = new List<PbW> { Comp(18, new PbW().Packed(1, [expired])) };
+                        RemovePlayerBuffAttrs(expired, lastTickFrame, expComps);
+                        packets.Add(Update(lastTickFrame, expComps.ToArray()));
                     }
                 }
                 for (int i = activeHots.Count - 1; i >= 0; i--)
@@ -804,10 +823,17 @@ namespace Griffin.GameServer.Services.Darkov
             uint targetId = (uint)buffEv.U(3);
             if (buffId == 0)
                 return;
+            // Weight tier buffs (100003..100008) are server-authoritative via UpdateWeightState().
+            bool isWeightBuff = buffId is >= 100003u and <= 100008u;
             if (op == 1)
             {
                 if (targetId == 1001)
-                    packets.Add(Update(frame, Comp(18, new PbW().Packed(1, [buffId]))));
+                {
+                    if (isWeightBuff) return;
+                    var evComps = new List<PbW> { Comp(18, new PbW().Packed(1, [buffId])) };
+                    RemovePlayerBuffAttrs(buffId, frame, evComps);
+                    packets.Add(Update(frame, evComps.ToArray()));
+                }
                 else
                     packets.Add(Update(frame, Comp(41, new PbW().V(1, targetId).Packed(2, [buffId]))));
             }
@@ -815,7 +841,12 @@ namespace Griffin.GameServer.Services.Darkov
             {
                 var entry = new PbW().V(1, buffId).V(2, 1).M(3, new PbW().V(2, ulong.MaxValue).V(4, frame).V(7, 1)).V(5, targetId);
                 if (targetId == 1001)
-                    packets.Add(Update(frame, Comp(17, new PbW().M(13, entry))));
+                {
+                    if (isWeightBuff) return;
+                    var evComps = new List<PbW> { Comp(17, new PbW().M(13, entry)) };
+                    ApplyPlayerBuffAttrs(buffId, frame, evComps);
+                    packets.Add(Update(frame, evComps.ToArray()));
+                }
                 else
                     packets.Add(Update(frame, Comp(40, new PbW().V(1, targetId).M(13, entry))));
             }
@@ -887,11 +918,15 @@ namespace Griffin.GameServer.Services.Darkov
             }
             else if (usedCfg == 3130610)
             {
-                // 清理指令: cleanse all active negative debuffs
+                // 清理指令: cleanse all active negative debuffs and revert their attribute deltas
                 var toRemove = activeTimedBuffs.Where(b => b.IsDebuff).Select(b => (ulong)b.BuffId).ToList();
                 activeTimedBuffs.RemoveAll(b => b.IsDebuff);
                 if (toRemove.Count > 0)
+                {
                     comps.Add(Comp(18, new PbW().Packed(1, toRemove)));
+                    foreach (ulong rid in toRemove)
+                        RemovePlayerBuffAttrs((uint)rid, frame, comps);
+                }
             }
             else if (RawTables.ById("EsRecoverData").TryGetValue(usedCfg, out PbMsg? recover))
             {
@@ -918,6 +953,7 @@ namespace Griffin.GameServer.Services.Darkov
                     }
                     comps.Add(Comp(17, new PbW().M(13, new PbW().V(1, buffId).V(2, 1)
                         .M(3, new PbW().V(2, durMs).V(4, frame).V(5, expire).V(7, 1)).V(5, 1001))));
+                    ApplyPlayerBuffAttrs(buffId, frame, comps);
                 }
                 else if (recover.U(2) == 1)
                 {
@@ -1115,6 +1151,8 @@ namespace Griffin.GameServer.Services.Darkov
             if (!units.TryGetValue(target, out DUnit? unit) || !unit.Enemy || deadEnemies.Contains(target))
                 return;
             var ua = UnitAttrs(target);
+            if (ua.GetValueOrDefault(8007u) > 0)
+                return;
             ua[1001] = Math.Max(0, ua[1001] - damage);
             foreach ((uint id, long delta) in deltas)
                 ua[id] = ua.GetValueOrDefault(id) + delta;
@@ -1203,14 +1241,41 @@ namespace Griffin.GameServer.Services.Darkov
                         }
                     }
                 }
-                // Apply unlocked GeneralTalentData bonuses
+                // Apply DarkovHeroGradeData player-level squad bonuses (e.g. Colphne 1009 Grade 4 -> 6001:+10000 LoadWeight,
+                // Vepley 1015 Grade 4 -> 5001:+10000 UnitHeatMax, Groza 1017 Grade 4 -> 3001:+10000 MaxHp), matching WriteRoomHero(grade=6).
+                var heroIds = roomHeroes.Select(h => h.HeroId).ToHashSet();
+                foreach (PbMsg gr in RawTables.Rows("DarkovHeroGradeData"))
+                {
+                    uint hid = (uint)gr.U(2);
+                    if (!heroIds.Contains(hid) || gr.U(3) > 6) continue;
+                    string f4 = gr.Str(4);
+                    if (string.IsNullOrEmpty(f4)) continue;
+                    foreach (string pair in f4.Split(',', StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        string[] kv = pair.Split(':');
+                        if (kv.Length == 2 && uint.TryParse(kv[0], out uint aid) && long.TryParse(kv[1], out long delta)
+                            && aid is 3001 or 5001 or 5002 or 5003 or 6001 or 5030)
+                        {
+                            set[aid] = set.GetValueOrDefault(aid) + delta;
+                        }
+                    }
+                }
+
+                // Apply unlocked GeneralTalentData bonuses (including duty-gated 101035 Vanguard +10% speed and 101044 Bulwark -20% equip weight)
                 if (Profile.GeneralTalents.Count > 0)
                 {
+                    var gunTbl = RawTables.ById("GunData");
+                    bool hasBulwark = roomHeroes.Any(h => gunTbl.TryGetValue(h.HeroId, out PbMsg? g) && g.U(13) == 1);
+                    bool hasVanguard = roomHeroes.Any(h => gunTbl.TryGetValue(h.HeroId, out PbMsg? g) && g.U(13) == 2);
                     var genTbl = RawTables.ById("GeneralTalentData");
                     foreach (uint tid in Profile.GeneralTalents)
                     {
                         if (tid is 101006 or 101022)
                             set[6001u] = set.GetValueOrDefault(6001u) + 5000; // 强负重I/II: +5kg
+                        if (tid == 101035 && hasVanguard)
+                            set[5030u] = set.GetValueOrDefault(5030u) + 100;  // 尖兵移速提高 +10%
+                        if (tid == 101044 && hasBulwark)
+                            set[6011u] = set.GetValueOrDefault(6011u) - 200;  // 防卫装备重量降低 -20% (sent in Comp 6 so client UI matches!)
                         if (!genTbl.TryGetValue(tid, out PbMsg? row) || string.IsNullOrEmpty(row.Str(5))) continue;
                         foreach (string pair in row.Str(5).Split(',', StringSplitOptions.RemoveEmptyEntries))
                         {
@@ -1280,30 +1345,156 @@ namespace Griffin.GameServer.Services.Darkov
                 comps.Add(Comp(6, Attrs(changed)));
         }
 
-        private long CurrentWeightGrams()
+        private static List<(uint AttrId, long Delta)> BuffPlayerAttrEffects(uint buffId)
         {
-            var items = RawTables.ById("EsItemData");
-            long total = 0;
-            foreach (DItem? it in Profile.Bag)
-                if (it is not null && it.Count > 0 && items.TryGetValue(it.Cfg, out PbMsg? r))
-                    total += (long)r.U(7) * it.Count;
-            bool lighterEquip = Preset == 0 && Profile.GeneralTalents.Contains(101044u); // 防卫-外骨骼
-            foreach (DItem? it in Profile.Equip)
-                if (it is not null && it.Count > 0 && items.TryGetValue(it.Cfg, out PbMsg? r))
-                    total += (long)r.U(7) * it.Count * (lighterEquip ? 80 : 100) / 100;
-            foreach (DHero h in roomHeroes)
-                if (h.Magazine is { Count: > 0 } mag && items.TryGetValue(mag.Cfg, out PbMsg? r))
-                    total += (long)r.U(7) * mag.Count;
-            return total;
+            var list = new List<(uint, long)>();
+            if (!RawTables.ById("DarkovBuffConfigData").TryGetValue(buffId, out PbMsg? bRow))
+                return list;
+            var attrTbl = RawTables.ById("DarkovAttrConfigData");
+            foreach (ulong effId in bRow.Nums(12))
+            {
+                if (!attrTbl.TryGetValue(effId, out PbMsg? aRow)) continue;
+                uint aid = (uint)aRow.U(2);
+                long delta = aRow.I(3);
+                if (aid == 0 || delta == 0 || aid == 5032 || aid >= 7000) continue;
+                list.Add((aid, delta));
+            }
+            return list;
+        }
+
+        /// <summary>Reads all attribute modifiers (including 8000+ state flags such as 8007 invincible / 8023 no-HP-bar) referenced by <c>DarkovBuffConfigData.f12</c>.</summary>
+        private static List<(uint AttrId, long Delta)> BuffAttrModifiers(uint buffId)
+        {
+            var list = new List<(uint, long)>();
+            if (buffId == 0 || !RawTables.ById("DarkovBuffConfigData").TryGetValue(buffId, out PbMsg? bRow))
+                return list;
+            var attrTbl = RawTables.ById("DarkovAttrConfigData");
+            foreach (ulong effId in bRow.Nums(12))
+            {
+                if (!attrTbl.TryGetValue(effId, out PbMsg? aRow)) continue;
+                uint aid = (uint)aRow.U(2);
+                long val = aRow.I(3);
+                if (aid != 0 && val != 0)
+                    list.Add((aid, val));
+            }
+            return list;
+        }
+
+        private static (long SpeedDelta, ulong WeightLevel) WeightBuffStats(uint buffId)
+        {
+            if (buffId == 0 || !RawTables.ById("DarkovBuffConfigData").TryGetValue(buffId, out PbMsg? bRow))
+                return (0L, 0UL);
+            long speed = 0;
+            ulong wLvl = 0;
+            var attrTbl = RawTables.ById("DarkovAttrConfigData");
+            foreach (ulong effId in bRow.Nums(12))
+            {
+                if (!attrTbl.TryGetValue(effId, out PbMsg? aRow)) continue;
+                uint aid = (uint)aRow.U(2);
+                long val = aRow.I(3);
+                if (aid == 5030) speed += val;
+                else if (aid == 5032 && val > 0) wLvl = (ulong)val;
+            }
+            return (speed, wLvl);
+        }
+
+        private void ApplyPlayerBuffAttrs(uint buffId, uint frame, List<PbW> comps)
+        {
+            // Revert any prior active delta for this buffId first so refreshing a stim does not double-stack.
+            RemovePlayerBuffAttrs(buffId, frame, comps);
+            var effects = BuffPlayerAttrEffects(buffId);
+            if (effects.Count == 0)
+                return;
+            activeBuffAttrDeltas[buffId] = effects;
+            var changed = new List<uint>();
+            bool weightRelevant = false;
+            foreach ((uint aid, long delta) in effects)
+            {
+                attrs[aid] = attrs.GetValueOrDefault(aid) + delta;
+                changed.Add(aid);
+                if (aid is 6001 or 6010 or 6011 or 6012 or 6013)
+                    weightRelevant = true;
+            }
+            comps.Add(Comp(6, Attrs(changed.Distinct())));
+            if (weightRelevant)
+                UpdateWeightState(frame, comps);
+        }
+
+        private void RemovePlayerBuffAttrs(uint buffId, uint frame, List<PbW> comps)
+        {
+            if (!activeBuffAttrDeltas.Remove(buffId, out var effects) || effects.Count == 0)
+                return;
+            var changed = new List<uint>();
+            bool weightRelevant = false;
+            foreach ((uint aid, long delta) in effects)
+            {
+                attrs[aid] = attrs.GetValueOrDefault(aid) - delta;
+                changed.Add(aid);
+                if (aid is 6001 or 6010 or 6011 or 6012 or 6013)
+                    weightRelevant = true;
+            }
+            comps.Add(Comp(6, Attrs(changed.Distinct())));
+            if (weightRelevant)
+                UpdateWeightState(frame, comps);
+        }
+
+        private long ItemWeightGrams(uint cfg, uint count, IReadOnlyDictionary<ulong, PbMsg> items)
+        {
+            if (cfg == 0 || count == 0 || !items.TryGetValue(cfg, out PbMsg? r))
+                return 0;
+            long baseGrams = (long)r.U(7) * count;
+            if (baseGrams <= 0)
+                return 0;
+            // Apply the exact same category weight boost ratios (6010..6013) that are synced to the client in Comp(6).
+            long ratio = (cfg / 10000u) switch
+            {
+                307 => attrs.GetValueOrDefault(6010u), // BulletWeightBoostRatio
+                305 => attrs.GetValueOrDefault(6011u), // EquipWeightBoostRatio
+                313 => attrs.GetValueOrDefault(6013u), // RecoverWeightBoostRatio
+                _ when cfg / 1000000u == 306 => attrs.GetValueOrDefault(6012u), // ModWeightBoostRatio
+                _ => 0L,
+            };
+            return ratio == 0 ? baseGrams : baseGrams * Math.Max(0L, 1000L + ratio) / 1000L;
         }
 
         /// <summary>
-        /// Evaluates <c>DarkovHeroWeightData</c> thresholds against carried weight / <c>attrs[6001]</c>, honoring <c>举重若轻</c> (2011001 -> 100005/100006)
+        /// Computes carried weight in grams matching Official Capture #11 (<c>7011->11431</c> verified to 10g precision):
+        /// Backpack + SafeBox + Equipped gear + Squad weapon magazines + Squad weapon attachments.
+        /// </summary>
+        private (long Total, long Bag, long Safe, long Equip, long Mag, long Att) CurrentWeightBreakdown()
+        {
+            var items = RawTables.ById("EsItemData");
+            long bagG = 0, safeG = 0, eqG = 0, magG = 0, attG = 0;
+            foreach (DItem? it in Profile.Bag)
+                if (it is not null && it.Count > 0)
+                    bagG += ItemWeightGrams(it.Cfg, it.Count, items);
+            foreach (DItem? it in Profile.SafeBox)
+                if (it is not null && it.Count > 0)
+                    safeG += ItemWeightGrams(it.Cfg, it.Count, items);
+            foreach (DItem? it in Profile.Equip)
+                if (it is not null && it.Count > 0)
+                    eqG += ItemWeightGrams(it.Cfg, it.Count, items);
+            foreach (DHero h in roomHeroes)
+            {
+                if (h.Magazine is { Count: > 0 } mag)
+                    magG += ItemWeightGrams(mag.Cfg, mag.Count, items);
+                foreach (DItem? att in h.Attachments)
+                    if (att is not null && att.Count > 0)
+                        attG += ItemWeightGrams(att.Cfg, att.Count, items);
+            }
+            return (bagG + safeG + eqG + magG + attG, bagG, safeG, eqG, magG, attG);
+        }
+
+        /// <summary>
+        /// Evaluates <c>DarkovHeroWeightData</c> thresholds (70% Heavy, 100% Overload) against carried weight / <c>attrs[6001]</c>,
+        /// honoring <c>举重若轻</c> (2011001 -> 100005/100006, which reduce speed penalty and keep <c>5032 WeightLevel = 0</c>)
         /// and <c>百吨王</c> (2030801 -> bonus DR buffs 100007/100008).
+        /// Invariant (verified in Capture #11 <c>7011->11431</c>): <c>attrs[5030]</c> is updated ADDITIVELY by delta so season
+        /// talent speed bonuses (+100..+250), speed stims (+150), and skill buffs are never overwritten.
         /// </summary>
         private void UpdateWeightState(uint frame, List<PbW> comps, bool isInitial = false)
         {
-            long totalGrams = CurrentWeightGrams();
+            var (totalGrams, bagG, safeG, eqG, magG, attG) = CurrentWeightBreakdown();
             long maxWeight = Math.Max(1L, attrs.GetValueOrDefault(6001u, 30000L));
             int tier = totalGrams >= maxWeight ? 2 : totalGrams * 100 >= maxWeight * 70 ? 1 : 0;
             bool hasLightWeightTalent = Preset == 0 && Profile.SeasonTalents.GetValueOrDefault(2011001u) > 0;
@@ -1316,10 +1507,7 @@ namespace Griffin.GameServer.Services.Darkov
             if (desiredBuff == activeWeightBuff && desiredBonus == activeWeightBonusBuff)
                 return;
 
-            long desiredSpeed = tier == 2 ? (hasLightWeightTalent ? -400L : -600L)
-                : tier == 1 ? (hasLightWeightTalent ? -200L : -300L)
-                : 0L;
-            ulong desiredLevel = (ulong)tier;
+            var (desiredSpeed, desiredLevel) = WeightBuffStats(desiredBuff);
 
             var removed = new List<ulong>();
             if (!isInitial && activeWeightBuff != 0 && activeWeightBuff != desiredBuff)
@@ -1329,24 +1517,51 @@ namespace Griffin.GameServer.Services.Darkov
             if (removed.Count > 0)
                 comps.Add(Comp(18, new PbW().Packed(1, removed)));
 
-            attrs[5030] = desiredSpeed;
-            comps.Add(Comp(6, Attrs([5030])));
-
-            foreach (DHero h in roomHeroes)
+            // Apply speed delta additively onto attrs[5030] instead of overwriting base talent/stim speed!
+            long speedDelta = desiredSpeed - activeWeightSpeedDelta;
+            if (speedDelta != 0)
             {
-                var e12 = new PbW().V(1, 5032);
-                if (desiredLevel != 0)
-                    e12.V(2, desiredLevel);
-                comps.Add(Comp(12, new PbW().V(1, h.HeroId).M(2, e12)));
+                attrs[5030u] = attrs.GetValueOrDefault(5030u) + speedDelta;
+                activeWeightSpeedDelta = desiredSpeed;
+                if (!isInitial)
+                    comps.Add(Comp(6, Attrs([5030u])));
             }
 
-            if (desiredBuff != 0 && desiredBuff != activeWeightBuff)
+            // Apply 100007/100008 (百吨王 DR 4002) delta additively too.
+            if (desiredBonus != activeWeightBonusBuff)
+            {
+                long prevDr = activeWeightBonusBuff == 100008u ? -200L : activeWeightBonusBuff == 100007u ? -100L : 0L;
+                long nextDr = desiredBonus == 100008u ? -200L : desiredBonus == 100007u ? -100L : 0L;
+                if (nextDr != prevDr)
+                {
+                    attrs[4002u] = attrs.GetValueOrDefault(4002u) + (nextDr - prevDr);
+                    if (!isInitial)
+                        comps.Add(Comp(6, Attrs([4002u])));
+                }
+            }
+
+            if (desiredLevel != activeWeightLevel)
+            {
+                activeWeightLevel = desiredLevel;
+                if (!isInitial)
+                {
+                    foreach (DHero h in roomHeroes)
+                    {
+                        var e12 = new PbW().V(1, 5032);
+                        if (desiredLevel != 0)
+                            e12.V(2, desiredLevel);
+                        comps.Add(Comp(12, new PbW().V(1, h.HeroId).M(2, e12)));
+                    }
+                }
+            }
+
+            if (!isInitial && desiredBuff != 0 && desiredBuff != activeWeightBuff)
             {
                 var entry = new PbW().V(1, desiredBuff).V(2, 1)
                     .M(3, new PbW().V(2, ulong.MaxValue).V(4, frame)).V(5, 1001);
                 comps.Add(Comp(17, new PbW().M(13, entry)));
             }
-            if (desiredBonus != 0 && desiredBonus != activeWeightBonusBuff)
+            if (!isInitial && desiredBonus != 0 && desiredBonus != activeWeightBonusBuff)
             {
                 var entry = new PbW().V(1, desiredBonus).V(2, 1)
                     .M(3, new PbW().V(2, ulong.MaxValue).V(4, frame)).V(5, 1001);
@@ -1355,6 +1570,12 @@ namespace Griffin.GameServer.Services.Darkov
 
             activeWeightBuff = desiredBuff;
             activeWeightBonusBuff = desiredBonus;
+
+            if (ProtocolDebug.IsModuleEnabled("Darkov"))
+            {
+                Log.Information("Darkov Weight: room={Room} total={Total}g (bag={Bag} safe={Safe} eq={Eq} mag={Mag} att={Att}) / max={Max}g ({Pct}%) -> tier={Tier} buff={Buff} 5030={Speed} 5032={WLvl}",
+                    RoomId, totalGrams, bagG, safeG, eqG, magG, attG, maxWeight, totalGrams * 100 / maxWeight, tier, desiredBuff, attrs.GetValueOrDefault(5030u), activeWeightLevel);
+            }
         }
 
         /// <summary>
@@ -1412,6 +1633,18 @@ namespace Griffin.GameServer.Services.Darkov
             },
         };
 
+        private bool IsQuest1220BossUnlocked() =>
+            Profile.Quests.TryGetValue(1220, out DQuest? q1220)
+            && (q1220.Claimed || q1220.Steps.GetValueOrDefault(122004u) > 0);
+
+        /// <summary>
+        /// Stage 1001 Nest Heart Fortress Boss 616909 (depot 10010239) carries passive skill 616917 -> buff 361691701
+        /// (8007 invincible, 8008 no-collision, 8010 untargetable, 8012 no-attack, 8023 no-HP-bar, 8024 dormant)
+        /// until Quest 1220 (2-20 破局) step 122004 unlocks the core gate and EsTargetEffectData[1220013] removes the buff.
+        /// </summary>
+        private bool IsDormantStoryBoss(DUnit unit) =>
+            Preset == 0 && unit.Enemy && unit.Cfg == 616909 && unit.Depot == 10010239 && !IsQuest1220BossUnlocked();
+
         /// <summary>The attributes of an enemy, created from the typical set of its configuration (or same-family/archetype fallback so AI/stamina/weapon attrs are never missing) plus its level table row.</summary>
         private Dictionary<uint, long> UnitAttrs(uint id)
         {
@@ -1419,6 +1652,8 @@ namespace Griffin.GameServer.Services.Darkov
                 return existing;
             var set = new Dictionary<uint, long> { [1001] = 1500, [1015] = 0, [1023] = 1000 };
             DUnit unit = units[id];
+            PbMsg? ecRow = RawTables.ById("EsEnemyConfigData").GetValueOrDefault(unit.Cfg);
+            ulong levelRefCfg = ecRow is not null && ecRow.U(35) != 0 ? ecRow.U(35) : unit.Cfg;
             (uint Id, ulong Value)[]? template = null;
             if (!DarkovLearned.EnemyAttrs.TryGetValue(unit.Cfg, out template))
             {
@@ -1426,7 +1661,7 @@ namespace Griffin.GameServer.Services.Darkov
                 template = DarkovLearned.EnemyAttrs.FirstOrDefault(kv => kv.Key / 100 == family).Value;
                 if (template is null)
                 {
-                    bool hasGun = RawTables.ById("EsEnemyConfigData").TryGetValue(unit.Cfg, out PbMsg? ec) && ec.U(24) != 0;
+                    bool hasGun = ecRow is not null && ecRow.U(24) != 0;
                     DarkovLearned.EnemyAttrs.TryGetValue(hasGun ? 611001u : 621301u, out template);
                 }
             }
@@ -1438,14 +1673,17 @@ namespace Griffin.GameServer.Services.Darkov
             else if (DarkovLearned.EnemyHp.TryGetValue(unit.Cfg, out uint hp))
                 set[1001] = hp;
 
-            // Base enemy stats from EsEnemyLevelGroupConfigData (e.g. shooting-range dummies 800007..800009/800013 -> 611001020 HP=41309)
-            // or DarkovEnemyAttributeGroupData (cfg * 1000 + level)
+            // Base enemy stats from EsEnemyLevelGroupConfigData (honoring EsEnemyConfigData.f35 level-group indirection
+            // used by 105 variant enemies/bosses such as 616909/616902/616903/616943 -> 616901) or DarkovEnemyAttributeGroupData.
             var groups = RawTables.ById("DarkovEnemyAttributeGroupData");
+            var levelGroups = RawTables.ById("EsEnemyLevelGroupConfigData");
             ulong attrGroupId = 0;
-            if (RawTables.ById("EsEnemyLevelGroupConfigData").TryGetValue((ulong)unit.Cfg * 1000 + unit.Level, out PbMsg? lvRow) && lvRow.U(5) != 0)
+            if (levelGroups.TryGetValue((ulong)unit.Cfg * 1000 + unit.Level, out PbMsg? lvRow) && lvRow.U(5) != 0)
                 attrGroupId = lvRow.U(5);
-            else if (RawTables.ById("EsEnemyLevelGroupConfigData").TryGetValue((ulong)unit.Cfg * 1000 + 1, out PbMsg? lvRow1) && lvRow1.U(5) != 0 && unit.Cfg / 100 == 8000)
+            else if (levelGroups.TryGetValue((ulong)unit.Cfg * 1000 + 1, out PbMsg? lvRow1) && lvRow1.U(5) != 0 && unit.Cfg / 100 == 8000)
                 attrGroupId = lvRow1.U(5);
+            else if (levelRefCfg != unit.Cfg && levelGroups.TryGetValue(levelRefCfg * 1000 + unit.Level, out PbMsg? lvRefRow) && lvRefRow.U(5) != 0)
+                attrGroupId = lvRefRow.U(5);
 
             if (attrGroupId != 0 && groups.TryGetValue(attrGroupId, out PbMsg? explicitGrp))
             {
@@ -1460,19 +1698,26 @@ namespace Griffin.GameServer.Services.Darkov
             }
             else
             {
-                for (uint level = unit.Level; level >= 1; level--)
+                foreach (ulong baseCfg in levelRefCfg != unit.Cfg ? new ulong[] { unit.Cfg, levelRefCfg } : new ulong[] { unit.Cfg })
                 {
-                    if (!groups.TryGetValue((ulong)unit.Cfg * 1000 + level, out PbMsg? group))
-                        continue;
-                    foreach (PbMsg pair in group.Msgs(3))
+                    bool matched = false;
+                    for (uint level = unit.Level; level >= 1; level--)
                     {
-                        uint aid = (uint)pair.U(1);
-                        if (aid is 3010 or 3012) continue;
-                        set[aid] = pair.I(2);
+                        if (!groups.TryGetValue(baseCfg * 1000 + level, out PbMsg? group))
+                            continue;
+                        foreach (PbMsg pair in group.Msgs(3))
+                        {
+                            uint aid = (uint)pair.U(1);
+                            if (aid is 3010 or 3012) continue;
+                            set[aid] = pair.I(2);
+                        }
+                        if (group.Msgs(3).Any(pair => pair.U(1) == 3001))
+                            set[1001] = set[3001];
+                        matched = true;
+                        break;
                     }
-                    if (group.Msgs(3).Any(pair => pair.U(1) == 3001))
-                        set[1001] = set[3001];
-                    break;
+                    if (matched)
+                        break;
                 }
             }
 
@@ -1495,6 +1740,12 @@ namespace Griffin.GameServer.Services.Darkov
                     foreach (PbMsg pair in bulletGrp.Msgs(3))
                         set[(uint)pair.U(1)] = pair.I(2);
                 }
+            }
+
+            if (IsDormantStoryBoss(unit))
+            {
+                foreach ((uint aid, long val) in BuffAttrModifiers(361691701))
+                    set[aid] = set.GetValueOrDefault(aid) + val;
             }
 
             if (PrologueEnemyOverrides.TryGetValue(unit.Cfg, out var ov))
@@ -1541,10 +1792,41 @@ namespace Griffin.GameServer.Services.Darkov
             return rng.NextDouble() < chance;
         }
 
-        /// <summary>A killed enemy leaves a container with what it carried (plus any quest-guaranteed drops from <c>EsTargetEffectData</c> type 12).</summary>
+        /// <summary>Estimates local danger level (1..30) at <paramref name="pos"/> from nearby enemy spawns so containers in deeper/harder map zones scale rarity naturally.</summary>
+        private uint LocalDangerLevel((long X, long Y, long Z) pos)
+        {
+            if (Stage is >= 1201 and <= 1210)
+                return 30u;
+            uint bestNear = 0;
+            long bestDistSq = long.MaxValue;
+            uint fallbackClosest = 0;
+            const long nearRadiusSq = 4500L * 4500L; // ~45m radius
+            foreach (DUnit u in World.Units)
+            {
+                if (!u.Enemy || u.Level == 0) continue;
+                long dx = u.X - pos.X, dz = u.Z - pos.Z;
+                long d2 = dx * dx + dz * dz;
+                if (d2 <= nearRadiusSq && u.Level > bestNear)
+                    bestNear = u.Level;
+                if (d2 < bestDistSq)
+                {
+                    bestDistSq = d2;
+                    fallbackClosest = u.Level;
+                }
+            }
+            uint wlFloor = (Math.Max(1u, Profile.WorldLevel) - 1u) * 5u + 2u;
+            if (bestNear > 0) return Math.Max(bestNear, wlFloor);
+            if (fallbackClosest > 0) return Math.Max(fallbackClosest, wlFloor);
+            return Math.Clamp(wlFloor, 1u, 30u);
+        }
+
+        /// <summary>A killed enemy leaves a container with tiered loot scaled by enemy level, enemy rank (Normal/Elite/Boss), stage, and WorldLevel (plus quest-guaranteed drops).</summary>
         private void SpawnCorpse(DUnit enemy, (long X, long Y, long Z) at, uint frame, List<(ushort, byte[])> packets)
         {
-            var loot = DarkovLoot.Roll(rng, Profile, Stage, DarkovLoot.EnemyPlan(enemy.Cfg), 2 + rng.Next(3), corpse: true);
+            uint enemyRank = RawTables.ById("EsEnemyConfigData").TryGetValue(enemy.Cfg, out PbMsg? erow) ? (uint)erow.U(3) : 1u;
+            if (enemy.Cfg / 10000 == 80) enemyRank = Math.Max(enemyRank, 3u);
+            var loot = DarkovLoot.Roll(rng, Profile, Stage, DarkovLoot.EnemyPlan(enemy.Cfg), 2 + rng.Next(3),
+                corpse: true, worldLevel: Math.Max(1u, Profile.WorldLevel), dangerLevel: enemy.Level, enemyRank: enemyRank);
             if (guaranteedDrops.TryGetValue(enemy.Depot, out var extras))
             {
                 foreach ((uint cfg, uint count) in extras)
@@ -1639,7 +1921,9 @@ namespace Griffin.GameServer.Services.Darkov
             {
                 uint planId = unit.DropPlan != 0 ? unit.DropPlan : 10001u;
                 int rolls = unit.DropPlan != 0 ? (int)Math.Max(1, Math.Min(unit.Rolls, 5)) : 3;
-                var rolled = DarkovLoot.Roll(rng, Profile, Stage, planId, rolls, v1: unit.V1, kind: unit.Kind);
+                uint localDanger = LocalDangerLevel((unit.X, unit.Y, unit.Z));
+                var rolled = DarkovLoot.Roll(rng, Profile, Stage, planId, rolls, v1: unit.V1, kind: unit.Kind,
+                    worldLevel: Math.Max(1u, Profile.WorldLevel), dangerLevel: localDanger);
                 if (guaranteedIobjItems.TryGetValue(unit.Cfg, out var qItems))
                 {
                     for (int qi = qItems.Count - 1; qi >= 0; qi--)
@@ -1801,7 +2085,8 @@ namespace Griffin.GameServer.Services.Darkov
                 uint oldSt = airdrop.State;
                 uint openState = ev.TargetStates.FirstOrDefault(114u);
                 airdrop.State = openState;
-                airdrop.Container ??= DarkovLoot.Roll(rng, Profile, Stage, 10007, 4);
+                airdrop.Container ??= DarkovLoot.Roll(rng, Profile, Stage, 10007, 5, kind: 110,
+                    worldLevel: Math.Max(1u, Profile.WorldLevel), dangerLevel: LocalDangerLevel((airdrop.X, airdrop.Y, airdrop.Z)));
                 extra.Add(Comp(22, IobjStateChange(airdrop.Id, oldSt, openState)));
                 extra.Add(Comp(9, new PbW().M(1, airdrop.WriteIobj())));
             }
@@ -2278,7 +2563,7 @@ namespace Griffin.GameServer.Services.Darkov
         private PbW BuildHeroAttrsComp(DHero h)
         {
             var (pen, bluntBonus, armorDmgBonus) = BulletAttrs(h.AmmoCfg);
-            ulong weightLvl = activeWeightBuff == 100004u ? 2UL : activeWeightBuff == 100003u ? 1UL : 0UL;
+            ulong weightLvl = activeWeightLevel;
             bool is1017 = h.HeroId == 1017 || h.WeaponCfg is 1010170 or 1010171;
 
             // Compute table-driven weapon stats from DarkovGunConfigData + EsWeaponLevelData (f5 cumulative) + SeasonTalentNodeData (f6==1) + equipped weapon mods
@@ -2938,10 +3223,24 @@ namespace Griffin.GameServer.Services.Darkov
                 }
                 case 17 when ulong.TryParse(p3, out ulong enemyDepot) && uint.TryParse(p4, out uint buffId):
                 {
+                    // EsTargetEffectData type 17 removes a blocking/dormant buff from a target enemy depot
+                    // (e.g. 1220013 removes 361691701 from 616909 depot 10010239 once Nest Heart Fortress gate 122004 is unlocked).
                     if (units.Values.FirstOrDefault(u => u.Enemy && u.Depot == enemyDepot && !deadEnemies.Contains(u.Id)) is { } target)
                     {
-                        var entry = new PbW().V(1, buffId).V(2, 1).M(3, new PbW().V(2, ulong.MaxValue).V(4, frame)).V(5, target.Id);
-                        comps.Add(Comp(40, new PbW().V(1, target.Id).M(13, entry)));
+                        comps.Add(Comp(41, new PbW().V(1, target.Id).Packed(2, [buffId])));
+                        var ua = UnitAttrs(target.Id);
+                        var cleared = new List<uint>();
+                        foreach ((uint aid, long val) in BuffAttrModifiers(buffId))
+                        {
+                            long cur = ua.GetValueOrDefault(aid);
+                            if (cur != 0)
+                            {
+                                ua[aid] = Math.Max(0, cur - val);
+                                cleared.Add(aid);
+                            }
+                        }
+                        if (cleared.Count > 0)
+                            comps.Add(Comp(11, UnitAttrsMessage(target.Id, cleared)));
                     }
                     break;
                 }
