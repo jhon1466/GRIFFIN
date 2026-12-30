@@ -489,6 +489,8 @@ namespace Griffin.GameServer.Handlers
 
             // changes made in the player-card screens (name, avatar, frame, motto, sex, birthday, medal, title)
             profileService.ApplyTo(account.Uid, endgame_acc_scLogin.User);
+            if (NameCardHandler.EquippedLobby(accountState, account.Uid) is { } lobbyCard)
+                (endgame_acc_scLogin.User.GAACAOPBGKO ??= new()).BAJGPCCGEAK.AddRange(lobbyCard.BAJGPCCGEAK);
             // the number of characters shown on the player card is the one the account owns (it was the fixed 55 of the capture)
             endgame_acc_scLogin.User.GunNum = (uint)inventoryService.GetPlayerInventory<GunEntity>(account.Uid).Length;
             // The name card theme chosen with SetNameCardTheme (stored by PreferenceResponder) travels in User.theme_id.

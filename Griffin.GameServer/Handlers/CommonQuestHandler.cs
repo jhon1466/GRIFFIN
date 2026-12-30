@@ -32,6 +32,7 @@ namespace Griffin.GameServer.Handlers
         IGuideQuestService guideQuests,
         IGuildService guilds,
         INrtPvpService nrtPvp,
+        ILobbyCookingService cooking,
         IItemService itemService, TreasureHandler treasure, Services.Darkov.IDarkovSeasonService? darkovSeason = null) : CommonQuestHandlerBase
     {
         /// <summary>The daily activity points (DailyQuestData rewards 8000:20/8000:10): the client fills the chest bar from this balance.</summary>
@@ -46,6 +47,23 @@ namespace Griffin.GameServer.Handlers
 
             // every claim shows the client's "obtained" window and pushes the new counts live (A-206)
             using RewardDrops drops = RewardDrops.Begin();
+
+            if (request.Type is CommonQuestCounters.Types.Type.LobbyBedRoom or CommonQuestCounters.Types.Type.AchievementChallenge)
+            {
+                List<IMessage> updates = [];
+                var ids = request.Type == CommonQuestCounters.Types.Type.AchievementChallenge
+                    ? cooking.ClaimCafeChallenges(connection.Account.Uid, request.QuestId, updates)
+                    : cooking.ClaimCafeTasks(connection.Account.Uid, connection.GameClockSeconds(), request.QuestId, updates);
+                if (ids.Count == 0)
+                {
+                    connection.Refuse(MsgId.MsgCsCommonQuestTakeReward, HNINDAOJCKP.QuestCondNotMatch);
+                    return;
+                }
+                drops.Finish(updates);
+                updates.Add(new SC_CommonQuestTakeReward { Type = request.Type, QuestId = { ids } });
+                connection.SendAutoEncrypted(OfficialOrder(updates, request.Type));
+                return;
+            }
 
             if (request.Type == CommonQuestCounters.Types.Type.Treasure)
             {
@@ -307,6 +325,7 @@ namespace Griffin.GameServer.Handlers
                 CommonQuestCounters.Types.Type.BattlepassDaily or CommonQuestCounters.Types.Type.BattlepassWeekly
                     or CommonQuestCounters.Types.Type.BattlepassSeason => FMMNODBGEJC.BattlepassQuest,
                 CommonQuestCounters.Types.Type.Achievement => FMMNODBGEJC.AchievementQuestReward,
+                CommonQuestCounters.Types.Type.AchievementChallenge => FMMNODBGEJC.AchievementChallengeQuestReward,
                 _ => FMMNODBGEJC.NoneNull,
             };
             return ClaimBatch.Order(messages, source, m => m is SC_CommonQuestTakeReward or SC_CommonQuestTakePhaseReward);

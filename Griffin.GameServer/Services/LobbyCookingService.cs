@@ -38,8 +38,10 @@ namespace Griffin.GameServer.Services
         public uint CafeLevel { get; set; } = FreshStartOptions.IsEnabled ? 1u : 5u;
         public uint CoffeeGuest { get; set; }
         public uint DrinksMade { get; set; }
+        public HashSet<uint> CafeClaims { get; set; } = [];
         public HashSet<uint> CoffeeFavorites { get; set; } = [];
         public Dictionary<uint, uint> CoffeeTopics { get; set; } = [];
+        public HashSet<uint> CafeChallengeClaims { get; set; } = [];
         /// <summary>Levels by group. Only basic drinks default to level 1. Free specials are identified by the table.</summary>
         public Dictionary<uint, uint> DinnerLevels { get; set; } = [];
         public Dictionary<uint, uint> CoffeeLevels { get; set; } = [];
@@ -97,6 +99,11 @@ namespace Griffin.GameServer.Services
         static readonly IReadOnlyDictionary<uint, uint> Condiments = new Dictionary<uint, uint> { [1001] = 5, [1008] = 4, [1009] = 5, [1013] = 48, [1015] = 5, [1017] = 5, [1021] = 5, [1022] = 4, [1023] = 4, [1024] = 5, [1025] = 4, [1026] = 5, [1027] = 4, [1029] = 4, [1032] = 7, [1033] = 4, [1034] = 5, [1035] = 4, [1036] = 4, [1038] = 5, [1039] = 8, [1040] = 4, [1042] = 5, [1043] = 4, [1044] = 5, [1045] = 5, [1047] = 4, [1048] = 4, [1049] = 4, [1050] = 4, [1051] = 4, [1052] = 4, [1053] = 5, [1054] = 4, [1055] = 4, [1056] = 4, [1057] = 4, [1058] = 4, [1059] = 4, [1060] = 5, [1061] = 5, [1062] = 4, [1063] = 4, [1064] = 5, [1065] = 5, [1066] = 4, [1068] = 4, [1069] = 4, [1070] = 5, [1071] = 4, [1072] = 4, [1073] = 5, [1074] = 4, [1076] = 4, [1077] = 4 };
 
         SC_LobbyGetCafeInfo CafeInfo(uint uid, long now);
+        CommonQuestCounters CafeTasks(uint uid, long now);
+        CommonQuestCounters CafeChallenges(uint uid);
+        List<uint> ClaimCafeChallenges(uint uid, IEnumerable<uint>? requested, List<IMessage> messages);
+        IEnumerable<IMessage> CafeSyncs(uint uid, long now, bool notify = false);
+        List<uint> ClaimCafeTasks(uint uid, long now, IEnumerable<uint>? requested, List<IMessage> messages);
         HNINDAOJCKP UpgradeCafe(uint uid, uint lobbyLevel, out uint level);
 
         HNINDAOJCKP StartCook(uint uid, uint group, uint gun, List<IMessage> messages);
@@ -141,6 +148,8 @@ namespace Griffin.GameServer.Services
         IGunService gunService,
         IItemUseService itemUse,
         IRewardService rewardService,
+        ISystemUnlockService systemUnlocks,
+        ILobbyHeatService lobbyHeat,
         ILoveService love) : ILobbyCookingService
     {
         private const string StateKey = "lobby.cook";
@@ -150,6 +159,19 @@ namespace Griffin.GameServer.Services
         private static readonly object Gate = new();
 
         // ----- reads -----
+
+        internal static (uint Dishes, uint Drinks) CollectionCounts(IAccountStateService state, uint uid)
+        {
+            lock (Gate)
+            {
+                var saved = state.Get<CookState>(uid, StateKey);
+                // A level-up changes the value for an existing kind. A free special requires no learning.
+                uint drinks = (uint)ILobbyCookingService.CoffeeKinds.Length;
+                if (saved != null)
+                    drinks += (uint)saved.CoffeeLevels.Keys.Except(ILobbyCookingService.CoffeeKinds).Count();
+                return ((uint)(saved?.Dishes.Count ?? 0), drinks);
+            }
+        }
 
         public EOBBIJAPFPD Info(uint uid)
         {
@@ -614,8 +636,10 @@ namespace Griffin.GameServer.Services
                 if (!itemUse.Spend(uid, cost, messages))
                     return HNINDAOJCKP.ItemNotEnough;
 
+                var before = ChallengeCounters(state);
                 state.CoffeeLevels[kind] = 1;
                 Save(uid, state);
+                NotifyChallenges(state, before, messages);
                 learned = true;
                 return HNINDAOJCKP.None;
             }
@@ -661,6 +685,201 @@ namespace Griffin.GameServer.Services
             }
         }
 
+        // Both the panel and claims use the same capped progress. Only earned heat counts,
+        // including heat from the cafe. Daily and weekly reward resets do not undo bedroom progress.
+        private IEnumerable<(LobbyBedroomTaskData Task, uint Progress)> BedroomProgress(uint uid, long now, CookState state)
+        {
+            if (!systemUnlocks.UnlockedSet(uid).Contains(44024))
+                yield break;
+
+            uint heat = lobbyHeat.Get(uid, now).Total;
+            foreach (var task in tableService.GetTable<LobbyBedroomTaskData>())
+            {
+                uint condition = TableFields.U(task, 6);
+                uint target = TableFields.U(task, 7);
+                if (condition is not (4501 or 4502) || target == 0
+                    || TableFields.U(task, 13) != 0 || TableFields.U64(task, 15) > (ulong)now)
+                    continue;
+                yield return (task, Math.Min(condition == 4501 ? heat : state.DrinksMade, target));
+            }
+        }
+
+        public CommonQuestCounters CafeTasks(uint uid, long now)
+        {
+            lock (Gate)
+            {
+                var state = Load(uid);
+                CommonQuestCounters result = new() { Type = CommonQuestCounters.Types.Type.LobbyBedRoom };
+                foreach (var (task, progress) in BedroomProgress(uid, now, state))
+                {
+                    uint target = TableFields.U(task, 7);
+                    result.JGOJBNHMJJH[task.Id] = progress;
+                    // A false entry means ready to claim. Omit unfinished tasks even when progress is nonzero.
+                    if (progress >= target)
+                        result.Rewards[task.Id] = state.CafeClaims.Contains(task.Id);
+                }
+                return result;
+            }
+        }
+
+        public IEnumerable<IMessage> CafeSyncs(uint uid, long now, bool notify = false)
+        {
+            var tasks = CafeTasks(uid, now);
+            foreach (var group in tasks.JGOJBNHMJJH.GroupBy(pair => pair.Value))
+                yield return new SC_PlayerStatusCounterSync
+                {
+                    Num = (uint)group.Key,
+                    Watchers = { group.Select(pair => new PELLFAAPKOL { SystemId = 90, UniqueId = pair.Key }) }
+                };
+
+            // Login already includes rewards in SC_QuestCount. During play, tell the client which are ready.
+            if (!notify)
+            {
+                foreach (var update in ChallengeSyncs(CafeChallenges(uid)))
+                    yield return update;
+                yield break;
+            }
+            CommonQuestCounters ready = new() { Type = tasks.Type };
+            foreach (var reward in tasks.Rewards)
+                if (!reward.Value)
+                    ready.Rewards[reward.Key] = false;
+            if (ready.Rewards.Count > 0)
+                yield return new SC_CommonQuestCountUpdate { Counters = ready };
+        }
+
+        public List<uint> ClaimCafeTasks(uint uid, long now, IEnumerable<uint>? requested, List<IMessage> messages)
+        {
+            lock (Gate)
+            {
+                var state = Load(uid);
+                var ids = requested?.ToHashSet();
+                List<uint> taken = [];
+                foreach (var (task, progress) in BedroomProgress(uid, now, state))
+                {
+                    if ((ids != null && !ids.Contains(task.Id)) || state.CafeClaims.Contains(task.Id)
+                        || progress < TableFields.U(task, 7))
+                        continue;
+
+                    // Each eligible row grants a single material. Leave unknown reward formats unclaimed.
+                    var rewards = TableFields.Map(task, 14);
+                    if (rewards.Count != 1 || rewards[0].Value is 0 or > int.MaxValue
+                        || !rewardService.Grant(uid, rewards[0].Key, (int)rewards[0].Value, messages).Granted)
+                        continue;
+                    state.CafeClaims.Add(task.Id);
+                    taken.Add(task.Id);
+                }
+                if (taken.Count > 0)
+                    Save(uid, state);
+                return taken;
+            }
+        }
+
+        // The cafe shares the achievement challenge screen with other systems. Conditions
+        // 3610, 3611 and 3613 count available recipes, one guest's six topics and full guests.
+        private const uint AllTopics = 0x3f;
+
+        private IEnumerable<(AchievementChallengeData Row, uint Progress, uint Target)> ChallengeProgress(CookState state)
+        {
+            // Count the seven classics and the free special as well as learned specials.
+            // Higher levels of a recipe and removed table rows must not inflate the count.
+            var recipes = tableService.GetTable<LobbyCafeBuffData>();
+            var guests = recipes.Where(r => TableFields.U(r, 3) == 2)
+                .Select(r => r.BuffId).Where(id => (state.CoffeeTopics.GetValueOrDefault(id) & AllTopics) == AllTopics)
+                .ToHashSet();
+            uint drinks = (uint)recipes.Where(r => TableFields.U(r, 22) == 1 || state.CoffeeLevels.ContainsKey(r.Flag))
+                .Select(r => r.Flag).Distinct().Count();
+
+            Dictionary<uint, (uint Progress, uint Target)> details = [];
+            foreach (var detail in tableService.GetTable<AchievementChallengeDetailData>())
+            {
+                // The old generated name "Reward" is actually the condition ID (column 2).
+                uint progress = detail.Reward switch
+                {
+                    3610 => drinks,
+                    3611 when detail.ConditionArg0 > 0 && guests.Contains((uint)detail.ConditionArg0) => 1,
+                    3613 => (uint)guests.Count,
+                    _ => 0
+                };
+                if (progress > 0 && detail.ConditionNum > 0)
+                    details[detail.Id] = (Math.Min(progress, detail.ConditionNum), detail.ConditionNum);
+            }
+
+            foreach (var row in tableService.GetTable<AchievementChallengeData>())
+                if (details.TryGetValue(TableFields.U(row, 2), out var entry))
+                    yield return (row, entry.Progress, entry.Target);
+        }
+
+        private CommonQuestCounters ChallengeCounters(CookState state)
+        {
+            CommonQuestCounters counters = new() { Type = CommonQuestCounters.Types.Type.AchievementChallenge };
+            foreach (var (row, progress, target) in ChallengeProgress(state))
+            {
+                counters.JGOJBNHMJJH[row.Id] = progress;
+                if (progress == target)
+                    counters.Rewards[row.Id] = state.CafeChallengeClaims.Contains(row.Id);
+            }
+            return counters;
+        }
+
+        public CommonQuestCounters CafeChallenges(uint uid)
+        {
+            lock (Gate)
+                return ChallengeCounters(Load(uid));
+        }
+
+        private static IEnumerable<IMessage> ChallengeSyncs(CommonQuestCounters counters)
+        {
+            foreach (var group in counters.JGOJBNHMJJH.GroupBy(entry => entry.Value))
+                yield return new SC_PlayerStatusCounterSync
+                {
+                    Num = (uint)group.Key,
+                    Watchers = { group.Select(entry => new PELLFAAPKOL { SystemId = 63, UniqueId = entry.Key }) }
+                };
+        }
+
+        private void NotifyChallenges(CookState state, CommonQuestCounters before, List<IMessage> messages)
+        {
+            var changes = ChallengeCounters(state);
+            foreach (var (id, value) in before.JGOJBNHMJJH)
+                if (changes.JGOJBNHMJJH.GetValueOrDefault(id) == value)
+                    changes.JGOJBNHMJJH.Remove(id);
+            foreach (uint id in before.Rewards.Keys)
+                changes.Rewards.Remove(id);
+            messages.AddRange(ChallengeSyncs(changes));
+            if (changes.Rewards.Count > 0)
+                messages.Add(new SC_CommonQuestCountUpdate { Counters = changes });
+        }
+
+        public List<uint> ClaimCafeChallenges(uint uid, IEnumerable<uint>? requested, List<IMessage> messages)
+        {
+            lock (Gate)
+            {
+                CookState state = Load(uid);
+                var ids = requested?.ToHashSet();
+                List<uint> taken = [];
+                // The client shows a completion toast for every challenge in this update.
+                CommonQuestCounters claimed = new() { Type = CommonQuestCounters.Types.Type.AchievementChallenge };
+                foreach (var (row, progress, target) in ChallengeProgress(state))
+                {
+                    if (progress < target || (ids != null && !ids.Contains(row.Id)) || state.CafeChallengeClaims.Contains(row.Id))
+                        continue;
+                    if (row.Reward.Count != 1 || !row.Reward.TryGetValue(501, out uint medals)
+                        || medals is 0 or > int.MaxValue || !rewardService.Grant(uid, 501, (int)medals, messages).Granted)
+                        continue;
+                    state.CafeChallengeClaims.Add(row.Id);
+                    taken.Add(row.Id);
+                    claimed.JGOJBNHMJJH[row.Id] = progress;
+                    claimed.Rewards[row.Id] = true;
+                }
+                if (taken.Count > 0)
+                {
+                    Save(uid, state);
+                    messages.Add(new SC_CommonQuestCountUpdate { Counters = claimed });
+                }
+                return taken;
+            }
+        }
+
         private uint CurrentBarista(long now) => CafeSchedule.Current(tableService, now)?.Args.FirstOrDefault() ?? 0;
 
         public HNINDAOJCKP RecordCoffeeTopic(uint uid, uint guest, uint topic, long now, List<IMessage>? updates = null, Plan? lastShift = null)
@@ -690,8 +909,11 @@ namespace Griffin.GameServer.Services
                 uint updated = previous | (1u << ((int)topic - 1));
                 if (previous != updated)
                 {
+                    var before = updates != null && (updated & AllTopics) == AllTopics ? ChallengeCounters(state) : null;
                     state.CoffeeTopics[guest] = updated;
                     Save(uid, state);
+                    if (before != null && updates != null)
+                        NotifyChallenges(state, before, updates);
                 }
                 return HNINDAOJCKP.None;
             }

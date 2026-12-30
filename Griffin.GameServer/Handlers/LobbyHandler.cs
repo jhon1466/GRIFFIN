@@ -1149,20 +1149,31 @@ namespace Griffin.GameServer.Handlers
         }
 
         /// <summary>Counts a lobby activity as heat and tells the client (also pays the first-interaction reward of the day).</summary>
-        private void AddHeat(Connection connection, uint source)
+        private void AddHeat(Connection connection, uint source, Action? sendReply = null, bool brewed = false)
         {
             if (connection.Account is null)
                 return;
 
             uint uid = connection.Account.Uid;
             long now = connection.GameClockSeconds();
+            // A disconnected client can fail on the first write. Save heat and first-use
+            // rewards before acknowledging the action, but keep the reply ahead of the updates.
             List<IMessage> messages = heat.Add(uid, source, now);
+            sendReply?.Invoke();
             if (messages.Count > 0)
             {
                 // The first interaction can award more of the currency shown in the cafe.
                 if (source is 605 or 99011 or 99012 or 99013)
                     PurchaseFeedback.Add(messages, []);
                 connection.SendAutoEncrypted(messages.ToArray());
+            }
+
+            // Brewing still advances the drink counter when today's heat is already capped.
+            if (brewed || messages.Any(m => m is SC_LobbyQuestHeatUpdate))
+            {
+                var syncs = cooking.CafeSyncs(uid, now, notify: true).ToArray();
+                if (syncs.Length > 0)
+                    connection.SendAutoEncrypted(syncs);
             }
         }
 
@@ -2041,9 +2052,11 @@ namespace Griffin.GameServer.Handlers
 
             PurchaseFeedback.Add(messages, []);
             messages.Add(new SC_LobbyCafeUnlockSpCoffee { NLCBMKPBHFE = request.NLCBMKPBHFE, BGDEDDJDOOF = request.BGDEDDJDOOF });
-            connection.SendAutoEncrypted(messages.ToArray());
+            void Reply() => connection.SendAutoEncrypted(messages.ToArray());
             if (learned)
-                AddHeat(connection, 99011);
+                AddHeat(connection, 99011, Reply);
+            else
+                Reply();
         }
 
         public override void HandleLobbyCafeMakeCoffee(CS_LobbyCafeMakeCoffee request, Connection connection)
@@ -2060,9 +2073,11 @@ namespace Griffin.GameServer.Handlers
             }
 
             CafeSession.For(connection).NoteDrink(buff, now);
-            connection.Send(new SC_LobbyCafeMakeCoffee { Type = request.Type, FMICMDLIOJD = buff });
+            void Reply() => connection.Send(new SC_LobbyCafeMakeCoffee { Type = request.Type, FMICMDLIOJD = buff });
             if (made)
-                AddHeat(connection, 605);
+                AddHeat(connection, 605, Reply, brewed: true);
+            else
+                Reply();
         }
 
         public override void HandleLobbyCafeUpgrade(CS_LobbyCafeUpgrade request, Connection connection)
@@ -2077,8 +2092,7 @@ namespace Griffin.GameServer.Handlers
                 connection.Refuse(MsgId.MsgCsLobbyCafeUpgrade, error);
                 return;
             }
-            connection.Send(new SC_LobbyCafeUpgrade { JOMLDNKALNP = level });
-            AddHeat(connection, 99012);
+            AddHeat(connection, 99012, () => connection.Send(new SC_LobbyCafeUpgrade { JOMLDNKALNP = level }));
         }
 
         // Coffee kind / dinner buff group level-ups: the cost is the one of the target level row of the client tables (see ILobbyCookingService).
@@ -2098,8 +2112,7 @@ namespace Griffin.GameServer.Handlers
             // SC_Items stores the balance. SC_UpdateItem also refreshes open UI counters.
             PurchaseFeedback.Add(messages, []);
             messages.Add(new SC_LobbyCafeCoffeeUpgrade { Type = request.Type, JOMLDNKALNP = level });
-            connection.SendAutoEncrypted(messages.ToArray());
-            AddHeat(connection, 99013);
+            AddHeat(connection, 99013, () => connection.SendAutoEncrypted(messages.ToArray()));
         }
 
         public override void HandleLobbyCookBuffUpgrade(CS_LobbyCookBuffUpgrade request, Connection connection)

@@ -8,7 +8,7 @@ using Griffin.Common.Table;
 
 namespace Griffin.GameServer.Handlers
 {
-    public sealed class PlayerCounterHandler(IGunService gunService, ITableService tableService, IAchievementService achievements, ILobbyMiniGameService miniGames, ILoadingPictureService loadingPictures, IEventTaskService eventTasks, IBeginnerLevelService beginnerLevel, ICommanderLevelService commanderLevel, INewbeeQuestService newbee, IGuideQuestService guideQuests, IAccountStateService accountState, TreasureHandler treasure) : PlayerCounterHandlerBase
+    public sealed class PlayerCounterHandler(IGunService gunService, ITableService tableService, IAchievementService achievements, ILobbyMiniGameService miniGames, ILoadingPictureService loadingPictures, IEventTaskService eventTasks, IBeginnerLevelService beginnerLevel, ICommanderLevelService commanderLevel, INewbeeQuestService newbee, IGuideQuestService guideQuests, IAccountStateService accountState, TreasureHandler treasure, ILobbyCookingService cooking) : PlayerCounterHandlerBase
     {
         public override void HandlePlayerCounterSync(CS_PlayerCounterSync request, Connection connection)
         {
@@ -1623,7 +1623,6 @@ namespace Griffin.GameServer.Handlers
                 Watchers =
                 {
                     new PELLFAAPKOL { SystemId = 63, UniqueId = 1581 },
-                    new PELLFAAPKOL { SystemId = 63, UniqueId = 40011 },
                 }
             };
             SC_PlayerStatusCounterSync playerStatusCounterSync4 = new SC_PlayerStatusCounterSync
@@ -2515,13 +2514,7 @@ namespace Griffin.GameServer.Handlers
                           PhaseRewards = { },
                           JGOJBNHMJJH = { },
                       },
-                      new CommonQuestCounters
-                      {
-                          Type = CommonQuestCounters.Types.Type.AchievementChallenge,
-                          Rewards = { },
-                          PhaseRewards = { },
-                          JGOJBNHMJJH = { },
-                      },
+                      cooking.CafeChallenges(connection.Account.Uid),
                       loadingPictures.Counters(connection.Account.Uid),
                       new CommonQuestCounters
                       {
