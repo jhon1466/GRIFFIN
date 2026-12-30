@@ -107,7 +107,8 @@ namespace Griffin.GameServer.Handlers
         IAccountStateService accountState,
         IDailyQuestProgressService questProgress,
         IRewardService rewardService,
-        ILobbyCookingService cooking) : MultiQuestTypeHandlerBase
+        ILobbyCookingService cooking,
+        IControlRoomExamineService? gunExamine = null) : MultiQuestTypeHandlerBase
     {
         public override void HandleMultiQuestTypeTakeReward(CS_MultiQuestTypeTakeReward request, Connection connection)
         {
@@ -169,6 +170,22 @@ namespace Griffin.GameServer.Handlers
                 cooking.ClaimCafeChallenges(uid, null, topics);
                 drops.Finish(topics);
                 messages.AddRange(CommonQuestHandler.OfficialOrder(topics, CommonQuestCounters.Types.Type.AchievementChallenge));
+            }
+
+            if (request.Types_.Contains(CommonQuestCounters.Types.Type.GunExamine) && gunExamine is not null)
+            {
+                List<IMessage> examineMsgs = [];
+                using var drops = RewardDrops.Begin();
+                (List<uint> tasks, List<uint> finals) = gunExamine.ClaimAll(uid, examineMsgs);
+                drops.Finish(examineMsgs);
+                if (tasks.Count > 0 || finals.Count > 0)
+                {
+                    CommonQuestCounters fresh = gunExamine.Counters(uid);
+                    examineMsgs.Add(new SC_CountSection { Counters = { fresh } });
+                    examineMsgs.Add(new SC_CommonQuestCountUpdate { Counters = fresh });
+                    messages.AddRange(ClaimBatch.Order(examineMsgs, FMMNODBGEJC.ControlRoomGunExamineReward,
+                        m => m is SC_CountSection or SC_CommonQuestCountUpdate));
+                }
             }
 
             messages.Add(new SC_MultiQuestTypeTakeReward { Types_ = { request.Types_ } });

@@ -31,7 +31,8 @@ namespace Griffin.GameServer.Handlers
         IGuildBattleService guildBattle,
         INrtPvpService nrtPvp,
         IGuildWarExploreService guildWarExplore,
-        TreasureHandler treasure) : StageResultHandlerBase
+        TreasureHandler treasure,
+        IControlRoomExamineService? gunExamine = null) : StageResultHandlerBase
     {
         /// <summary>
         /// Winning the together-battle of an affection event (<c>LoveEventData</c> type 2, levels 5 to 7) completes it: the level rises and the
@@ -223,6 +224,13 @@ namespace Griffin.GameServer.Handlers
                     foreach (SC_GuildWarExploreOpV2 update in guildWarExplore.ManualResult(uid, search.EPCCANNLACO, search.BHMNCEGODIO, search.HDLCONKPONP, battleResult == BattleResult.Win))
                         connection.Send(update);
                     connection.Send(new SC_StageResult { StageId = stage.Id, BattleResult = battleResult, StageOther = new StageOther { GuildwarSearch = search } });
+                    if (won && gunExamine is not null)
+                    {
+                        List<uint> searchGuns = DeployedGunIds(uid, stageProgress, guildWarExplore.SquadForStage(uid, stage.Id)?.Guns);
+                        List<Google.Protobuf.IMessage> examineUpdates = gunExamine.OnBattleWon(uid, searchGuns, stage.Id);
+                        if (examineUpdates.Count > 0)
+                            connection.SendAutoEncrypted(examineUpdates.ToArray());
+                    }
                     accountState.Set<StageHandler.PendingStage?>(uid, "stage.pending", null);
                     return;
                 }
@@ -250,8 +258,9 @@ namespace Griffin.GameServer.Handlers
             if (won)
                 endlessTower.OnStageWon(uid, stage.Id, push);
             // battles won with Cheeta (the "Legal coordination" tasks of the Beginner tab)
-            if (won && accountState.Get<StageHandler.SavedLineup>(uid, "stage.lineup") is { } lineup)
-                newbee.OnBattleWon(uid, lineup.Lineup);
+            StageHandler.SavedLineup? savedLineup = won ? accountState.Get<StageHandler.SavedLineup>(uid, "stage.lineup") : null;
+            if (won && savedLineup is not null)
+                newbee.OnBattleWon(uid, savedLineup.Lineup);
             // a fight of a Rouge2 run (Rouge2Service)
             rouge2.OnStageResult(uid, stage.Id, won, push);
             // a stage of the MultiWave defense mode: best score per wave and the grade rewards it reaches (MultiWaveHandler)
@@ -390,6 +399,9 @@ namespace Griffin.GameServer.Handlers
                     push.AddRange(eventTasks.OnStageCleared(uid, stage.Id));
                 if (firstClear && stage.Type.StartsWith("DF-", StringComparison.Ordinal))
                     push.AddRange(treasure.MissionUpdates(uid));
+                // Control Room doll assessments (作战记录 1001 & 作战进度 207)
+                if (gunExamine is not null)
+                    push.AddRange(gunExamine.OnBattleWon(uid, DeployedGunIds(uid, stageProgress, savedLineup?.Lineup), stage.Id));
 
                 if (FreshStartOptions.IsEnabled)
                 {
@@ -486,6 +498,11 @@ namespace Griffin.GameServer.Handlers
                 StageOther = other,
             };
             result.OtherDrop.AddRange(drops);
+            if (won && gunExamine is not null)
+            {
+                StageHandler.SavedLineup? rougeLineup = accountState.Get<StageHandler.SavedLineup>(uid, $"rouge.lineup.{pending.RougePlan}");
+                extra.AddRange(gunExamine.OnBattleWon(uid, rougeLineup?.Lineup ?? [], stage.Id));
+            }
             connection.Send(result);
             if (extra.Count > 0)
                 connection.SendAutoEncrypted(extra.ToArray());
@@ -516,6 +533,8 @@ namespace Griffin.GameServer.Handlers
                 }
                 drops.Finish(push);
             }
+            if (won && gunExamine is not null)
+                push.AddRange(gunExamine.OnBattleWon(uid, DeployedGunIds(uid, null, accountState.Get<StageHandler.SavedLineup>(uid, "stage.lineup")?.Lineup), stage.Id));
             connection.Send(response);
             connection.Send(new SC_NrtPvpRank { Rank = rank, OldPoints = oldPoints });
             foreach (Google.Protobuf.IMessage message in push)
@@ -553,6 +572,8 @@ namespace Griffin.GameServer.Handlers
             List<uint> guns = stageProgress?.Guns.Select(g => g.Id).Where(id => id != 0).Distinct().ToList() ?? [];
             uint bossrushId = bossrush.HFNDPBHFOJF != 0 ? bossrush.HFNDPBHFOJF : (row is not null ? (uint)row.U(1) : stage.Id);
             GuildWarHandler.RecordBossrush(accountState, uid, bossrush.EPCCANNLACO, stage.Id, bossrushId, score, (uint)grade, guns);
+            if (battleResult == BattleResult.Win && gunExamine is not null)
+                push.AddRange(gunExamine.OnBattleWon(uid, DeployedGunIds(uid, stageProgress, guns), stage.Id));
             connection.Send(new SC_StageResult
             {
                 StageId = stage.Id,
@@ -579,6 +600,8 @@ namespace Griffin.GameServer.Handlers
                 loot = guildBattle.End(uid, stage.Id, start?.JGAFCKGBLCM ?? 0, start?.BuffId ?? 0, score, guns, push);
                 drops.Finish(push);
             }
+            if (battleResult == BattleResult.Win && gunExamine is not null)
+                push.AddRange(gunExamine.OnBattleWon(uid, DeployedGunIds(uid, stageProgress, guns), stage.Id));
             connection.Send(new SC_StageResult
             {
                 StageId = stage.Id,
@@ -627,6 +650,8 @@ namespace Griffin.GameServer.Handlers
                 accountState.Set(uid, "stage.records", weeklyRecords);
                 connection.Send(new SC_StageRecordUpdate { Type = (int)TableFields.U(stage, 20), Record = weeklyRecord });
                 connection.Send(new SC_StageRecordUpdateBatch { Record = { weeklyRecord } });
+                if (gunExamine is not null)
+                    extra.AddRange(gunExamine.OnBattleWon(uid, DeployedGunIds(uid, stageProgress, week.SquadFor(uid, stage.Id)), stage.Id));
             }
 
             connection.Send(new SC_StageResult
@@ -746,6 +771,24 @@ namespace Griffin.GameServer.Handlers
             {
                 ModWish.CurrentEffect = 0;
             }
+        }
+
+        private List<uint> DeployedGunIds(uint uid, StageProgress? stageProgress, IEnumerable<uint>? fallback)
+        {
+            var set = new HashSet<uint>();
+            if (stageProgress is not null)
+                foreach (var g in stageProgress.Guns)
+                    if (g.Id != 0 && g.Id < 100000)
+                        set.Add(g.Id);
+            if (fallback is not null)
+                foreach (uint id in fallback)
+                    if (id != 0 && id < 100000)
+                        set.Add(id);
+            if (set.Count == 0 && accountState.Get<StageHandler.SavedLineup>(uid, "stage.lineup") is { } saved)
+                foreach (uint id in saved.Lineup)
+                    if (id != 0 && id < 100000)
+                        set.Add(id);
+            return set.ToList();
         }
     }
 }

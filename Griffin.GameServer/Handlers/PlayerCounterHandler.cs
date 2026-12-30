@@ -8,7 +8,7 @@ using Griffin.Common.Table;
 
 namespace Griffin.GameServer.Handlers
 {
-    public sealed class PlayerCounterHandler(IGunService gunService, ITableService tableService, IAchievementService achievements, ILobbyMiniGameService miniGames, ILoadingPictureService loadingPictures, IEventTaskService eventTasks, IBeginnerLevelService beginnerLevel, ICommanderLevelService commanderLevel, INewbeeQuestService newbee, IGuideQuestService guideQuests, IAccountStateService accountState, TreasureHandler treasure, ILobbyCookingService cooking) : PlayerCounterHandlerBase
+    public sealed class PlayerCounterHandler(IGunService gunService, ITableService tableService, IAchievementService achievements, ILobbyMiniGameService miniGames, ILoadingPictureService loadingPictures, IEventTaskService eventTasks, IBeginnerLevelService beginnerLevel, ICommanderLevelService commanderLevel, INewbeeQuestService newbee, IGuideQuestService guideQuests, IAccountStateService accountState, TreasureHandler treasure, ILobbyCookingService cooking, IControlRoomExamineService? gunExamine = null) : PlayerCounterHandlerBase
     {
         public override void HandlePlayerCounterSync(CS_PlayerCounterSync request, Connection connection)
         {
@@ -1765,7 +1765,6 @@ namespace Griffin.GameServer.Handlers
                     new PELLFAAPKOL { SystemId = 1, UniqueId = 402402 },
                     new PELLFAAPKOL { SystemId = 1, UniqueId = 402410 },
                     new PELLFAAPKOL { SystemId = 1, UniqueId = 402404 },
-                    new PELLFAAPKOL { SystemId = 49, UniqueId = 102411 },
                     new PELLFAAPKOL { SystemId = 1, UniqueId = 20002 },
                     new PELLFAAPKOL { SystemId = 1, UniqueId = 402406 },
                     new PELLFAAPKOL { SystemId = 1, UniqueId = 402401 },
@@ -1815,11 +1814,8 @@ namespace Griffin.GameServer.Handlers
                     new PELLFAAPKOL { SystemId = 1, UniqueId = 400110 },
                     new PELLFAAPKOL { SystemId = 1, UniqueId = 400103 },
                     new PELLFAAPKOL { SystemId = 1, UniqueId = 401710 },
-                    new PELLFAAPKOL { SystemId = 49, UniqueId = 101711 },
                     new PELLFAAPKOL { SystemId = 1, UniqueId = 400106 },
-                    new PELLFAAPKOL { SystemId = 49, UniqueId = 100111 },
                     new PELLFAAPKOL { SystemId = 1, UniqueId = 400105 },
-                    new PELLFAAPKOL { SystemId = 49, UniqueId = 100811 },
                     new PELLFAAPKOL { SystemId = 1, UniqueId = 400102 },
                     new PELLFAAPKOL { SystemId = 64, UniqueId = 20 },
                     new PELLFAAPKOL { SystemId = 1, UniqueId = 401702 },
@@ -1952,7 +1948,6 @@ namespace Griffin.GameServer.Handlers
                     new PELLFAAPKOL { SystemId = 1, UniqueId = 48027 },
                     new PELLFAAPKOL { SystemId = 1, UniqueId = 3000017 },
                     new PELLFAAPKOL { SystemId = 23, UniqueId = 29005 },
-                    new PELLFAAPKOL { SystemId = 49, UniqueId = 100831 },
                     new PELLFAAPKOL { SystemId = 2, UniqueId = 1 },
                     new PELLFAAPKOL { SystemId = 23, UniqueId = 11012 },
                     new PELLFAAPKOL { SystemId = 63, UniqueId = 40236 },
@@ -1981,7 +1976,6 @@ namespace Griffin.GameServer.Handlers
                     new PELLFAAPKOL { SystemId = 1, UniqueId = 16005 },
                     new PELLFAAPKOL { SystemId = 23, UniqueId = 99100 },
                     new PELLFAAPKOL { SystemId = 1, UniqueId = 20000 },
-                    new PELLFAAPKOL { SystemId = 49, UniqueId = 101731 },
                     new PELLFAAPKOL { SystemId = 63, UniqueId = 1241 },
                     new PELLFAAPKOL { SystemId = 64, UniqueId = 3 },
                     new PELLFAAPKOL { SystemId = 37, UniqueId = 440080 },
@@ -2039,7 +2033,6 @@ namespace Griffin.GameServer.Handlers
                     new PELLFAAPKOL { SystemId = 1, UniqueId = 26002 },
                     new PELLFAAPKOL { SystemId = 1, UniqueId = 31000 },
                     new PELLFAAPKOL { SystemId = 1, UniqueId = 11010 },
-                    new PELLFAAPKOL { SystemId = 49, UniqueId = 100131 },
                     new PELLFAAPKOL { SystemId = 23, UniqueId = 21000 },
                     new PELLFAAPKOL { SystemId = 23, UniqueId = 26002 },
                     new PELLFAAPKOL { SystemId = 1, UniqueId = 25000 },
@@ -2051,7 +2044,15 @@ namespace Griffin.GameServer.Handlers
                 }
             };
 
-            connection.Send(11, playerStatusCounterSync, playerStatusCounterSync2, playerStatusCounterSync3, playerStatusCounterSync4, playerStatusCounterSync5, playerStatusCounterSync6, playerStatusCounterSync7, playerStatusCounterSync8, playerStatusCounterSync9, playerStatusCounterSync10, playerStatusCounterSync11, playerStatusCounterSync12);
+            List<Google.Protobuf.IMessage> statusSyncs =
+            [
+                playerStatusCounterSync, playerStatusCounterSync2, playerStatusCounterSync3, playerStatusCounterSync4,
+                playerStatusCounterSync5, playerStatusCounterSync6, playerStatusCounterSync7, playerStatusCounterSync8,
+                playerStatusCounterSync9, playerStatusCounterSync10, playerStatusCounterSync11, playerStatusCounterSync12,
+            ];
+            if (gunExamine is not null)
+                statusSyncs.AddRange(gunExamine.CounterSyncs(connection.Account.Uid));
+            connection.Send(11, statusSyncs.ToArray());
 
             SC_CountSection countSection = new SC_CountSection
             {
@@ -2385,29 +2386,19 @@ namespace Griffin.GameServer.Handlers
                           PhaseRewards = { },
                           JGOJBNHMJJH = { },
                       },
-                      new CommonQuestCounters
-                      {
-                          Type = CommonQuestCounters.Types.Type.GunExamine,
-                          Rewards = { },
-                          PhaseRewards = { },
-                          JGOJBNHMJJH = { },
-                      },
+                      gunExamine is not null
+                          ? gunExamine.Counters(connection.Account.Uid)
+                          : new CommonQuestCounters
+                          {
+                              Type = CommonQuestCounters.Types.Type.GunExamine,
+                              Rewards = { },
+                              PhaseRewards = { },
+                              JGOJBNHMJJH = { },
+                          },
                       new CommonQuestCounters
                       {
                           Type = CommonQuestCounters.Types.Type.TpsShoot,
-                          Rewards =
-                          {
-                              { 100121u, false },
-                              { 102431u, false },
-                              { 100111u, false },
-                              { 100821u, false },
-                              { 100131u, false },
-                              { 101711u, false },
-                              { 100811u, false },
-                              { 100831u, false },
-                              { 101731u, false },
-                              { 101721u, false },
-                          },
+                          Rewards = { },
                           PhaseRewards = { },
                           JGOJBNHMJJH = { },
                       },

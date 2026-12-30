@@ -409,6 +409,14 @@ fn is_allowed_route(method: &Method, path: &str) -> bool {
             uid.parse::<u32>().is_ok_and(|id| id > 0)
                 && matches!(*sub, "update" | "remove")
         }
+        // Control Room (调度室) GM endpoints: inspect state, finish active dispatches, complete assessments, update level/weekly count/production.
+        (&Method::GET, ["accounts", uid, "controlroom"]) => {
+            uid.parse::<u32>().is_ok_and(|id| id > 0)
+        }
+        (&Method::POST, ["accounts", uid, "controlroom", op]) => {
+            uid.parse::<u32>().is_ok_and(|id| id > 0)
+                && matches!(*op, "finish-dispatches" | "complete-examine" | "update")
+        }
         _ => false,
     }
 }
@@ -524,6 +532,12 @@ mod tests {
         assert!(is_allowed_route(&Method::POST, "accounts/123/darkov/kit"));
         assert!(!is_allowed_route(&Method::POST, "accounts/0/darkov/items"));
         assert!(!is_allowed_route(&Method::DELETE, "accounts/123/darkov/items"));
+        assert!(is_allowed_route(&Method::GET, "accounts/123/controlroom"));
+        assert!(is_allowed_route(&Method::POST, "accounts/123/controlroom/finish-dispatches"));
+        assert!(is_allowed_route(&Method::POST, "accounts/123/controlroom/complete-examine"));
+        assert!(is_allowed_route(&Method::POST, "accounts/123/controlroom/update"));
+        assert!(!is_allowed_route(&Method::POST, "accounts/0/controlroom/finish-dispatches"));
+        assert!(!is_allowed_route(&Method::POST, "accounts/123/controlroom/other"));
         assert!(!is_allowed_route(&Method::POST, "accounts/abc/remoulding/traits"));
         assert!(!is_allowed_route(&Method::POST, "accounts/123/remoulding/characters"));
         assert!(is_allowed_route(&Method::POST, "commands"));

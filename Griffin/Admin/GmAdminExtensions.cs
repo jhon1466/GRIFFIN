@@ -1731,6 +1731,227 @@ public static class GmAdminExtensions
             return Results.Ok(new { uid, kit, grantedStacks, online = connections.Connections.Any(c => c.Account?.Uid == uid) });
         });
 
+        // Control Room (调度室) GM endpoints: inspect state/dispatches/assessments, finish active dispatches immediately,
+        // complete all doll assessments, and update level / weekly dispatch count / production storage.
+        api.MapGet("/accounts/{uid}/controlroom", async (uint uid,
+            GriffinDbContext db, ITableService tables, IAccountStateService accountState, IGunService guns,
+            IControlRoomExamineService examine, ConnectionManager connections) =>
+        {
+            if (!await db.Accounts.AnyAsync(a => a.Uid == uid))
+                return Results.NotFound(new { error = "No existe esa cuenta." });
+
+            ControlRoomHandler.RoomState state;
+            lock (AccountLock.For(uid))
+                state = ControlRoomHandler.LoadNormalized(accountState, tables, uid);
+
+            uint syncExp = ControlRoomHandler.ComputeSyncExp(guns.GetPlayerGuns(uid));
+            List<ControlRoomData> roomRows = tables.GetTable<ControlRoomData>().OrderBy(r => TableFields.U(r, 1)).ToList();
+            uint maxLevel = roomRows.Count > 0 ? TableFields.U(roomRows[^1], 1) : 36u;
+            ControlRoomData? nextRow = roomRows.FirstOrDefault(r => TableFields.U(r, 1) == state.Level + 1);
+            uint nextLevelExp = nextRow is null ? 0u : TableFields.U(nextRow, 2);
+            uint nextLevelCost = nextRow is null ? 0u : TableFields.Map(nextRow, 3).Where(p => p.Key == 191001u).Select(p => p.Value).FirstOrDefault();
+
+            int buildingMaterials = await db.Items.AsNoTracking()
+                .Where(i => i.Account.Uid == uid && i.ItemId == 191001)
+                .Select(i => i.Count)
+                .FirstOrDefaultAsync();
+
+            Dictionary<long, string> cnLang = tables.GetTable<LangPackageTableCnData>()
+                .GroupBy(r => r.Id).ToDictionary(g => g.Key, g => g.First().Content);
+            Dictionary<uint, ControlRoomDispatchPlaceData> placesById = tables.GetTable<ControlRoomDispatchPlaceData>()
+                .Where(p => TableFields.U(p, 1) != 0)
+                .GroupBy(p => TableFields.U(p, 1))
+                .ToDictionary(g => g.Key, g => g.First());
+
+            long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            var dispatches = state.Dispatches.OrderBy(kv => kv.Key).Select(kv =>
+            {
+                placesById.TryGetValue(kv.Key, out ControlRoomDispatchPlaceData? place);
+                uint duration = place is null ? 72000u : TableFields.U(place, 7);
+                if (duration == 0) duration = 72000u;
+                long elapsed = Math.Max(0, now - kv.Value.Start);
+                long remaining = Math.Max(0, duration - elapsed);
+                string placeName = place?.Name is not null && cnLang.TryGetValue(place.Name.Id, out string? nm) ? nm : $"#{kv.Key}";
+                return new
+                {
+                    placeId = kv.Key,
+                    placeName,
+                    guns = kv.Value.Guns,
+                    tags = kv.Value.Tags,
+                    startReal = kv.Value.Start,
+                    durationSec = duration,
+                    remainingSec = remaining,
+                    ready = remaining == 0,
+                };
+            }).ToArray();
+
+            var (stSecPerUnit, _, stCapUnits) = ControlRoomHandler.ComputeStaminaParams(tables, state.Level);
+            uint stUnits = stSecPerUnit > 0 ? Math.Min(stCapUnits, (uint)Math.Floor(Math.Max(0, state.StaminaSeconds) / stSecPerUnit)) : 0u;
+            var (gainSecPerUnit, _, gainCapUnits) = ControlRoomHandler.ComputeGainParams(tables, state.GainItem, state.Level);
+            uint gainUnits = gainSecPerUnit > 0 ? Math.Min(gainCapUnits, (uint)Math.Floor(Math.Max(0, state.GainSeconds) / gainSecPerUnit)) : 0u;
+            var (claimedTasks, totalTasks, claimedFinals, totalDolls) = examine.ProgressSummary(uid);
+
+            return Results.Ok(new
+            {
+                uid,
+                online = connections.Connections.Any(c => c.Account?.Uid == uid),
+                level = state.Level,
+                maxLevel,
+                syncExp,
+                nextLevelExp,
+                nextLevelCost,
+                buildingMaterials,
+                weeklyCompleted = state.Completed,
+                weekKey = state.WeekKey,
+                claimedMilestones = state.ClaimedTotals.Count,
+                staminaUnits = stUnits,
+                staminaCap = stCapUnits,
+                gainItem = state.GainItem,
+                gainUnits,
+                gainCap = gainCapUnits,
+                examineTasksClaimed = claimedTasks,
+                examineTasksTotal = totalTasks,
+                examineFinalsClaimed = claimedFinals,
+                examineFinalsTotal = totalDolls,
+                dispatches,
+            });
+        });
+
+        api.MapPost("/accounts/{uid}/controlroom/finish-dispatches", async (uint uid,
+            GriffinDbContext db, ITableService tables, IAccountStateService accountState,
+            ConnectionManager connections, ILoggerFactory loggerFactory) =>
+        {
+            if (!await db.Accounts.AnyAsync(a => a.Uid == uid))
+                return Results.NotFound(new { error = "No existe esa cuenta." });
+
+            Dictionary<uint, uint> durations = tables.GetTable<ControlRoomDispatchPlaceData>()
+                .Where(p => TableFields.U(p, 1) != 0)
+                .GroupBy(p => TableFields.U(p, 1))
+                .ToDictionary(g => g.Key, g => Math.Max(72000u, TableFields.U(g.First(), 7)));
+
+            long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            int finished = 0;
+            int total = 0;
+            ControlRoomHandler.RoomState saved;
+
+            lock (AccountLock.For(uid))
+            {
+                ControlRoomHandler.RoomState state = ControlRoomHandler.LoadNormalized(accountState, tables, uid);
+                total = state.Dispatches.Count;
+                foreach ((uint placeId, ControlRoomHandler.Dispatch dispatch) in state.Dispatches)
+                {
+                    uint dur = durations.GetValueOrDefault(placeId, 72000u);
+                    long readyStart = now - dur - 60;
+                    if (dispatch.Start > readyStart)
+                    {
+                        dispatch.Start = readyStart;
+                        finished++;
+                    }
+                }
+                accountState.Set(uid, ControlRoomHandler.StateKey, state);
+                saved = state;
+            }
+
+            Connection? live = connections.Connections.FirstOrDefault(c => c.Account?.Uid == uid);
+            if (live is not null)
+            {
+                try { live.SendBackgroundPush(ControlRoomHandler.BuildInfoMessage(live, saved)); }
+                catch (Exception ex) { loggerFactory.CreateLogger("GmAdmin").LogWarning(ex, "Could not push ControlRoom dispatch completion to account {Uid}.", uid); }
+            }
+
+            await AuditAsync(app, uid, "controlroom.finish_dispatches", new { finished, total });
+            return Results.Ok(new { uid, finished, total, online = live is not null });
+        });
+
+        api.MapPost("/accounts/{uid}/controlroom/complete-examine", async (uint uid,
+            GriffinDbContext db, IControlRoomExamineService examine,
+            ConnectionManager connections, ILoggerFactory loggerFactory) =>
+        {
+            if (!await db.Accounts.AnyAsync(a => a.Uid == uid))
+                return Results.NotFound(new { error = "No existe esa cuenta." });
+
+            var (newTasks, newFinals, totalTasks, totalDolls, liveMessages) = examine.CompleteAllForGm(uid);
+
+            Connection? live = connections.Connections.FirstOrDefault(c => c.Account?.Uid == uid);
+            if (live is not null && liveMessages.Count > 0)
+            {
+                try
+                {
+                    foreach (Google.Protobuf.IMessage msg in liveMessages)
+                        live.SendBackgroundPush(msg);
+                }
+                catch (Exception ex)
+                {
+                    loggerFactory.CreateLogger("GmAdmin").LogWarning(ex, "Could not push ControlRoom examine completion to account {Uid}.", uid);
+                }
+            }
+
+            await AuditAsync(app, uid, "controlroom.complete_examine", new { newTasks, newFinals, totalTasks, totalDolls });
+            return Results.Ok(new { uid, newTasks, newFinals, totalTasks, totalDolls, online = live is not null });
+        });
+
+        api.MapPost("/accounts/{uid}/controlroom/update", async (uint uid, ControlRoomUpdateRequest request,
+            GriffinDbContext db, ITableService tables, IAccountStateService accountState,
+            ConnectionManager connections, ILoggerFactory loggerFactory) =>
+        {
+            if (!await db.Accounts.AnyAsync(a => a.Uid == uid))
+                return Results.NotFound(new { error = "No existe esa cuenta." });
+
+            uint maxLevel = tables.GetTable<ControlRoomData>().Select(r => TableFields.U(r, 1)).DefaultIfEmpty(36u).Max();
+            long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            ControlRoomHandler.RoomState saved;
+
+            lock (AccountLock.For(uid))
+            {
+                ControlRoomHandler.RoomState state = ControlRoomHandler.LoadNormalized(accountState, tables, uid);
+                if (request.Level is uint lv)
+                {
+                    uint clamped = Math.Clamp(lv, 1u, maxLevel);
+                    if (clamped != state.Level)
+                    {
+                        var (oldStSec, _, _) = ControlRoomHandler.ComputeStaminaParams(tables, state.Level);
+                        var (oldGainSec, _, _) = ControlRoomHandler.ComputeGainParams(tables, state.GainItem, state.Level);
+                        double stUnits = oldStSec > 0 ? state.StaminaSeconds / oldStSec : 0;
+                        double gainUnits = oldGainSec > 0 ? state.GainSeconds / oldGainSec : 0;
+                        state.Level = clamped;
+                        var (newStSec, newStCap, _) = ControlRoomHandler.ComputeStaminaParams(tables, state.Level);
+                        var (newGainSec, newGainCap, _) = ControlRoomHandler.ComputeGainParams(tables, state.GainItem, state.Level);
+                        state.StaminaSeconds = Math.Min(newStCap, stUnits * newStSec);
+                        if (newGainSec > 0)
+                            state.GainSeconds = Math.Min(newGainCap, gainUnits * newGainSec);
+                    }
+                }
+                if (request.WeeklyCompleted is uint completed)
+                    state.Completed = Math.Min(completed, 999u);
+                if (request.ResetWeeklyClaims)
+                    state.ClaimedTotals.Clear();
+                if (request.FillProduction)
+                {
+                    var (_, stCapSec, _) = ControlRoomHandler.ComputeStaminaParams(tables, state.Level);
+                    state.StaminaSeconds = stCapSec;
+                    state.StaminaTick = now;
+                    var (_, gainCapSec, _) = ControlRoomHandler.ComputeGainParams(tables, state.GainItem, state.Level);
+                    if (gainCapSec > 0)
+                    {
+                        state.GainSeconds = gainCapSec;
+                        state.GainTick = now;
+                    }
+                }
+                accountState.Set(uid, ControlRoomHandler.StateKey, state);
+                saved = state;
+            }
+
+            Connection? live = connections.Connections.FirstOrDefault(c => c.Account?.Uid == uid);
+            if (live is not null)
+            {
+                try { live.SendBackgroundPush(ControlRoomHandler.BuildInfoMessage(live, saved)); }
+                catch (Exception ex) { loggerFactory.CreateLogger("GmAdmin").LogWarning(ex, "Could not push ControlRoom update to account {Uid}.", uid); }
+            }
+
+            await AuditAsync(app, uid, "controlroom.update", new { saved.Level, saved.Completed, request.FillProduction, request.ResetWeeklyClaims });
+            return Results.Ok(new { uid, level = saved.Level, weeklyCompleted = saved.Completed, fillProduction = request.FillProduction, online = live is not null });
+        });
+
         return app;
     }
 
@@ -1919,6 +2140,7 @@ public static class GmAdminExtensions
     public sealed record DarkovRemoveItemRequest(string Container, int Slot, uint? ConfirmUid = null);
     public sealed record DarkovUpdateProfileRequest(uint? WorldLevel = null, uint? Exp = null, int? StashSlots = null, int? SafeBoxSlots = null, int? ExtraBagSlots = null, Dictionary<string, uint>? Currencies = null);
     public sealed record DarkovKitRequest(string? Kit = "top_gear");
+    public sealed record ControlRoomUpdateRequest(uint? Level = null, uint? WeeklyCompleted = null, bool FillProduction = false, bool ResetWeeklyClaims = false);
 }
 
 public sealed record EventOpenRequest(int Days);
