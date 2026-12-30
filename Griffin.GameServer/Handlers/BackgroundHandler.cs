@@ -6,7 +6,7 @@ namespace Griffin.GameServer.Handlers
 {
     public sealed class BackgroundHandler(IBackgroundService backgroundService, IAccountStateService accountState,
         IDailyQuestProgressService questProgress, IBattlepassService battlepass, IEventTaskService eventTasks,
-        ILobbyCookingService cooking, Services.Darkov.IDarkovSeasonService? darkovSeason = null) : BackgroundHandlerBase
+        ILobbyCookingService cooking, Services.Darkov.IDarkovSeasonService? darkovSeason = null, IControlRoomExamineService? gunExamine = null) : BackgroundHandlerBase
     {
         public override void HandleBackgroundInfo(CS_BackgroundInfo request, Connection connection)
         {
@@ -17,7 +17,7 @@ namespace Griffin.GameServer.Handlers
             connection.Send(new SC_BackgroundInfo { Background = background });
             // the login counter syncs held back by the first CS_QuestCount (A-294)
             if (connection.Account is not null && LoginSyncs.TakePending(connection))
-                connection.SendAutoEncrypted(LoginSyncs.Build(connection.Account.Uid, questProgress, battlepass, eventTasks, cooking, connection.GameClockSeconds(), darkovSeason));
+                connection.SendAutoEncrypted(LoginSyncs.Build(connection.Account.Uid, questProgress, battlepass, eventTasks, cooking, connection.GameClockSeconds(), darkovSeason, gunExamine));
         }
 
         public override void HandleBackgroundChange(CS_BackgroundChange request, Connection connection)

@@ -29,7 +29,8 @@ namespace Griffin.GameServer.Handlers
         IRewardService rewardService,
         IItemUseService itemUse,
         ILoveService love,
-        ILoveBackfillService loveBackfill) : LoveHandlerBase
+        ILoveBackfillService loveBackfill,
+        IControlRoomExamineService? gunExamine = null) : LoveHandlerBase
     {
         private readonly long maxExpInit = MaxExp = love.Threshold(love.Cap);
 
@@ -140,6 +141,8 @@ namespace Griffin.GameServer.Handlers
             // the event button as soon as the bar fills, like the cooking already does (client GCOMAELGEBE.EMKCGGPCBLO / EHBOAKKCOAK, A-228).
             if (love.Pending(gun) is { } filled)
                 bundle.Add(new SC_LoveLevelUpdate { GunId = gun.GunId, JLHFICPMAEI = gun.LoveLevel, FDKIHAPHHPD = filled.Suffix });
+            if (gunExamine is not null)
+                bundle.AddRange(gunExamine.OnGiftSent(uid, gun.GunId, (uint)spend.Values.Sum()));
             connection.SendAutoEncrypted(bundle.ToArray());
             // the daily-task counter goes after the gift answer (it used to arrive before it: the answer has to be the first thing the client gets)
             questProgress.AddCondition(uid, conditionClass: 1303, link: "4015", amount: (uint)spend.Values.Sum());
@@ -172,6 +175,8 @@ namespace Griffin.GameServer.Handlers
             gunService.Save();
             // client order of this message: field 2 = pending event, field 3 = level
             upgrade.Add(new SC_LoveUpgradeDirectly { GunId = gun.GunId, FDKIHAPHHPD = love.Pending(gun)?.Suffix ?? 0, JLHFICPMAEI = gun.LoveLevel });
+            if (gunExamine is not null)
+                upgrade.AddRange(gunExamine.OnGiftSent(connection.Account.Uid, gun.GunId, 1));
             connection.SendAutoEncrypted(upgrade.ToArray());
         }
 

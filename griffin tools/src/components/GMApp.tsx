@@ -11,6 +11,7 @@ import traitMapping from '../data/trait_mapping.json';
 import ServerPanel from './ServerPanel';
 import ApkPatcherPanel from './ApkPatcherPanel';
 import DarkovOpsPanel from './DarkovOpsPanel';
+import ControlRoomOpsCard from './ControlRoomOpsCard';
 import { Lights, SantaHat, Snow, SnowDrift, celebrate, createChristmas } from './Christmas';
 
 type TraitMeta = {
@@ -1303,6 +1304,16 @@ export default function GMApp() {
                 </>
               )}</Show>
             </form>
+
+            <ControlRoomOpsCard
+              language={language()}
+              connected={connected()}
+              busy={busy()}
+              initialUid={itemUid() || String((accountDetail()?.account as Record<string, unknown> | undefined)?.uid ?? '')}
+              request={request}
+              notify={notify}
+              setLastAction={setLastAction}
+            />
           </div></Show><Show when={notice()}>{(n) => <div class={`result-banner mt-4 ${n().error ? 'error-banner' : ''}`}><Check size={15}/><span>{n().text}</span></div>}</Show></Show>
 
           <Show when={tab() === 'events'}><div class="mb-5 flex items-end justify-between"><div><h2 class="section-title">{t('eventsTitle')}</h2><p class="section-subtitle">{t('eventsHint')}</p></div><button class="quiet-button" disabled={!connected() || busy()} onClick={() => void loadEvents()}><RefreshCw size={14}/> {t('eventsLoad')}</button></div><div class="mb-4 flex items-start gap-3 rounded-lg border border-amber-400/40 bg-amber-500/10 p-3 text-[12px] leading-relaxed text-amber-200"><CircleHelp size={16} class="mt-0.5 shrink-0"/><span><b>EXPERIMENTAL</b> · {t('eventsExperimental')}</span></div><section class="surface-card p-5"><div class="mb-4 flex items-center gap-3"><label class="search-field"><Search size={14}/><input placeholder={t('eventsSearch')} value={eventQuery()} onInput={(e) => setEventQuery(e.currentTarget.value)}/></label><label class="flex items-center gap-2 text-[12px] text-ice-300"><input type="checkbox" checked={eventOnlyOpen()} onChange={(e) => setEventOnlyOpen(e.currentTarget.checked)}/>{t('eventsOnlyOpen')}</label><label class="flex items-center gap-2 text-[12px] text-ice-300">{t('eventsDays')}<input class="input-field w-20" value={eventDays()} onInput={(e) => setEventDays(e.currentTarget.value)}/></label></div><Show when={shownEvents().length > 0} fallback={<div class="empty-log"><CalendarDays size={18}/><span>{events().length ? t('eventsNone') : t('eventsLoad')}</span></div>}><div class="max-h-[560px] overflow-y-auto"><For each={shownEvents()}>{(event) => <div class="flex items-center gap-3 border-t border-white/[0.06] py-3"><img class="size-14 shrink-0 rounded-md bg-white/[0.04] object-contain" src={`/catalog/events/${event.id}.webp`} alt="" loading="lazy" onError={(e) => { e.currentTarget.style.visibility = 'hidden'; }}/><div class="min-w-0 flex-1"><div class="text-[13px] font-semibold">{eventTitle(event)} <span class="text-ice-500">#{event.id}</span></div><Show when={eventTitle(event) !== event.name && event.name}><div class="text-[11px] text-ice-500">{event.name}</div></Show><div class="mt-1 text-[11px] text-ice-500">{t('eventsType')} {event.type} · {t('eventsOfficial')}: {day(event.officialOpen)} → {day(event.officialClose)}<Show when={event.open !== null}> · <span class="text-aqua-300">{t('eventsUntil')} {day(event.close ?? 0)}</span></Show></div></div><button class={event.open !== null ? 'quiet-button' : 'primary-button'} disabled={busy()} onClick={() => void toggleEvent(event)}>{event.open !== null ? t('eventsClose') : t('eventsOpen')}</button></div>}</For></div></Show></section></Show>

@@ -16,7 +16,7 @@ namespace Griffin.GameServer.Handlers
         IBattlepassService battlepass,
         IEventTaskService eventTasks,
         ILobbyCookingService cooking,
-        IItemService itemService, TreasureHandler treasure, Services.Darkov.IDarkovSeasonService? darkovSeason = null) : QuestCountHandlerBase
+        IItemService itemService, TreasureHandler treasure, Services.Darkov.IDarkovSeasonService? darkovSeason = null, IControlRoomExamineService? gunExamine = null) : QuestCountHandlerBase
     {
         private const string PointsDayKey = "quest.daily.points-day";
 
@@ -87,6 +87,14 @@ namespace Griffin.GameServer.Handlers
                 // Darkov season tasks & stage milestones (荒途札记 56 tasks / 6 stages, Type 76 -> CounterSystem 92)
                 if (darkovSeason is not null)
                     quest.Counters.Add(darkovSeason.Counters(connection.Account.Uid));
+                // Control Room doll assessments (调度考核 213 tasks / 71 dolls, Type 39 -> CounterSystem 49)
+                // Official Capture #12 (seq=215/259/296/363/523/557): SC_CountSection precedes SC_QuestCount so PhaseRewards merges on every Control Room entry.
+                if (gunExamine is not null)
+                {
+                    CommonQuestCounters examineCounters = gunExamine.Counters(connection.Account.Uid);
+                    quest.Counters.Add(examineCounters);
+                    connection.SendUnsequenced(new SC_CountSection { Counters = { examineCounters } });
+                }
             }
 
             connection.Send(1, new SC_QuestCount
@@ -167,7 +175,7 @@ namespace Griffin.GameServer.Handlers
                 },
             });
             if (connection.Account is not null && !LoginSyncs.Defer(connection))
-                connection.SendAutoEncrypted(LoginSyncs.Build(connection.Account.Uid, questProgress, battlepass, eventTasks, cooking, connection.GameClockSeconds(), darkovSeason));
+                connection.SendAutoEncrypted(LoginSyncs.Build(connection.Account.Uid, questProgress, battlepass, eventTasks, cooking, connection.GameClockSeconds(), darkovSeason, gunExamine));
         }
     }
 
@@ -183,13 +191,15 @@ namespace Griffin.GameServer.Handlers
         private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Connection, object> Pending = new();
 
         public static Google.Protobuf.IMessage[] Build(uint uid, IDailyQuestProgressService questProgress, IBattlepassService battlepass, IEventTaskService eventTasks,
-            ILobbyCookingService cooking, long now, Services.Darkov.IDarkovSeasonService? darkovSeason = null)
+            ILobbyCookingService cooking, long now, Services.Darkov.IDarkovSeasonService? darkovSeason = null, IControlRoomExamineService? gunExamine = null)
         {
             IEnumerable<Google.Protobuf.IMessage> all = questProgress.CounterSyncs(uid)
                 .Concat(battlepass.CounterSyncs(uid))
                 .Concat(eventTasks.CounterSyncs(uid));
             if (darkovSeason is not null)
                 all = all.Concat(darkovSeason.CounterSyncs(uid));
+            if (gunExamine is not null)
+                all = all.Concat(gunExamine.CounterSyncs(uid));
             return all.Concat(cooking.CafeSyncs(uid, now)).ToArray();
         }
 

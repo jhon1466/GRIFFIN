@@ -33,7 +33,7 @@ namespace Griffin.GameServer.Handlers
         IGuildService guilds,
         INrtPvpService nrtPvp,
         ILobbyCookingService cooking,
-        IItemService itemService, TreasureHandler treasure, Services.Darkov.IDarkovSeasonService? darkovSeason = null) : CommonQuestHandlerBase
+        IItemService itemService, TreasureHandler treasure, Services.Darkov.IDarkovSeasonService? darkovSeason = null, IControlRoomExamineService? gunExamine = null) : CommonQuestHandlerBase
     {
         /// <summary>The daily activity points (DailyQuestData rewards 8000:20/8000:10): the client fills the chest bar from this balance.</summary>
         internal const uint DailyPointsItem = 8000;
@@ -230,6 +230,25 @@ namespace Griffin.GameServer.Handlers
                 return;
             }
 
+            if (request.Type == CommonQuestCounters.Types.Type.GunExamine && gunExamine is not null)
+            {
+                // Control Room doll assessment tasks (调度考核, Type 39 -> CounterSystem 49)
+                List<IMessage> examineMessages = [];
+                List<uint> takenExamine = gunExamine.ClaimTasks(connection.Account.Uid, request.QuestId, examineMessages, out HNINDAOJCKP examineError);
+                if (takenExamine.Count == 0)
+                {
+                    connection.Refuse(MsgId.MsgCsCommonQuestTakeReward, examineError);
+                    return;
+                }
+
+                drops.Finish(examineMessages);
+                examineMessages.Add(new SC_CommonQuestTakeReward { Type = request.Type, QuestId = { takenExamine } });
+                examineMessages.Add(new SC_CommonQuestCountUpdate { Counters = gunExamine.Counters(connection.Account.Uid) });
+                connection.SendAutoEncrypted(ClaimBatch.Order(examineMessages, FMMNODBGEJC.ControlRoomGunExamineReward,
+                    m => m is SC_CommonQuestTakeReward or SC_CommonQuestCountUpdate));
+                return;
+            }
+
             if (battlepass.IsTaskType(request.Type))
             {
                 // the battle pass tasks (A-207): finished ones are paid once per period
@@ -325,6 +344,7 @@ namespace Griffin.GameServer.Handlers
                     or CommonQuestCounters.Types.Type.BattlepassSeason => FMMNODBGEJC.BattlepassQuest,
                 CommonQuestCounters.Types.Type.Achievement => FMMNODBGEJC.AchievementQuestReward,
                 CommonQuestCounters.Types.Type.AchievementChallenge => FMMNODBGEJC.AchievementChallengeQuestReward,
+                CommonQuestCounters.Types.Type.GunExamine => FMMNODBGEJC.ControlRoomGunExamineReward,
                 _ => FMMNODBGEJC.NoneNull,
             };
             return ClaimBatch.Order(messages, source, m => m is SC_CommonQuestTakeReward or SC_CommonQuestTakePhaseReward);
@@ -351,6 +371,28 @@ namespace Griffin.GameServer.Handlers
                 stageMessages.Add(new SC_CommonQuestTakePhaseReward { Type = request.Type, PhaseId = { takenStages } });
                 stageMessages.Add(new SC_CommonQuestCountUpdate { Counters = darkovSeason.Counters(connection.Account.Uid) });
                 connection.SendAutoEncrypted(ClaimBatch.Order(stageMessages, (FMMNODBGEJC)522, m => m is SC_CommonQuestTakePhaseReward or SC_CommonQuestCountUpdate));
+                return;
+            }
+
+            if (request.Type == CommonQuestCounters.Types.Type.GunExamine && gunExamine is not null)
+            {
+                // Control Room doll assessment 3/3 final reward (ControlRoomExamineRewardData)
+                List<IMessage> finalMessages = [];
+                List<uint> takenFinals = gunExamine.ClaimFinalRewards(connection.Account.Uid, request.PhaseId, finalMessages, out HNINDAOJCKP finalError);
+                if (takenFinals.Count == 0)
+                {
+                    connection.Refuse(MsgId.MsgCsCommonQuestTakePhaseReward, finalError);
+                    return;
+                }
+
+                CommonQuestCounters fresh = gunExamine.Counters(connection.Account.Uid);
+                drops.Finish(finalMessages);
+                finalMessages.Add(new SC_CommonQuestTakePhaseReward { Type = request.Type, PhaseId = { takenFinals } });
+                // SC_CountSection merges PhaseRewards in the client (see ActivityHandler.HandleActivityLotteryInfo)
+                finalMessages.Add(new SC_CountSection { Counters = { fresh } });
+                finalMessages.Add(new SC_CommonQuestCountUpdate { Counters = fresh });
+                connection.SendAutoEncrypted(ClaimBatch.Order(finalMessages, FMMNODBGEJC.ControlRoomGunExamineFinalReward,
+                    m => m is SC_CommonQuestTakePhaseReward or SC_CountSection or SC_CommonQuestCountUpdate));
                 return;
             }
 

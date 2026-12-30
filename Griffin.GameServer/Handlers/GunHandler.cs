@@ -25,7 +25,8 @@ namespace Griffin.GameServer.Handlers
         IAchievementService achievements, ILoadingPictureService loadingPictures,
         IWeaponRepository weaponRepositoryForReset,
         IGunListService gunList,
-        TreasureHandler treasure) : GunHandlerBase
+        TreasureHandler treasure,
+        IControlRoomExamineService? gunExamine = null) : GunHandlerBase
     {
         /// <summary>
         /// The reset event (activity type 38, "重置详情"): the character goes back to level 1, class 1, without experience, keys and core, and the weapon to level 1 and
@@ -366,7 +367,10 @@ namespace Griffin.GameServer.Handlers
             if (before < RemouldingCores.UnlockLevel && result.Level >= RemouldingCores.UnlockLevel && RemouldingCores.CoreOf(result.GunId) is var core and not 0)
                 levelUp.PDGOLKFCJFH.Add(core);
 
-            connection.SendAutoEncrypted<Google.Protobuf.IMessage>(levelUp, result.Spent);
+            List<Google.Protobuf.IMessage> levelUpBundle = [levelUp, result.Spent];
+            if (gunExamine is not null)
+                levelUpBundle.AddRange(gunExamine.OnGunLevelChanged(uid, result.GunId));
+            connection.SendAutoEncrypted(levelUpBundle.ToArray());
             connection.SendAutoEncrypted(treasure.MissionUpdates(uid));
             if (achievements.NewlyCompleted(uid, achievementsBefore) is { } unlocked)
                 connection.Send(new SC_CommonQuestCountUpdate { Counters = unlocked });
