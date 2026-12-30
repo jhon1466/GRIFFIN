@@ -11,7 +11,8 @@ namespace Griffin.GameServer.Handlers
             if (connection.Account is null)
                 return;
 
-            connection.Send(new SC_DishBagInfo { Info = cooking.Bag(connection.Account.Uid) });
+            long now = connection.GameClockSeconds();
+            CookingSession.SendBag(connection, cooking.Bag(connection.Account.Uid, now), now);
         }
     }
 }

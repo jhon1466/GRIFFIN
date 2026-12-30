@@ -4,6 +4,8 @@ using Griffin.Common.Table;
 using Griffin.Database.Entities;
 using Griffin.Database.Services;
 using Serilog;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Griffin.GameServer.Services
 {
@@ -23,13 +25,29 @@ namespace Griffin.GameServer.Services
 
     public sealed class CookState
     {
+        // Other versions also store cafe progress in this document. Keep fields we do not understand.
+        [JsonExtensionData]
+        public Dictionary<string, JsonElement>? Extra { get; set; }
+
         public uint Proficiency { get; set; }
         /// <summary>Dishes cooked at least once (= unlocked in the illustrated book).</summary>
         public Dictionary<uint, DishFlags> Dishes { get; set; } = [];
         /// <summary>Milestone group → highest claimed level.</summary>
         public Dictionary<uint, uint> Milestones { get; set; } = [];
+        // All cooked dishes expire at the same 05:00 China reset. Permanent progress has no expiry.
         public List<BagDish> Bag { get; set; } = [];
+        public long BagDay { get; set; } = -1;
+
+        internal CookState WithEmptyBag(long day)
+        {
+            // AccountStateService caches the object. A read or a refused gift must not mutate it.
+            var copy = (CookState)MemberwiseClone();
+            copy.Bag = [];
+            copy.BagDay = day;
+            return copy;
+        }
         public long DinnerDay { get; set; } = -1;
+        public uint DinnersMade { get; set; }
         public uint DinnerType { get; set; }
         public uint DinnerGun { get; set; }
         public long CoffeeDay { get; set; } = -1;
@@ -84,7 +102,7 @@ namespace Griffin.GameServer.Services
 
         EOBBIJAPFPD Info(uint uid);
 
-        Activities Bag(uint uid);
+        Activities Bag(uint uid, long now);
 
         uint Proficiency(uint uid);
 
@@ -97,7 +115,7 @@ namespace Griffin.GameServer.Services
         /// column 3 when it is the favourite condiment of the character who cooked, column 4 otherwise). Before, the group and the level were sent:
         /// group 3 (战斧牛排) became row 3 (芝士烤土豆 level 3), so the steak showed and applied the potato.
         /// </summary>
-        (uint BuffRow, uint CondimentBuff, bool Used) DinnerForClient(uint uid);
+        (uint BuffRow, uint CondimentBuff, bool Used) DinnerForClient(uint uid, long now);
 
         /// <summary>The favourite condiment (LobbyCookDailyData id) of each character (SC_LobbyBuffInfo field KGHAGBOFCMD).</summary>
         static readonly IReadOnlyDictionary<uint, uint> Condiments = new Dictionary<uint, uint> { [1001] = 5, [1008] = 4, [1009] = 5, [1013] = 48, [1015] = 5, [1017] = 5, [1021] = 5, [1022] = 4, [1023] = 4, [1024] = 5, [1025] = 4, [1026] = 5, [1027] = 4, [1029] = 4, [1032] = 7, [1033] = 4, [1034] = 5, [1035] = 4, [1036] = 4, [1038] = 5, [1039] = 8, [1040] = 4, [1042] = 5, [1043] = 4, [1044] = 5, [1045] = 5, [1047] = 4, [1048] = 4, [1049] = 4, [1050] = 4, [1051] = 4, [1052] = 4, [1053] = 5, [1054] = 4, [1055] = 4, [1056] = 4, [1057] = 4, [1058] = 4, [1059] = 4, [1060] = 5, [1061] = 5, [1062] = 4, [1063] = 4, [1064] = 5, [1065] = 5, [1066] = 4, [1068] = 4, [1069] = 4, [1070] = 5, [1071] = 4, [1072] = 4, [1073] = 5, [1074] = 4, [1076] = 4, [1077] = 4 };
@@ -112,11 +130,11 @@ namespace Griffin.GameServer.Services
         HNINDAOJCKP UpgradeCafe(uint uid, uint lobbyLevel, out uint level);
         IReadOnlyList<UserDropCache> GrantCafeDrops(uint uid, long now, uint stamina, List<IMessage> updates);
 
-        HNINDAOJCKP StartCook(uint uid, uint group, uint gun, List<IMessage> messages);
+        HNINDAOJCKP StartCook(uint uid, uint group, uint gun, List<IMessage> messages, long now);
 
-        HNINDAOJCKP Cook(uint uid, IReadOnlyList<uint> ingredients, uint gun, uint wildcardId, List<IMessage> messages);
+        HNINDAOJCKP Cook(uint uid, IReadOnlyList<uint> ingredients, uint gun, uint wildcardId, List<IMessage> messages, long now);
 
-        HNINDAOJCKP Gift(uint uid, CS_LobbyDishGift request, List<IMessage> messages);
+        HNINDAOJCKP Gift(uint uid, CS_LobbyDishGift request, List<IMessage> messages, long now);
 
         /// <summary>The PropertyData rows the dishes given to a character switched on (the row of the level each property reached), A-76.</summary>
         IReadOnlyList<uint> FoodRows(uint uid, uint gunId);
@@ -193,12 +211,12 @@ namespace Griffin.GameServer.Services
             }
         }
 
-        public Activities Bag(uint uid)
+        public Activities Bag(uint uid, long now)
         {
             lock (AccountLock.For(uid))
             {
                 Activities bag = new();
-                foreach (BagDish entry in Load(uid).Bag.Where(b => b.Count > 0))
+                foreach (BagDish entry in LoadDishBag(uid, now).Bag.Where(b => b.Count > 0))
                 {
                     if (!bag.DABKAEIBBGA.TryGetValue(entry.Dish, out Activities.Types.LoungeChatRoom? ranks))
                         bag.DABKAEIBBGA[entry.Dish] = ranks = new Activities.Types.LoungeChatRoom();
@@ -227,12 +245,12 @@ namespace Griffin.GameServer.Services
             }
         }
 
-        public (uint BuffRow, uint CondimentBuff, bool Used) DinnerForClient(uint uid)
+        public (uint BuffRow, uint CondimentBuff, bool Used) DinnerForClient(uint uid, long now)
         {
             lock (AccountLock.For(uid))
             {
                 CookState state = Load(uid);
-                if (state.DinnerDay != Day(Now()))
+                if (state.DinnerDay != Day(now))
                     return (0u, 0u, false);
 
                 uint level = Math.Max(1u, DinnerLevel(state, state.DinnerType));
@@ -241,8 +259,7 @@ namespace Griffin.GameServer.Services
                     .OrderByDescending(r => TableFields.U(r, 6)).FirstOrDefault();
 
                 // the condiment of the weekday (Monday 1 ... Sunday 7, on the game day that resets at 05:00), stronger when it is the cook's favourite
-                int weekday = (int)GameDay.Now().DayOfWeek;
-                uint today = (uint)(weekday == 0 ? 7 : weekday);
+                uint today = (uint)((Day(now) + 3) % 7 + 1); // Unix day zero was a Thursday.
                 IMessage? condiment = tableService.GetTable<LobbyCookDailyData>().Cast<IMessage>().FirstOrDefault(r => TableFields.U(r, 1) == today);
                 uint condimentBuff = condiment is null ? 0
                     : ILobbyCookingService.Condiments.GetValueOrDefault(state.DinnerGun) == today ? TableFields.U(condiment, 3) : TableFields.U(condiment, 4);
@@ -252,7 +269,7 @@ namespace Griffin.GameServer.Services
 
         // ----- daily dinner ("old cook") -----
 
-        public HNINDAOJCKP StartCook(uint uid, uint group, uint gun, List<IMessage> messages)
+        public HNINDAOJCKP StartCook(uint uid, uint group, uint gun, List<IMessage> messages, long now)
         {
             lock (AccountLock.For(uid))
             {
@@ -264,7 +281,7 @@ namespace Griffin.GameServer.Services
                     return HNINDAOJCKP.GunNotFound;
 
                 CookState state = Load(uid);
-                long today = Day(Now());
+                long today = Day(now);
                 if (state.DinnerDay == today)
                 {
                     // ASSUMPTION: a second dinner of the day replaces the first and costs the configured price.
@@ -277,6 +294,7 @@ namespace Griffin.GameServer.Services
                 }
 
                 state.DinnerDay = today;
+                state.DinnersMade++;
                 state.DinnerType = group;
                 state.DinnerGun = gun;
                 Save(uid, state);
@@ -287,7 +305,7 @@ namespace Griffin.GameServer.Services
 
         // ----- dishes -----
 
-        public HNINDAOJCKP Cook(uint uid, IReadOnlyList<uint> ingredients, uint gun, uint wildcardId, List<IMessage> messages)
+        public HNINDAOJCKP Cook(uint uid, IReadOnlyList<uint> ingredients, uint gun, uint wildcardId, List<IMessage> messages, long now)
         {
             lock (AccountLock.For(uid))
             {
@@ -312,7 +330,7 @@ namespace Griffin.GameServer.Services
                 if (wildcardId != 0 && recipe is not null && TableFields.U(recipe, 1) != wildcardId)
                     Log.Warning("Cooking: the client sent recipe row {Sent} but the ingredients match row {Found}; using the latter.", wildcardId, TableFields.U(recipe, 1));
 
-                CookState state = Load(uid);
+                CookState state = LoadDishBag(uid, now);
                 uint rank = 0;
                 if (dish != 0)
                 {
@@ -417,23 +435,26 @@ namespace Griffin.GameServer.Services
             return bytes;
         }
 
-        public HNINDAOJCKP Gift(uint uid, CS_LobbyDishGift request, List<IMessage> messages)
+        public HNINDAOJCKP Gift(uint uid, CS_LobbyDishGift request, List<IMessage> messages, long now)
         {
             lock (AccountLock.For(uid))
             {
-                if (request.LIMCAHKNPFJ.Count == 0 || request.LIMCAHKNPFJ.Any(i => i.Num == 0))
+                if (request.Type is not (IKMBDMBBGMH.Love or IKMBDMBBGMH.Property) || request.LIMCAHKNPFJ.Count == 0)
                     return HNINDAOJCKP.ClientInputInvalid;
 
                 GunEntity? gun = accountService.GetByUid(uid)?.Guns.FirstOrDefault(g => g.GunId == request.GunId);
                 if (gun is null)
                     return HNINDAOJCKP.GunNotFound;
 
-                CookState state = Load(uid);
+                CookState state = LoadDishBag(uid, now);
                 Dictionary<(uint Dish, uint Rank, uint Buff), uint> wanted = [];
                 foreach (var item in request.LIMCAHKNPFJ)
                 {
                     var key = (item.ItemId, item.Rank, item.AEOAALPABHP);
-                    wanted[key] = wanted.GetValueOrDefault(key) + item.Num;
+                    uint count = wanted.GetValueOrDefault(key);
+                    if (item.Num == 0 || item.Num > uint.MaxValue - count)
+                        return HNINDAOJCKP.ClientInputInvalid;
+                    wanted[key] = count + item.Num;
                 }
 
                 foreach (((uint dish, uint rank, uint buff), uint num) in wanted)
@@ -469,7 +490,7 @@ namespace Griffin.GameServer.Services
                 else
                 {
                     (uint Primary, uint Sub)? target = null;
-                    uint gain = 0;
+                    ulong gain = 0;
                     foreach (((uint dish, uint rank, uint _), uint num) in wanted)
                     {
                         IMessage? row = tableService.GetTable<LobbyCookAttrData>().FirstOrDefault(r => TableFields.U(r, 1) == dish);
@@ -481,7 +502,7 @@ namespace Griffin.GameServer.Services
                         if (target is not null && target != property)
                             return HNINDAOJCKP.LobbyDishCanNotGiftTogether;
                         target = property;
-                        gain += satiety * num;
+                        gain = Math.Min(uint.MaxValue, gain + (ulong)satiety * num);
                     }
 
                     (uint primary, uint sub) = target!.Value;
@@ -498,7 +519,7 @@ namespace Griffin.GameServer.Services
                         return HNINDAOJCKP.LobbyDishExpMax;
 
                     Take(state, wanted, result);
-                    uint total = Math.Min(max, current + gain);
+                    uint total = (uint)Math.Min(max, current + gain);
                     state.Satiety[key] = total;
 
                     uint level = 0, accumulated = 0;
@@ -773,10 +794,17 @@ namespace Griffin.GameServer.Services
             {
                 uint condition = TableFields.U(task, 6);
                 uint target = TableFields.U(task, 7);
-                if (condition is not (4501 or 4502) || target == 0
+                if (condition is not (4501 or 4502 or 4507) || target == 0
                     || TableFields.U(task, 13) != 0 || TableFields.U64(task, 15) > (ulong)now)
                     continue;
-                yield return (task, Math.Min(condition == 4501 ? heat : state.DrinksMade, target));
+                // Only successful self-made dishes raise proficiency. Earlier saves have no lifetime dinner count.
+                ulong progress = condition switch
+                {
+                    4501 => heat,
+                    4502 => state.DrinksMade,
+                    _ => (ulong)state.Proficiency + state.DinnersMade
+                };
+                yield return (task, (uint)Math.Min(progress, target));
             }
         }
 
@@ -1127,6 +1155,23 @@ namespace Griffin.GameServer.Services
         }
 
         // ----- helpers -----
+
+        // The caller holds the account lock, including when a gift arrives before a bag refresh.
+        private CookState LoadDishBag(uint uid, long now)
+        {
+            CookState state = Load(uid);
+            long today = Day(now);
+            if (state.BagDay >= today)
+                return state;
+            if (state.BagDay >= 0 || state.Bag.Count == 0)
+                return state.WithEmptyBag(today);
+
+            // A legacy bag has no cooking date. Keep it for its first observed game day.
+            // Persist that date once so reconnecting tomorrow cannot extend its lifetime.
+            state.BagDay = today;
+            Save(uid, state);
+            return state;
+        }
 
         private static BagDish AddToBag(CookState state, uint dish, uint rank, uint buff, uint count)
         {
