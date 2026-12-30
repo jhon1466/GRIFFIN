@@ -143,6 +143,8 @@ namespace Griffin.GameServer.Services.Darkov
                 packets.Add((DarkovQuests.UpdateReply, new PbW().M(1, DarkovQuests.Write(qid, profile.Quests[qid])).ToArray()));
             if (profile.EffectiveStashSlots() != stashBefore)
                 packets.Add(ContainerCapSync(3, profile));
+            if (depart == 5)
+                packets.Add((StoreInfoReply, StoreList(profile, 1).ToArray()));
             return (packets, true);
         }
 

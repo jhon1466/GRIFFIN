@@ -385,6 +385,7 @@ namespace Griffin.GameServer.Services.Darkov
         {
             // Verified in Capture #11 seq=15555 (CS 26091 -> SC 10379 + SC 26075 + SC 26092 + SC 10387 + SC 26111):
             // upgrading Depth advances WorldLevel, refreshes weekly quests for the new depth, and pushes updated quests/stages/quick-supply.
+            int storeCountBefore = UnlockedStoreGoods(profile, 1).Length;
             if (profile.WorldLevel < 6)
                 profile.WorldLevel++;
             profile.WeekQuestGroups.Clear();
@@ -397,6 +398,8 @@ namespace Griffin.GameServer.Services.Darkov
                 (StageStatusReply, StageStatusPayload(profile)),
                 (QuickSupplyNotify, []),
             };
+            if (UnlockedStoreGoods(profile, 1).Length != storeCountBefore)
+                packets.Add((StoreInfoReply, StoreList(profile, 1).ToArray()));
             return (packets, true);
         }
 
