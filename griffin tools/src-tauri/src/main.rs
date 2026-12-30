@@ -396,6 +396,19 @@ fn is_allowed_route(method: &Method, path: &str) -> bool {
             uid.parse::<u32>().is_ok_and(|id| id > 0)
                 && weapon_id.parse::<u32>().is_ok_and(|w| w > 0)
         }
+        // Darkov (危区探遗) GM endpoints: catalog, inspect profile/containers, grant/update/remove items, currencies & kits.
+        (&Method::GET, ["darkov", "catalog"]) => true,
+        (&Method::GET, ["accounts", uid, "darkov"]) => {
+            uid.parse::<u32>().is_ok_and(|id| id > 0)
+        }
+        (&Method::POST, ["accounts", uid, "darkov", op]) => {
+            uid.parse::<u32>().is_ok_and(|id| id > 0)
+                && matches!(*op, "items" | "profile" | "kit")
+        }
+        (&Method::POST, ["accounts", uid, "darkov", "items", sub]) => {
+            uid.parse::<u32>().is_ok_and(|id| id > 0)
+                && matches!(*sub, "update" | "remove")
+        }
         _ => false,
     }
 }
@@ -502,6 +515,15 @@ mod tests {
         assert!(is_allowed_route(&Method::POST, "accounts/123/weapons/789/stats"));
         assert!(!is_allowed_route(&Method::POST, "accounts/123/weapon-mods/0"));
         assert!(!is_allowed_route(&Method::POST, "accounts/123/weapons/0/stats"));
+        assert!(is_allowed_route(&Method::GET, "darkov/catalog"));
+        assert!(is_allowed_route(&Method::GET, "accounts/123/darkov"));
+        assert!(is_allowed_route(&Method::POST, "accounts/123/darkov/items"));
+        assert!(is_allowed_route(&Method::POST, "accounts/123/darkov/items/update"));
+        assert!(is_allowed_route(&Method::POST, "accounts/123/darkov/items/remove"));
+        assert!(is_allowed_route(&Method::POST, "accounts/123/darkov/profile"));
+        assert!(is_allowed_route(&Method::POST, "accounts/123/darkov/kit"));
+        assert!(!is_allowed_route(&Method::POST, "accounts/0/darkov/items"));
+        assert!(!is_allowed_route(&Method::DELETE, "accounts/123/darkov/items"));
         assert!(!is_allowed_route(&Method::POST, "accounts/abc/remoulding/traits"));
         assert!(!is_allowed_route(&Method::POST, "accounts/123/remoulding/characters"));
         assert!(is_allowed_route(&Method::POST, "commands"));
