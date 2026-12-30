@@ -28,6 +28,7 @@ namespace Griffin.GameServer.Handlers
         INewbeeQuestService newbee,
         IGuideQuestService guideQuests,
         INrtPvpService nrtPvp,
+        ILobbyGardenService garden,
         ILobbyCookingService cooking,
         TreasureHandler treasure, Services.Darkov.IDarkovSeasonService? darkovSeason = null, IControlRoomExamineService? gunExamine = null) : CommonQuestHandlerBase
     {
@@ -39,12 +40,15 @@ namespace Griffin.GameServer.Handlers
             // every claim shows the client's "obtained" window and pushes the new counts live (A-206)
             using RewardDrops drops = RewardDrops.Begin();
 
-            if (request.Type is CommonQuestCounters.Types.Type.LobbyBedRoom or CommonQuestCounters.Types.Type.AchievementChallenge)
+            if (request.Type is CommonQuestCounters.Types.Type.LobbyBedRoom or CommonQuestCounters.Types.Type.AchievementChallenge or CommonQuestCounters.Types.Type.LobbyPlant)
             {
                 List<IMessage> updates = [];
-                var ids = request.Type == CommonQuestCounters.Types.Type.AchievementChallenge
-                    ? cooking.ClaimCafeChallenges(connection.Account.Uid, request.QuestId, updates)
-                    : cooking.ClaimCafeTasks(connection.Account.Uid, connection.GameClockSeconds(), request.QuestId, updates);
+                var ids = request.Type switch
+                {
+                    CommonQuestCounters.Types.Type.LobbyPlant => garden.ClaimTasks(connection.Account.Uid, request.QuestId, updates),
+                    CommonQuestCounters.Types.Type.AchievementChallenge => cooking.ClaimCafeChallenges(connection.Account.Uid, request.QuestId, updates),
+                    _ => cooking.ClaimCafeTasks(connection.Account.Uid, connection.GameClockSeconds(), request.QuestId, updates)
+                };
                 if (ids.Count == 0)
                 {
                     connection.Refuse(MsgId.MsgCsCommonQuestTakeReward, HNINDAOJCKP.QuestCondNotMatch);

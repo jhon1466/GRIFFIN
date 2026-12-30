@@ -106,6 +106,7 @@ namespace Griffin.GameServer.Handlers
         IDailyQuestProgressService questProgress,
         IDailyQuestRewardService dailyRewards,
         ILobbyCookingService cooking,
+        ILobbyGardenService garden,
         IControlRoomExamineService? gunExamine = null) : MultiQuestTypeHandlerBase
     {
         public override void HandleMultiQuestTypeTakeReward(CS_MultiQuestTypeTakeReward request, Connection connection)
@@ -123,6 +124,13 @@ namespace Griffin.GameServer.Handlers
             {
                 using var drops = RewardDrops.Begin();
                 cooking.ClaimCafeTasks(uid, connection.GameClockSeconds(), null, messages);
+                drops.Finish(messages);
+            }
+
+            if (request.Types_.Contains(CommonQuestCounters.Types.Type.LobbyPlant))
+            {
+                using var drops = RewardDrops.Begin();
+                garden.ClaimTasks(uid, null, messages);
                 drops.Finish(messages);
             }
 

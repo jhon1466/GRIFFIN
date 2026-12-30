@@ -12,6 +12,7 @@ namespace Griffin.GameServer.Handlers
         ILobbyMiniGameService miniGames,
         IBattlepassService battlepass,
         IEventTaskService eventTasks,
+        ILobbyGardenService garden,
         ILobbyCookingService cooking,
         TreasureHandler treasure, Services.Darkov.IDarkovSeasonService? darkovSeason = null, IControlRoomExamineService? gunExamine = null) : QuestCountHandlerBase
     {
@@ -34,6 +35,7 @@ namespace Griffin.GameServer.Handlers
                 var cafe = cooking.CafeTasks(connection.Account.Uid, connection.GameClockSeconds());
                 if (cafe.JGOJBNHMJJH.Count > 0)
                     quest.Counters.Add(cafe);
+                quest.Counters.Add(garden.Tasks(connection.Account.Uid));
                 quest.Counters.Add(treasure.Missions(connection.Account.Uid).Counters);
                 // the unlock conditions of chapters and activity stories (see IAchievementService)
                 quest.Counters.Add(achievements.Counters(connection.Account.Uid));
@@ -134,7 +136,7 @@ namespace Griffin.GameServer.Handlers
                 },
             });
             if (connection.Account is not null && !LoginSyncs.Defer(connection))
-                connection.SendAutoEncrypted(LoginSyncs.Build(connection.Account.Uid, questProgress, battlepass, eventTasks, cooking, connection.GameClockSeconds(), darkovSeason, gunExamine));
+                connection.SendAutoEncrypted(LoginSyncs.Build(connection.Account.Uid, questProgress, battlepass, eventTasks, cooking, garden, connection.GameClockSeconds(), darkovSeason, gunExamine));
         }
     }
 
@@ -150,7 +152,7 @@ namespace Griffin.GameServer.Handlers
         private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Connection, object> Pending = new();
 
         public static Google.Protobuf.IMessage[] Build(uint uid, IDailyQuestProgressService questProgress, IBattlepassService battlepass, IEventTaskService eventTasks,
-            ILobbyCookingService cooking, long now, Services.Darkov.IDarkovSeasonService? darkovSeason = null, IControlRoomExamineService? gunExamine = null)
+            ILobbyCookingService cooking, ILobbyGardenService garden, long now, Services.Darkov.IDarkovSeasonService? darkovSeason = null, IControlRoomExamineService? gunExamine = null)
         {
             IEnumerable<Google.Protobuf.IMessage> all = questProgress.CounterSyncs(uid)
                 .Concat(battlepass.CounterSyncs(uid))
@@ -159,7 +161,7 @@ namespace Griffin.GameServer.Handlers
                 all = all.Concat(darkovSeason.CounterSyncs(uid));
             if (gunExamine is not null)
                 all = all.Concat(gunExamine.CounterSyncs(uid));
-            return all.Concat(cooking.CafeSyncs(uid, now)).ToArray();
+            return all.Concat(cooking.CafeSyncs(uid, now)).Concat(garden.TaskSyncs(uid)).ToArray();
         }
 
         /// <summary>True when this is the first request of the connection: the syncs then wait for <see cref="TakePending"/>.</summary>

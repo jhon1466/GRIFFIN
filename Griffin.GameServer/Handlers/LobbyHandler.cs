@@ -1331,7 +1331,7 @@ namespace Griffin.GameServer.Handlers
             if (connection.Account is null)
                 return;
 
-            connection.Send(new SC_LobbyPlantInfo { Info = garden.Info(connection.Account.Uid) });
+            connection.Send(new SC_LobbyPlantInfo { Info = garden.Info(connection.Account.Uid, connection.GameClockSeconds()) });
         }
 
         public override void HandleLobbyPlantNew(CS_LobbyPlantNew request, Connection connection)
@@ -1339,7 +1339,7 @@ namespace Griffin.GameServer.Handlers
             if (connection.Account is null)
                 return;
 
-            if (garden.Plant(connection.Account.Uid, request.JJGNOPPPPIB) is not { } info)
+            if (garden.Plant(connection.Account.Uid, request.JJGNOPPPPIB, connection.GameClockSeconds()) is not { } info)
             {
                 connection.Refuse(MsgId.MsgCsLobbyPlantNew, garden.LastError);
                 return;
@@ -1353,7 +1353,7 @@ namespace Griffin.GameServer.Handlers
             if (connection.Account is null)
                 return;
 
-            if (garden.Water(connection.Account.Uid, request.JJGNOPPPPIB) is not { } result)
+            if (garden.Water(connection.Account.Uid, request.JJGNOPPPPIB, connection.GameClockSeconds()) is not { } result)
             {
                 connection.Refuse(MsgId.MsgCsLobbyPlantWater, garden.LastError);
                 return;
@@ -1362,6 +1362,7 @@ namespace Griffin.GameServer.Handlers
             questProgress.AddCondition(connection.Account.Uid, conditionClass: 4110, link: "32017");
             AddHeat(connection, 99017);
             connection.Send(new SC_LobbyPlantWater { ICJPKOJLLFD = request, NPJLLHJBFBP = result.Vitality, HMPGFCICDPF = result.Time });
+            connection.SendAutoEncrypted(garden.TaskSyncs(connection.Account.Uid, notify: true).ToArray());
         }
 
         public override void HandleLobbyPlantAcce(CS_LobbyPlantAcce request, Connection connection)
@@ -1370,7 +1371,7 @@ namespace Griffin.GameServer.Handlers
                 return;
 
             List<IMessage> messages = [];
-            if (garden.Fertilise(connection.Account.Uid, request.JJGNOPPPPIB, messages) is not { } result)
+            if (garden.Fertilise(connection.Account.Uid, request.JJGNOPPPPIB, messages, connection.GameClockSeconds()) is not { } result)
             {
                 connection.Refuse(MsgId.MsgCsLobbyPlantAcce, garden.LastError);
                 return;
@@ -1387,12 +1388,14 @@ namespace Griffin.GameServer.Handlers
                 return;
 
             List<IMessage> messages = [];
-            if (!garden.Harvest(connection.Account.Uid, request.JJGNOPPPPIB, messages))
+            using var drops = RewardDrops.Begin();
+            if (!garden.Harvest(connection.Account.Uid, request.JJGNOPPPPIB, messages, connection.GameClockSeconds()))
             {
                 connection.Refuse(MsgId.MsgCsLobbyPlantPick, garden.LastError);
                 return;
             }
 
+            drops.Finish(messages);
             messages.Add(new SC_LobbyPlantPick { ICJPKOJLLFD = request });
             connection.SendAutoEncrypted(messages.ToArray());
         }
@@ -1402,7 +1405,7 @@ namespace Griffin.GameServer.Handlers
             if (connection.Account is null)
                 return;
 
-            if (!garden.Dig(connection.Account.Uid, request.JJGNOPPPPIB))
+            if (!garden.Dig(connection.Account.Uid, request.JJGNOPPPPIB, connection.GameClockSeconds()))
             {
                 connection.Refuse(MsgId.MsgCsLobbyPlantDig, garden.LastError);
                 return;
@@ -1417,7 +1420,7 @@ namespace Griffin.GameServer.Handlers
                 return;
 
             List<IMessage> messages = [];
-            if (garden.Rescue(connection.Account.Uid, request.JJGNOPPPPIB, messages) is not { } vitality)
+            if (garden.Rescue(connection.Account.Uid, request.JJGNOPPPPIB, messages, connection.GameClockSeconds()) is not { } vitality)
             {
                 connection.Refuse(MsgId.MsgCsLobbyPlantRescue, garden.LastError);
                 return;
@@ -1432,7 +1435,7 @@ namespace Griffin.GameServer.Handlers
             if (connection.Account is null)
                 return;
 
-            garden.Dress(connection.Account.Uid, request.CCOCGNFFIGD);
+            garden.Dress(connection.Account.Uid, request.CCOCGNFFIGD, connection.GameClockSeconds());
             connection.Send(new SC_LobbyPlantDress { ICJPKOJLLFD = request });
         }
 
@@ -1441,7 +1444,7 @@ namespace Griffin.GameServer.Handlers
             if (connection.Account is null)
                 return;
 
-            connection.Send(new SC_LobbyPlantSetPoint { ICJPKOJLLFD = request, JKKJHINFLOE = garden.SetPoint(connection.Account.Uid, request.RoomId) ?? 0 });
+            connection.Send(new SC_LobbyPlantSetPoint { ICJPKOJLLFD = request, JKKJHINFLOE = garden.SetPoint(connection.Account.Uid, request.RoomId, connection.GameClockSeconds()) ?? 0 });
         }
 
         /// <summary>Inviting a character to help has no effect on this server (acknowledged only).</summary>
