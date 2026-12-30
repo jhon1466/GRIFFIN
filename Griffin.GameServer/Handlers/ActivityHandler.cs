@@ -17,7 +17,12 @@ namespace Griffin.GameServer.Handlers
             ulong now = checked((ulong)connection.GameClockSeconds());
             SC_PlanActivity response = new() { Type = request.Type };
 
-            if (request.Type is 4 or 5 or 13)
+            if (request.Type == CafeSchedule.SystemId)
+            {
+                if (CafeSchedule.Current(tableService, (long)now) is { } shift)
+                    response.ActiveIds.Add(shift.Id);
+            }
+            else if (request.Type is 4 or 5 or 13)
             {
                 // These request types are PlanData.system values. PlanData's column 3 is
                 // an enum; columns 4 and 5 carry the actual open/close Unix timestamps.
@@ -970,7 +975,7 @@ namespace Griffin.GameServer.Handlers
                 return;
             }
             List<IMessage> messages = [];
-            SC_StoreBuy bought = store.BuyFor(connection.Account.Uid, request.BFOLFKPANIA, messages);
+            SC_StoreBuy bought = store.BuyFor(connection.Account.Uid, request.BFOLFKPANIA, messages, connection.GameClockSeconds());
             messages.Add(new SC_ActivitySkinBargainBuy { Code = bought.Code, GoodsId = bought.GoodsId, PriceType = bought.PriceType, DHJFICAKHKG = request.JKDGOMJCCDC });
             connection.SendAutoEncrypted(messages.ToArray());
         }
