@@ -162,6 +162,27 @@ namespace Griffin.GameServer.Services.Darkov
             return true;
         }
 
+        /// <summary>
+        /// Highest claimed weekly point milestone (<c>EsSeasonWeeklyRewardGroupData.f3</c>: 90/180/270/360/450).
+        /// Client <c>DDLBIICAJGN</c> (<c>26075 f1.f3</c>) and <c>CIHOOJLGPKL</c> (<c>26079 f1</c>) both decode a scalar <c>uint32</c>
+        /// and compare <c>claimedPoint >= chest.point</c> (<c>EDOILPNKKHO.DEPMEALKONA</c> / <c>OMBLFFDGCEA</c>).
+        /// </summary>
+        private static uint ClaimedWeekPointThreshold(DarkovProfile profile)
+        {
+            if (profile.ClaimedWeekPointRewards.Count == 0)
+                return 0;
+            var tbl = RawTables.ById("EsSeasonWeeklyRewardGroupData");
+            uint maxPoint = 0;
+            foreach (uint entry in profile.ClaimedWeekPointRewards)
+            {
+                if (tbl.TryGetValue(entry, out PbMsg? row))
+                    maxPoint = Math.Max(maxPoint, (uint)row.U(3));
+                else
+                    maxPoint = Math.Max(maxPoint, entry);
+            }
+            return maxPoint;
+        }
+
         public static byte[] WeekQuestPayload(DarkovProfile profile)
         {
             EnsureWeeklyQuests(profile);
@@ -175,8 +196,9 @@ namespace Griffin.GameServer.Services.Darkov
             }
             if (profile.WeekQuestPoints > 0)
                 inner.V(2, profile.WeekQuestPoints);
-            if (profile.ClaimedWeekPointRewards.Count > 0)
-                inner.Packed(3, profile.ClaimedWeekPointRewards.Select(x => (ulong)x));
+            uint claimedPoint = ClaimedWeekPointThreshold(profile);
+            if (claimedPoint > 0)
+                inner.V(3, claimedPoint);
             // Verified in Capture #11 seq=15548/15555: SC 26075 f1.f4 is the active WorldLevel (1 at Depth 1 -> 2 at Depth 2)
             inner.V(4, Math.Max(1u, profile.WorldLevel)).V(5, (ulong)profile.WeekQuestResetAt);
             return new PbW().M(1, inner).ToArray();
@@ -185,13 +207,25 @@ namespace Griffin.GameServer.Services.Darkov
         private static (List<(ushort, byte[])>, bool) HandleRefreshWeekQuest(PbMsg request, DarkovProfile profile)
         {
             EnsureWeeklyQuests(profile);
-            uint tier = (uint)request.U(1);
-            uint oldQid = (uint)request.U(2);
+            // Client CS_DarkovRefreshWeekQuest (26076, OHKDLPMFFGJ): f1 = oldQid (uint32).
+            // Keep legacy {f1=tier, f2=oldQid} compatibility if f2 is present.
+            uint oldQid = request.U(2) != 0 ? (uint)request.U(2) : (uint)request.U(1);
+            uint tier = request.U(2) != 0 ? (uint)request.U(1) : 0;
+            if (tier == 0 && oldQid != 0)
+            {
+                foreach ((uint grp, var list) in profile.WeekQuestGroups)
+                    if (list.Contains(oldQid)) { tier = grp; break; }
+            }
+            if (tier == 0 && oldQid != 0 && RawTables.ById("EsQuestMainData").TryGetValue(oldQid, out PbMsg? oldRow))
+                tier = (uint)oldRow.U(17);
+
             uint newQid = oldQid;
             if (tier is >= 1 and <= 3 && DarkovTables.WeeklyQuestPool.TryGetValue(tier, out var candidates) && candidates.Count > 0)
             {
                 var current = profile.WeekQuestGroups.GetValueOrDefault(tier) ?? [];
-                var fresh = candidates.Where(c => !current.Contains(c)).ToList();
+                var fresh = candidates.Where(c => !current.Contains(c) && (!profile.Quests.TryGetValue(c, out var qs) || !qs.Claimed)).ToList();
+                if (fresh.Count == 0)
+                    fresh = candidates.Where(c => !current.Contains(c)).ToList();
                 if (fresh.Count > 0)
                 {
                     newQid = fresh[Random.Shared.Next(fresh.Count)];
@@ -200,11 +234,17 @@ namespace Griffin.GameServer.Services.Darkov
                     else if (current.Count > 0) current[0] = newQid;
                     else current.Add(newQid);
                     profile.WeekQuestGroups[tier] = current;
+                    if (oldQid != 0 && oldQid != newQid && profile.Quests.TryGetValue(oldQid, out var oldState) && !oldState.Claimed)
+                        profile.Quests.Remove(oldQid);
                     DarkovQuests.EnsureAccepted(profile, newQid);
                 }
             }
             profile.WeekQuestRefreshCount++;
-            var reply = new PbW().B(1, request.Original).M(2, new PbW().V(1, newQid));
+            // Client SC_DarkovRefreshWeekQuest (26077, FGEMGAOOEJH): f1 = CS_DarkovRefreshWeekQuest echo, f2 = IDAFIEKOKAI (full quest with steps).
+            PbW newQuestPb = profile.Quests.TryGetValue(newQid, out var newState)
+                ? DarkovQuests.Write(newQid, newState)
+                : new PbW().V(1, newQid);
+            var reply = new PbW().B(1, request.Original).M(2, newQuestPb);
             return ([(RefreshWeekQuestReply, reply.ToArray())], true);
         }
 
@@ -217,7 +257,7 @@ namespace Griffin.GameServer.Services.Darkov
             {
                 ids = RawTables.Rows("EsSeasonWeeklyRewardGroupData")
                     .OrderBy(r => r.U(1))
-                    .Where(r => r.U(1) != 0 && profile.WeekQuestPoints >= r.U(3) && !profile.ClaimedWeekPointRewards.Contains((uint)r.U(1)))
+                    .Where(r => r.U(1) != 0 && (r.U(2) == 0 || r.U(2) == 1) && profile.WeekQuestPoints >= r.U(3) && !profile.ClaimedWeekPointRewards.Contains((uint)r.U(1)))
                     .Select(r => (uint)r.U(1))
                     .ToList();
             }
@@ -241,9 +281,10 @@ namespace Griffin.GameServer.Services.Darkov
             }
 
             profile.ClaimedWeekPointRewards.Sort();
+            uint claimedPoint = ClaimedWeekPointThreshold(profile);
             var reply = new PbW();
-            if (profile.ClaimedWeekPointRewards.Count > 0)
-                reply.Packed(1, profile.ClaimedWeekPointRewards.Select(x => (ulong)x));
+            if (claimedPoint > 0)
+                reply.V(1, claimedPoint);
 
             var packets = new List<(ushort, byte[])>();
             if (drops.Count > 0)
