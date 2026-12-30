@@ -1,9 +1,11 @@
 ﻿// Protocol smoke test for the private server. Plays the client side of the documented flow:
 //   HTTP /email/login -> TCP CS_Login -> startup requests -> inventory/gacha/dorm requests -> reconnect.
 // It never touches the user's game client. Test account credentials come from args/env, never hardcoded secrets.
+// Daily, raid and supply scenarios are listed in DailySmoke.cs.
+// Extra cooking scenarios: cooking-reset and cooking-edges. --initial-item1 overrides the starting balance.
 //
 // Usage: dotnet run --project Griffin.ProtocolSmoke -- [--http https://127.0.0.1] [--tcp 127.0.0.1:7001]
-//            [--email smoke@local.test] [--password <pw>] [--scenario all|darkov|darkovroom|weekly|party|rouge|roguelegacy|roguemigrate|bugs|login|calendar|inventory|store|mail|profile|prefs|formation|gun|weapon|love|items|cumulative|controlroom|restored|provision|provisionlogin|mods|talents|garden|cooking|cafe-favorites|cafe-special|cafe-unlock|cafe-dialogue|cafe-rotation|cafe-no-guest|cafe-reset|cafe-shop|cafe-medals|cafe-battle|cafe-battle-next|cafe-battle-late|cafe-topics|cafe-topics-legacy|cafe-topics-next|cafe-topics-check|cafe-fresh|cafe-grow|cafe-max|cafe-drops|cafe-expired|cafe-americano|cafe-jujube|cafe-meter|cafe-meter-revisit|cafe-bedroom|cafe-bedroom-next|cafe-bedroom-check|cafe-bedroom-all|cafe-bedroom-heat|cafe-bedroom-heat-check|cafe-difficult|equip|lobby|guild|display|locked|battlepass|gacha|dorm|regress]
+//            [--email smoke@local.test] [--password <pw>] [--scenario all|darkov|darkovroom|weekly|party|rouge|roguelegacy|roguemigrate|bugs|login|calendar|inventory|store|mail|profile|prefs|formation|gun|weapon|love|items|cumulative|controlroom|restored|provision|provisionlogin|mods|talents|garden|garden-rescue|garden-expired|garden-cycle|garden-wilt|garden-milestones|garden-milestones-check|cooking|cafe-favorites|cafe-special|cafe-unlock|cafe-dialogue|cafe-rotation|cafe-no-guest|cafe-reset|cafe-shop|cafe-medals|cafe-battle|cafe-battle-next|cafe-battle-late|cafe-topics|cafe-topics-legacy|cafe-topics-next|cafe-topics-check|cafe-fresh|cafe-grow|cafe-max|cafe-drops|cafe-expired|cafe-americano|cafe-jujube|cafe-meter|cafe-meter-revisit|cafe-bedroom|cafe-bedroom-next|cafe-bedroom-check|cafe-bedroom-all|cafe-bedroom-heat|cafe-bedroom-heat-check|cafe-difficult|equip|lobby|guild|display|locked|battlepass|gacha|dorm|regress]
 using System.Net.Sockets;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -21,6 +23,7 @@ string? tokenFile = opts.GetValueOrDefault("token-file", null!);   // read the t
 var (host, port) = (tcp.Split(':')[0], int.Parse(tcp.Split(':')[1]));
 
 int failures = 0;
+bool completedGuildFront = false;
 void Check(string name, bool ok, string detail = "")
 {
     Console.WriteLine($"[{(ok ? "PASS" : "FAIL")}] {name}{(detail.Length > 0 ? " - " + detail : "")}");
@@ -79,15 +82,30 @@ async Task<GameClient> Connect(bool reconnect)
 }
 
 var main = await Connect(false);
-var login = main.ReadFor(TimeSpan.FromSeconds(20));
+var login = main.ReadLogin();
 main.Dump("login", login);
 Check("login: SC_Login received", login.Any(p => p.Message is SC_Login));
 Check("login: SC_Resource received", login.Any(p => p.Message is SC_Resource));
 Check("login: SC_Sync received", login.Any(p => p.Message is SC_Sync));
 var loginResource = login.Select(p => p.Message).OfType<SC_Resource>().FirstOrDefault();
-if (scenario is "cafe-fresh" or "cafe-grow" or "cafe-max")
+// A new account uses FreshStartOptions.InitialResources unless the server creates veterans.
+// --initial-item1 overrides the starting balance when the server runs with a different environment.
+int startingItem1 = opts.TryGetValue("initial-item1", out var initialItem1)
+    ? int.Parse(initialItem1)
+    : Environment.GetEnvironmentVariable("GRIFFIN_FRESH_START") == "0" ? 123456789 : 875;
+const int firstDishMilestoneReward = 10;
+int expectedItem1 = scenario == "cooking-reset" ? startingItem1 + firstDishMilestoneReward : startingItem1;
+int actualItem1 = loginResource?.Res?.ResourceEx.Count > 1 ? loginResource.Res.ResourceEx[1] : -1;
+if (scenario is "cooking" or "cooking-reset" or "cooking-edges" || opts.ContainsKey("initial-item1"))
+    Check($"login: item 1 balance is {expectedItem1}", actualItem1 == expectedItem1, $"actual={actualItem1}");
+else if (scenario is "cafe-fresh" or "cafe-grow" or "cafe-max")
     Check("login: fresh account has no veteran grant", loginResource != null && loginResource.Res.ResourceEx.Count > 1 && loginResource.Res.ResourceEx[1] != 123456789);
-else if (scenario is "cafe-expired" or "cafe-meter-revisit")
+else if (scenario == "welcome-back-fresh")
+    Check("login: fresh start has the initial 875 gems", actualItem1 == 875);
+else if (scenario == "daily-actions-revisit")
+    Check("login: prior purchases and guild creation persisted", loginResource?.Res.ResourceEx.Count > 1
+        && loginResource.Res.ResourceEx[1] == 123456789 - 150 - 100 - 200);
+else if (scenario is "cafe-expired" or "cafe-meter-revisit" or "raid-revisit" or "supply-sweep")
     Check("login: stage 26301 first clear paid 50 gems once", loginResource != null && loginResource.Res.ResourceEx.Count > 1
         && loginResource.Res.ResourceEx[1] == 123456789 + 50);
 else
@@ -127,6 +145,10 @@ if (scenario is "capturereplay")
     }
     Check($"replay: {sent} requests of the capture sent, answers in {replayOut}", sent > 0);
 }
+
+if (scenario.StartsWith("daily-", StringComparison.Ordinal) || scenario.StartsWith("raid-", StringComparison.Ordinal)
+    || scenario.StartsWith("supply-", StringComparison.Ordinal))
+    new Griffin.ProtocolSmoke.DailySmoke(main, Check, scenario).Run();
 
 if (scenario is "all" or "calendar")
 {
@@ -369,6 +391,7 @@ if (scenario is "all" or "mail")
     Check("mail: claimed mail can be deleted and stays deleted", del is not null && del.IdList.Count == 1 && after is not null && after.TotalMails.Count == 0);
 }
 
+uint? cookingGiftRecipient = null;
 string? changedName = null;
 uint changedTitle = 0;
 if (scenario is "all" or "profile")
@@ -877,6 +900,59 @@ if (scenario is "all" or "minigame")
     var buttAfter = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_LobbyGameInfo>().FirstOrDefault();
     Check("minigame: the win is kept in the info", buttAfter is not null && buttAfter.ToByteArray().Length > (buttInfo?.ToByteArray().Length ?? 0));
 }
+if (scenario == "garden-cycle")
+    new Griffin.ProtocolSmoke.GardenSmoke(main, Check).Cycle();
+if (scenario == "garden-wilt")
+    new Griffin.ProtocolSmoke.GardenSmoke(main, Check).Wilt();
+if (scenario is "garden-milestones" or "garden-milestones-check")
+    new Griffin.ProtocolSmoke.GardenSmoke(main, Check).Milestones(scenario == "garden-milestones-check");
+if (scenario == "garden")
+{
+    // Use a new test account with an empty garden.
+    const uint plant = 1001;
+    main.Send(new CS_LobbyPlantNew { JJGNOPPPPIB = plant });
+    var planted = main.ReadThroughSync().Select(p => p.Message).OfType<SC_LobbyPlantNew>().FirstOrDefault();
+    Check("garden: a new plant starts at full vitality", planted?.Info is { JJGNOPPPPIB: plant, NPJLLHJBFBP: 4, GILBGLLFNEK: false });
+    Check("garden: sowing leaves daily watering available", planted?.Info is { APCCCCBNAJC: false, HMPGFCICDPF: 0 });
+    if (planted is null) return 1;
+
+    main.Send(new CS_LobbyPlantWater { JJGNOPPPPIB = plant });
+    Check("garden: the first watering succeeds", main.ReadThroughSync().Select(p => p.Message)
+        .OfType<SC_LobbyPlantWater>().Any(r => r.NPJLLHJBFBP == 4 && r.HMPGFCICDPF > 0));
+    main.Send(new CS_LobbyPlantWater { JJGNOPPPPIB = plant });
+    Check("garden: a second watering today is refused", main.ReadThroughSync().Select(p => p.Message)
+        .OfType<SC_ReportError>().Any(e => e.ErrorNo == (int)HNINDAOJCKP.LobbyOperationTooFast));
+    main.Send(new CS_LobbyPlantInfo());
+    var watered = main.ReadThroughSync().Select(p => p.Message).OfType<SC_LobbyPlantInfo>().FirstOrDefault()?.Info;
+    Check("garden: watering sets the rate without instant growth", watered is { JJGNOPPPPIB: plant, Exp: 0, GILBGLLFNEK: false });
+    Check("garden: plant info marks watering used today", watered is { APCCCCBNAJC: true, HMPGFCICDPF: > 0 });
+}
+if (scenario is "garden-rescue" or "garden-expired")
+{
+    // Offline fixtures: start from "garden" with the service stopped and fund the rescue cost (LobbyPlantingConfigData).
+    // Backdate GrowthDay and LastWaterDay in lobby.garden by 5 or 13 days respectively, leaving Vitality at 4.
+    // Both plants withered on the fifth reset. Only the former is within the seven-day rescue window.
+    bool expired = scenario == "garden-expired";
+    main.Send(new CS_LobbyPlantInfo());
+    var beforeRescue = main.ReadThroughSync().Select(p => p.Message).OfType<SC_LobbyPlantInfo>().FirstOrDefault()?.Info;
+    Check("garden: the unattended plant has withered", beforeRescue is { JJGNOPPPPIB: 1001, NPJLLHJBFBP: 0, GILBGLLFNEK: true });
+    Check("garden: earlier watering does not count today", beforeRescue is { APCCCCBNAJC: false, HMPGFCICDPF: > 0 });
+    if (beforeRescue is not { JJGNOPPPPIB: 1001, GILBGLLFNEK: true }) return 1;
+
+    main.Send(new CS_LobbyPlantRescue { JJGNOPPPPIB = beforeRescue.JJGNOPPPPIB });
+    var reply = main.ReadThroughSync().Select(p => p.Message).ToList();
+    if (expired)
+        Check("garden: logging in late does not reopen an expired rescue window",
+            reply.OfType<SC_ReportError>().Any(e => e.ErrorNo == (int)HNINDAOJCKP.ClientInputInvalid)
+            && !reply.Any(m => m is SC_LobbyPlantRescue or SC_Items or SC_ResourceUpdate));
+    else
+        Check("garden: a recently withered plant can still be rescued", reply.OfType<SC_LobbyPlantRescue>().Any(r => r.NPJLLHJBFBP == 1));
+
+    main.Send(new CS_LobbyPlantInfo());
+    var afterRescue = main.ReadThroughSync().Select(p => p.Message).OfType<SC_LobbyPlantInfo>().FirstOrDefault()?.Info;
+    Check("garden: the rescue result is reflected in plant info", afterRescue?.JJGNOPPPPIB == 1001
+        && afterRescue.GILBGLLFNEK == expired && afterRescue.NPJLLHJBFBP == (expired ? 0u : 1u));
+}
 if (scenario is "all" or "lobbyroom")
 {
     // A-103: cleaning a room of the build list (the bathroom, 108) is paid for and kept
@@ -1142,7 +1218,7 @@ if (scenario is "all" or "regress")
             string r111Token = r111Doc.RootElement.GetProperty("data").GetProperty("access_token").GetString()!;
             using var r111Client = new GameClient(host, port);
             r111Client.Send(new CS_Login { Token = r111Token, OpenId = "smoke-unlock", StcVersion = "0", Platform = 1 });
-            uint r111Uid = (uint)(r111Client.ReadFor(TimeSpan.FromSeconds(20)).Select(p => p.Message).OfType<SC_Login>().FirstOrDefault()?.User?.Uid ?? 0);
+            uint r111Uid = (uint)(r111Client.ReadLogin().Select(p => p.Message).OfType<SC_Login>().FirstOrDefault()?.User?.Uid ?? 0);
             r111Client.Send(new CS_SystemUnlocks());
             var r111Before = r111Client.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_SystemUnlocks>().FirstOrDefault();
             var r111Clear = await httpClient.PostAsync($"{http}/api/gm/accounts/{r111Uid}/full-clear", new StringContent("{}", System.Text.Encoding.UTF8, "application/json"));
@@ -2344,7 +2420,7 @@ if (scenario is "all" or "regress")
         main.Send(new CS_ModBackgroundCard { Id = 25037 });
         main.ReadFor(TimeSpan.FromSeconds(2));
         var r54 = await Connect(true);
-        var r54Login = r54.ReadFor(TimeSpan.FromSeconds(20)).Select(p => p.Message).OfType<SC_Login>().FirstOrDefault();
+        var r54Login = r54.ReadLogin().Select(p => p.Message).OfType<SC_Login>().FirstOrDefault();
         Check("regress R-54: the profile background card chosen is sent back at the next login (User field 38)",
             r54Login?.User?.OAIMENKAOEO == 25037, $"card={r54Login?.User?.OAIMENKAOEO}");
         r54.Send(new CS_QuestCount());
@@ -3010,7 +3086,7 @@ if (scenario is "all" or "modes")
     main.Send(new CS_UnlockCampFile { FileId = 1001002 });
     main.ReadFor(TimeSpan.FromSeconds(1));
     var parallel = await Connect(true);
-    parallel.ReadFor(TimeSpan.FromSeconds(8));
+    parallel.ReadLogin();
     var racers = new[] { main, parallel };
     await Task.WhenAll(racers.Select(c => Task.Run(() => c.Send(new CS_CampFileTakeRewards { FileId = 1001002 }))));
     int paidTwice = racers.Sum(c => c.ReadFor(TimeSpan.FromSeconds(2)).Count(p => p.Message is SC_CampFileTakeRewards));
@@ -3096,7 +3172,7 @@ if (scenario is "all" or "guild" or "achievements")
     string r78Token = r78Doc.RootElement.GetProperty("data").GetProperty("access_token").GetString()!;
     var playerB = new GameClient(host, port);
     playerB.Send(new CS_Login { Token = r78Token, OpenId = "smoke-b", StcVersion = "0", Platform = 1 });
-    var bLogin = playerB.ReadFor(TimeSpan.FromSeconds(20)).Select(p => p.Message).OfType<SC_Login>().FirstOrDefault();
+    var bLogin = playerB.ReadLogin().Select(p => p.Message).OfType<SC_Login>().FirstOrDefault();
     uint bUid = (uint)(bLogin?.User?.Uid ?? 0);
     uint mainUid78 = (uint)(login.Select(p => p.Message).OfType<SC_Login>().FirstOrDefault()?.User?.Uid ?? 0);
 
@@ -3170,47 +3246,65 @@ if (scenario is "all" or "guild" or "achievements")
     var r80Info = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_GetGuildBattleMissionInfo>().FirstOrDefault();
     main.Send(new CS_StageStart { StcStageId = 80011, Other = new StageOther { Guild = new Loot { JGAFCKGBLCM = 10001 } } });
     var r80Start = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).ToList();
-    main.Send(new CS_StageResult { BattleResult = BattleResult.Win, Count = 1, StageProgress = new StageProgress { Points = 3000 } });
-    var r80Result = new List<Google.Protobuf.IMessage>();
-    for (DateTime r80End = DateTime.UtcNow.AddSeconds(10); DateTime.UtcNow < r80End && !r80Result.OfType<SC_StageResult>().Any();)
-        r80Result.AddRange(main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message));
-    main.Send(new CS_GetGuildBattleMissionInfo());
-    var r80After = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_GetGuildBattleMissionInfo>().FirstOrDefault();
-    var r80Loot = r80Result.OfType<SC_StageResult>().FirstOrDefault()?.StageOther?.Guild;
-    Check("regress R-80: a guild-battle mission scores for the member and the guild (result StageOther.guild, mission info)",
-        r80Info?.SeasonId > 0 && r80Start.OfType<SC_StageStart>().Any() && r80Loot?.LINAMHCCBPL == 3000 && r80Loot.JGAFCKGBLCM == 10001
-            && r80After?.LOBPPGFMEDH == 3000 && r80After.DPLLIJABLHM == 3000,
-        $"season={r80Info?.SeasonId} start={string.Join(',', r80Start.Select(m => m.GetType().Name))} loot={r80Loot?.LINAMHCCBPL} after={r80After?.LOBPPGFMEDH}/{r80After?.DPLLIJABLHM}");
-    main.Send(new CS_GainIndividualScoreReward { Id = 1 });
-    var r80Claim = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_GainIndividualScoreReward>().FirstOrDefault();
-    main.Send(new CS_GainIndividualScoreReward { Id = 1 });
-    var r80Twice = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_GainIndividualScoreReward>().FirstOrDefault();
-    main.Send(new CS_GainGuildScoreReward { Id = 1 });
-    var r80GuildClaim = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_GainGuildScoreReward>().FirstOrDefault();
-    main.Send(new CS_GetGuildBattleRecord());
-    var r80Records = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_GetGuildBattleRecord>().FirstOrDefault();
-    Check("regress R-80: a reached individual reward is claimed once, an unreached guild reward is not, and the battle is in the record",
-        r80Claim?.ILDJDPKPOFE.Contains(1u) == true && r80Twice?.ILDJDPKPOFE.Count == 0 && r80GuildClaim?.ILDJDPKPOFE.Count == 0
-            && r80Records?.GHMFCOBBGCF.Any(r => r.Record.Score == 3000) == true,
-        $"claim={r80Claim?.ILDJDPKPOFE.Count} twice={r80Twice?.ILDJDPKPOFE.Count} guild={r80GuildClaim?.ILDJDPKPOFE.Count} records={r80Records?.GHMFCOBBGCF.Count}");
+    if (r80Info is { SeasonId: 0 })
+    {
+        Check("regress R-80: between seasons the guild mission is closed without spending tickets",
+            r80Start.OfType<SC_ReportError>().Any(e => e.ErrorNo == (int)HNINDAOJCKP.GuildBattleSeasonEnd)
+            && !r80Start.OfType<SC_StageStart>().Any() && !r80Start.OfType<SC_Items>().Any(m => m.Items.ContainsKey(800002u)));
+    }
+    else
+    {
+        main.Send(new CS_StageResult { BattleResult = BattleResult.Win, Count = 1, StageProgress = new StageProgress { Points = 3000 } });
+        var r80Result = new List<IMessage?>();
+        for (DateTime r80End = DateTime.UtcNow.AddSeconds(10); DateTime.UtcNow < r80End && !r80Result.OfType<SC_StageResult>().Any();)
+            r80Result.AddRange(main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message));
+        main.Send(new CS_GetGuildBattleMissionInfo());
+        var r80After = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_GetGuildBattleMissionInfo>().FirstOrDefault();
+        var r80Loot = r80Result.OfType<SC_StageResult>().FirstOrDefault()?.StageOther?.Guild;
+        completedGuildFront = r80Loot?.JGAFCKGBLCM == 10001;
+        Check("regress R-80: a guild-battle mission scores for the member and the guild (result StageOther.guild, mission info)",
+            r80Info?.SeasonId > 0 && r80Start.OfType<SC_StageStart>().Any() && r80Loot?.LINAMHCCBPL == 3000 && r80Loot.JGAFCKGBLCM == 10001
+                && r80After?.LOBPPGFMEDH == 3000 && r80After.DPLLIJABLHM == 3000,
+            $"season={r80Info?.SeasonId} start={string.Join(',', r80Start.Select(m => m?.GetType().Name ?? "<unknown>"))} loot={r80Loot?.LINAMHCCBPL} after={r80After?.LOBPPGFMEDH}/{r80After?.DPLLIJABLHM}");
+        main.Send(new CS_GainIndividualScoreReward { Id = 1 });
+        var r80Claim = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_GainIndividualScoreReward>().FirstOrDefault();
+        main.Send(new CS_GainIndividualScoreReward { Id = 1 });
+        var r80Twice = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_GainIndividualScoreReward>().FirstOrDefault();
+        main.Send(new CS_GainGuildScoreReward { Id = 1 });
+        var r80GuildClaim = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_GainGuildScoreReward>().FirstOrDefault();
+        main.Send(new CS_GetGuildBattleRecord());
+        var r80Records = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_GetGuildBattleRecord>().FirstOrDefault();
+        Check("regress R-80: a reached individual reward is claimed once, an unreached guild reward is not, and the battle is in the record",
+            r80Claim?.ILDJDPKPOFE.Contains(1u) == true && r80Twice?.ILDJDPKPOFE.Count == 0 && r80GuildClaim?.ILDJDPKPOFE.Count == 0
+                && r80Records?.GHMFCOBBGCF.Any(r => r.Record.Score == 3000) == true,
+            $"claim={r80Claim?.ILDJDPKPOFE.Count} twice={r80Twice?.ILDJDPKPOFE.Count} guild={r80GuildClaim?.ILDJDPKPOFE.Count} records={r80Records?.GHMFCOBBGCF.Count}");
+    }
 
-    // R-81: the guild war 拓界征途 (V2): the running season and phase, and the force the leader picks in the 邀约期 (phase x0001), refused later
+    // R-81: guilds now start with a default force. The leader can change it even during exploration.
     main.Send(new CS_GuildWarChooseInfoV2());
     var r81Info = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_GuildWarChooseInfoV2>().FirstOrDefault();
-    uint r81Force = r81Info?.PCDNOLBEHOM.Keys.OrderBy(k => k).FirstOrDefault() ?? 0;
+    uint r81Default = r81Info?.AELCJIDJPCB ?? 0;
+    uint r81Force = r81Info?.PCDNOLBEHOM.Keys.Where(k => k != r81Default).OrderBy(k => k).FirstOrDefault() ?? 0;
     main.Send(new CS_GuildWarChooseUpdateV2 { EPCCANNLACO = r81Info?.EPCCANNLACO ?? 0, AELCJIDJPCB = r81Force });
     var r81Choose = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).ToList();
     var r81BPush = playerB.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_GuildWarChooseUpdateV2>().FirstOrDefault();
     main.Send(new CS_GuildWarChooseInfoV2());
     var r81After = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_GuildWarChooseInfoV2>().FirstOrDefault();
-    bool r81Invite = r81Info is not null && r81Info.PhaseId % 100 == 1;
-    Check("regress R-81: the guild war season, phase and forces; the leader picks a force in the 邀约期 (members told), refused in other phases",
-        r81Info?.EPCCANNLACO > 0 && r81Info.PhaseId > 0 && r81Force != 0
-            && (r81Invite
-                ? r81Choose.OfType<SC_GuildWarChooseUpdateV2>().Any(u => u.AELCJIDJPCB == r81Force) && r81BPush?.AELCJIDJPCB == r81Force
-                    && r81After?.AELCJIDJPCB == r81Force && r81After.PCDNOLBEHOM[r81Force] == 1
-                : !r81Choose.OfType<SC_GuildWarChooseUpdateV2>().Any() && r81After?.AELCJIDJPCB == 0),
-        $"plan={r81Info?.EPCCANNLACO} phase={r81Info?.PhaseId} forces={r81Info?.PCDNOLBEHOM.Count} chose={r81After?.AELCJIDJPCB} got={string.Join(',', r81Choose.Select(m => m.GetType().Name))}");
+    Check("regress R-81: the leader changes the default force, members are notified and the guild moves between counts",
+        r81Info?.EPCCANNLACO > 0 && r81Info.PhaseId > 0 && r81Default != 0 && r81Force != 0
+            && r81Choose.OfType<SC_GuildWarChooseUpdateV2>().Any(u => u.AELCJIDJPCB == r81Force)
+            && r81BPush?.AELCJIDJPCB == r81Force && r81After?.AELCJIDJPCB == r81Force
+            && r81After.PCDNOLBEHOM.GetValueOrDefault(r81Force) == r81Info.PCDNOLBEHOM.GetValueOrDefault(r81Force) + 1
+            && r81After.PCDNOLBEHOM.GetValueOrDefault(r81Default) + 1 == r81Info.PCDNOLBEHOM.GetValueOrDefault(r81Default),
+        $"plan={r81Info?.EPCCANNLACO} phase={r81Info?.PhaseId} old={r81Default} selected={r81After?.AELCJIDJPCB}");
+
+    playerB.Send(new CS_GuildWarChooseUpdateV2 { EPCCANNLACO = r81Info?.EPCCANNLACO ?? 0, AELCJIDJPCB = r81Default });
+    var r81Denied = playerB.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).ToList();
+    playerB.Send(new CS_GuildWarChooseInfoV2());
+    var r81Kept = playerB.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_GuildWarChooseInfoV2>().FirstOrDefault();
+    Check("regress R-81: a regular member cannot undo the leader's choice",
+        r81Denied.OfType<SC_ReportError>().Any(e => e.ErrorNo == (int)HNINDAOJCKP.GuildNoAccess)
+            && !r81Denied.OfType<SC_GuildWarChooseUpdateV2>().Any() && r81Kept?.AELCJIDJPCB == r81Force);
     main.Send(new CS_GuildWarReadStoryV2 { LGNOAHMHJHH = { 7 } });
     main.ReadFor(TimeSpan.FromSeconds(2));
     main.Send(new CS_GuildWarStoryV2());
@@ -3389,7 +3483,8 @@ if (scenario is "all" or "guild" or "achievements")
         var turnUps = endTurn.SelectMany(m => m.ODHHLKDKIPH).Where(u => u.UpTurn is not null).Select(u => u.UpTurn).ToList();
         main.Send(new CS_GuildWarExploreInfoV2());
         var info = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_GuildWarExploreInfoV2>().FirstOrDefault();
-        main.Send(new CS_GuildWarExploreSettleV2 { BPNFDHPFKHB = true });
+        // Field BPNFDHPFKHB means give up. A completed run must enter the history.
+        main.Send(new CS_GuildWarExploreSettleV2());
         var settle = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_GuildWarExploreSettleV2>().FirstOrDefault();
         main.Send(new CS_GuildWarExploreInfoV2());
         var after = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_GuildWarExploreInfoV2>().FirstOrDefault();
@@ -3398,8 +3493,12 @@ if (scenario is "all" or "guild" or "achievements")
         var startReply = r105Start.OfType<SC_GuildWarExploreStartV2>().FirstOrDefault();
         var startUps = r105Start.OfType<SC_GuildWarExploreOpV2>().SelectMany(m => m.ODHHLKDKIPH).ToList();
         var endUps = endTurn.SelectMany(m => m.ODHHLKDKIPH).ToList();
-        main.Send(new CS_GetGuildWarExploreRecordV2());
-        var records108 = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_GetGuildWarExploreRecordV2>().FirstOrDefault();
+        SC_GetGuildWarExploreRecordV2? ExploreRecords()
+        {
+            main.Send(new CS_GetGuildWarExploreRecordV2 { AreaId = 30002 });
+            return main.ReadThroughSync().Select(p => p.Message).OfType<SC_GetGuildWarExploreRecordV2>().FirstOrDefault();
+        }
+        var records108 = ExploreRecords();
         main.Send(new CS_GuildWarChooseInfoV2());
         var choose108 = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_GuildWarChooseInfoV2>().FirstOrDefault();
         // R-108 (2026-12-20, official capture) the start says it is ready (3 = true) and sends the reinforcement events (update 20); the end of the turn
@@ -3408,7 +3507,8 @@ if (scenario is "all" or "guild" or "achievements")
         Check("regress R-108: exploration as in the capture: ready flag, reinforcement events, turn phases, records after settling, point multipliers",
             startReply?.CILFANIMAPD == true && startUps.Any(u => u.UpReinforceEvent is not null)
                 && endUps.Any(u => u.UpTurn is { Phase: 2 }) && endUps.Any(u => u.UpTurn is { Phase: 1, FIFLONOADAI: true })
-                && records108?.GHMFCOBBGCF.Count > 0 && choose108?.LHCJFEJKJHN.Count == 4,
+                && records108?.GHMFCOBBGCF.Any(entry => entry.Records?.Uid == mainUid78 && entry.Records.AreaId == 30002) == true
+                && choose108?.LHCJFEJKJHN.Count == 4,
             $"ready={startReply?.CILFANIMAPD} events={startUps.Count(u => u.UpReinforceEvent is not null)} phases={string.Join(",", endUps.Where(u => u.UpTurn is not null).Select(u => u.UpTurn.Phase))} records={records108?.GHMFCOBBGCF.Count} mult={choose108?.LHCJFEJKJHN.Count}");
         Check("regress R-105: guild war exploration V2: board with nodes and enemies, spawn on the command post, enemy prediction, end of turn to turn 2, settle and rank",
             board is { Map.LGNOAHMHJHH.Count: > 10 } && board.EJEPBFCGNLB.Count > 5 && post != 0 && squad is not null
@@ -3416,6 +3516,16 @@ if (scenario is "all" or "guild" or "achievements")
                 && turnUps.Any(t => !t.FIFLONOADAI) && turnUps.Any(t => t.FIFLONOADAI && t.KKPHFEFDKLF == 2)
                 && info?.CKHBBAMNGDF == true && settle is not null && after?.CKHBBAMNGDF == false && rank is not null,
             $"nodes={board?.Map.LGNOAHMHJHH.Count} enemies={board?.EJEPBFCGNLB.Count} post={post} squad={squad?.Id} predict={predict.Count} moved={moved.Count} turns={string.Join(",", turnUps.Select(t => $"{t.FIFLONOADAI}:{t.KKPHFEFDKLF}"))} info={info?.CKHBBAMNGDF} settle={settle is not null} after={after?.CKHBBAMNGDF} rank={rank?.ODBPJJNLGCH.Count}");
+
+        main.Send(new CS_GuildWarExploreStartV2 { AreaId = 30002 });
+        bool restarted = main.ReadThroughSync().Any(p => p.Message is SC_GuildWarExploreStartV2 { KCFKDMINJKI: not null });
+        main.Send(new CS_GuildWarExploreSettleV2 { BPNFDHPFKHB = true });
+        var abandoned = main.ReadThroughSync().Select(p => p.Message).OfType<SC_GuildWarExploreSettleV2>().FirstOrDefault();
+        var kept = ExploreRecords();
+        Check("regress R-108: abandoning a new exploration gives no rewards and leaves the settled history intact",
+            restarted && abandoned is { Rewards.Count: 0, ALKOJNOAGDG.Count: 0, PCNMEIHMFBD: 0 }
+                && records108 is not null && kept is not null
+                && records108.GHMFCOBBGCF.Select(r => r.Records.Id).SequenceEqual(kept.GHMFCOBBGCF.Select(r => r.Records.Id)));
     }
 
     // R-106 (2026-12-19, official capture) the anniversary cake (activity 67010) was answered empty or dropped: info, lobby cakes, giving cakes, rank
@@ -3507,6 +3617,9 @@ if (scenario is "all" or "guild" or "achievements")
         $"kicked={string.Join(',', r78Kicked.Select(m => m.GetType().Name))} after={r78After?.EGACCPJBFAD?.Id}");
     playerB.Dispose();
 }
+
+if (scenario is "guild-tickets" or "guild-offseason")
+    new Griffin.ProtocolSmoke.GuildTicketSmoke(main, Check).Run(scenario == "guild-tickets");
 
 if (scenario is "achievements")
 {
@@ -4084,68 +4197,79 @@ if (scenario == "cumulative")
 
 if (scenario == "controlroom")
 {
-    // Control room (opt-in, not part of "all": the server must run with GRIFFIN_CONTROLROOM_TIME_SCALE=100000 so a 20 h dispatch ends at once): dispatch, settle, milestones, upgrade.
+    // Use a new veteran account. Control room (opt-in, not part of "all": the server must run with GRIFFIN_CONTROLROOM_TIME_SCALE=100000 so a 20 h dispatch ends at once): dispatch, settle, milestones, upgrade.
     main.Send(new CS_Guns());
-    var roomGuns = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_Guns>().FirstOrDefault()?.Guns.Select(g => g.Id).Take(2).ToList() ?? [];
+    var roomGuns = main.ReadThroughSync().Select(p => p.Message).OfType<SC_Guns>().FirstOrDefault()?.Guns.Select(g => g.Id).Take(2).ToList() ?? [];
     var dispatchRequest = new CS_ControlRoomDispatch { BGDEDEFLJJO = 1001 };
     dispatchRequest.GGOLBAILKIO.AddRange(roomGuns);
     main.Send(dispatchRequest);
-    var dispatched = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_ControlRoomDispatch>().FirstOrDefault();
+    var dispatched = main.ReadThroughSync().Select(p => p.Message).OfType<SC_ControlRoomDispatch>().FirstOrDefault();
     Check("controlroom: dispatching two characters to place 1001 starts the clock", dispatched?.HLIHNOCKGLD is { StartTime: > 0 } d && d.GGOLBAILKIO.Count == roomGuns.Count && roomGuns.Count == 2);
 
     main.Send(dispatchRequest);
-    Check("controlroom: the same place cannot be dispatched twice", !main.ReadFor(TimeSpan.FromSeconds(1)).Any(p => p.Message is SC_ControlRoomDispatch));
+    Check("controlroom: the same place cannot be dispatched twice", !main.ReadThroughSync().Any(p => p.Message is SC_ControlRoomDispatch));
 
     main.Send(new CS_ControlRoomInfo());
-    var roomInfo = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_ControlRoomInfo>().FirstOrDefault();
+    var roomInfo = main.ReadThroughSync().Select(p => p.Message).OfType<SC_ControlRoomInfo>().FirstOrDefault();
     Check("controlroom: the info lists the running dispatch", roomInfo?.LIGIJKFNABP?.BCFPLLOKLOJ.ContainsKey(1001u) == true && roomInfo.LIGIJKFNABP.Level == 1);
     long gameClock = login.Select(p => p.Message).OfType<SC_Sync>().FirstOrDefault()?.Timestamp ?? 0;
-    Check("controlroom: the timestamps are in the client's clock (SC_Sync), not the real one: the stamina purchase dialog crashed the client with negative elapsed times",
-        gameClock > 0 && Math.Abs(roomInfo?.LIGIJKFNABP?.DFABABLCGHH?.RefreshTime - gameClock ?? long.MaxValue) < 3600
-        && roomInfo!.LIGIJKFNABP.BCFPLLOKLOJ[1001u].StartTime is var dispatchStart && Math.Abs(dispatchStart - gameClock) < 3600,
-        $"clock={gameClock} stamina={roomInfo?.LIGIJKFNABP?.DFABABLCGHH?.RefreshTime}");
+    bool Recent(long stamp) => gameClock > 0 && stamp > 0 && Math.Abs(stamp - gameClock) < 3600;
+    Check("controlroom: dispatch starts in the client clock",
+        Recent(roomInfo?.LIGIJKFNABP?.BCFPLLOKLOJ.GetValueOrDefault(1001u)?.StartTime ?? 0));
+    // A new commander is below 240 stamina. The overflow clock must be paused until a refill.
+    Check("controlroom: no overflow below the cap",
+        roomInfo?.LIGIJKFNABP?.DFABABLCGHH is { RefreshTime: 0, JEELHBDIIHI: 0 });
+    main.Send(new CS_ControlRoomWithdrawStamina { Num = 1 });
+    var denied = main.ReadThroughSync();
+    Check("controlroom: paused production cannot pay stamina", denied.Any(p => p.Message is SC_ReportError)
+        && !denied.Any(p => p.Message is SC_ControlRoomWithdrawStamina or SC_StaminaTypeResourceUpdate));
 
     main.Send(new CS_ControlRoomDispatchSettle { HABGIDKHDMP = { 1001u } });
-    var settled = main.ReadFor(TimeSpan.FromSeconds(2));
+    var settled = main.ReadThroughSync();
     Check("controlroom: a finished dispatch pays its reward (4000 gold or the place item) and is closed",
         settled.Any(p => p.Message is SC_ControlRoomDispatchSettle) && settled.Any(p => p.Message is SC_ResourceUpdate or SC_Items));
 
     main.Send(new CS_ControlRoomDispatchSettle { HABGIDKHDMP = { 1001u } });
-    Check("controlroom: settling twice grants nothing", !main.ReadFor(TimeSpan.FromSeconds(1)).Any(p => p.Message is SC_ControlRoomDispatchSettle));
+    Check("controlroom: settling twice grants nothing", !main.ReadThroughSync().Any(p => p.Message is SC_ControlRoomDispatchSettle));
 
     main.Send(new CS_ControlRoomDispatchReward { RewardIds = { 2u } });
-    Check("controlroom: the 10-dispatch milestone is refused after one dispatch", !main.ReadFor(TimeSpan.FromSeconds(1)).Any(p => p.Message is SC_ControlRoomDispatchReward));
+    Check("controlroom: the 10-dispatch milestone is refused after one dispatch", !main.ReadThroughSync().Any(p => p.Message is SC_ControlRoomDispatchReward));
 
     main.Send(new CS_ControlRoomUpgrade());
-    Check("controlroom: upgrading without the room materials is refused", !main.ReadFor(TimeSpan.FromSeconds(1)).Any(p => p.Message is SC_ControlRoomUpgrade));
+    Check("controlroom: upgrading without the room materials is refused", !main.ReadThroughSync().Any(p => p.Message is SC_ControlRoomUpgrade));
 
     // material production (time scaled): choose gold, wait, withdraw
     main.Send(new CS_ControlRoomSetGainItem { ItemId = 12345 });
     Check("controlroom: an item the room cannot produce is refused (ControlRoomGainItemLocked)",
-        main.ReadFor(TimeSpan.FromSeconds(1)).Select(p => p.Message).OfType<SC_ReportError>().Any(e => e.ErrorNo == -14299));
+        main.ReadThroughSync().Select(p => p.Message).OfType<SC_ReportError>().Any(e => e.ErrorNo == -14299));
     main.Send(new CS_ControlRoomSetGainItem { ItemId = 2 });
-    var gainSet = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_ControlRoomSetGainItem>().FirstOrDefault();
+    var gainSet = main.ReadThroughSync().Select(p => p.Message).OfType<SC_ControlRoomSetGainItem>().FirstOrDefault();
     Check("controlroom: choosing gold starts an empty store", gainSet is not null && gainSet.OIMEBMHAFPE.ContainsKey(2u));
-    Thread.Sleep(2500);
+    main.Send(new CS_StoreBuy { GoodsId = 3006, PriceType = 1 });
+    var refill = main.ReadThroughSync();
+    Check("controlroom: a refill from 183 enables overflow", refill.Any(p => p.Message is SC_StoreBuy { Code: 0 })
+        && refill.Any(p => p.Message is SC_StaminaTypeResourceUpdate { ItemId: 101 }));
     main.Send(new CS_ControlRoomInfo());
-    var gainInfo = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_ControlRoomInfo>().FirstOrDefault();
-    long stored = gainInfo?.LIGIJKFNABP?.OIMEBMHAFPE.GetValueOrDefault(2u)?.JEELHBDIIHI ?? 0;
-    Check("controlroom: the room has produced gold while waiting (capped by the storage)", stored > 0, $"stored={stored}");
-    main.Send(new CS_ControlRoomWithdrawGainItem { ItemId = 2, Num = 1 });
-    var gainWithdraw = main.ReadFor(TimeSpan.FromSeconds(2));
-    Check("controlroom: withdrawing 1 gold pays it", gainWithdraw.Any(p => p.Message is SC_ControlRoomWithdrawGainItem) && gainWithdraw.Any(p => p.Message is SC_ResourceUpdate));
-    main.Send(new CS_ControlRoomWithdrawGainItem { ItemId = 2, Num = 100000000 });
-    Check("controlroom: withdrawing more than is stored is refused", !main.ReadFor(TimeSpan.FromSeconds(1)).Any(p => p.Message is SC_ControlRoomWithdrawGainItem));
+    var running = main.ReadThroughSync().Select(p => p.Message).OfType<SC_ControlRoomInfo>().Single().LIGIJKFNABP;
+    Check("controlroom: both production clocks run in client time",
+        Recent(running.DFABABLCGHH.RefreshTime) && Recent(running.OIMEBMHAFPE[2u].RefreshTime));
 
-    // stamina production (ControlRoomData col 4 per minute, time scaled): the info reports it and WithdrawStamina moves it to the commander
-    long staminaStored = gainInfo?.LIGIJKFNABP?.DFABABLCGHH?.JEELHBDIIHI ?? 0;
-    main.Send(new CS_ControlRoomInfo());
-    staminaStored = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_ControlRoomInfo>().FirstOrDefault()?.LIGIJKFNABP?.DFABABLCGHH?.JEELHBDIIHI ?? 0;
-    Check("controlroom: the room has produced stamina while waiting", staminaStored > 0, $"stamina={staminaStored}");
+    // The snapshot reports banked seconds plus a start time. Production settles on withdrawal.
+    Thread.Sleep(2500);
+    main.Send(new CS_ControlRoomWithdrawGainItem { ItemId = 2, Num = 1 });
+    var gainWithdraw = main.ReadThroughSync();
+    Check("controlroom: gold withdrawal updates the resource and remaining production time",
+        gainWithdraw.Any(p => p.Message is SC_ControlRoomWithdrawGainItem) && gainWithdraw.Any(p => p.Message is SC_ResourceUpdate)
+        && gainWithdraw.Any(p => p.Message is SC_ControlRoomItemProductUpdate { ItemId: 2, Item.JEELHBDIIHI: > 0 }));
+    main.Send(new CS_ControlRoomWithdrawGainItem { ItemId = 2, Num = 100000000 });
+    Check("controlroom: withdrawing more than is stored is refused", !main.ReadThroughSync().Any(p => p.Message is SC_ControlRoomWithdrawGainItem));
+
     main.Send(new CS_ControlRoomWithdrawStamina { Num = 1 });
-    var staminaOut = main.ReadFor(TimeSpan.FromSeconds(2));
-    Check("controlroom: WithdrawStamina answers and updates the commander's stamina",
-        staminaOut.Any(p => p.Message is SC_ControlRoomWithdrawStamina) && staminaOut.Any(p => p.MsgId == MsgId.MsgScStaminaTypeResourceUpdate));
+    var staminaOut = main.ReadThroughSync();
+    Check("controlroom: withdrawing one of 30 stamina leaves 29 units at 1200 seconds each",
+        staminaOut.Any(p => p.Message is SC_ControlRoomWithdrawStamina)
+        && staminaOut.Any(p => p.MsgId == MsgId.MsgScStaminaTypeResourceUpdate)
+        && staminaOut.Any(p => p.Message is SC_ControlRoomItemProductUpdate { ItemId: 101, Item.JEELHBDIIHI: 34800 }));
 }
 
 if (scenario == "mods")
@@ -4395,6 +4519,7 @@ if (scenario == "cooking")
     main.Send(new CS_Guns());
     uint cookGun = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_Guns>().FirstOrDefault()?.Guns.FirstOrDefault()?.Id ?? 0;
 
+    cookingGiftRecipient = cookGun;
     // Level-ups of the dinner buff (LobbyCookBuffData col 13 = 1610000:100) and of a coffee kind (LobbyCafeBuffData col 12 = 1610000:300)
     main.Send(new CS_LobbyCookBuffUpgrade { Type = 1 });
     var buffUp = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).ToList();
@@ -4416,11 +4541,14 @@ if (scenario == "cooking")
     }
 
     main.Send(Cook(1731001, 1731001));
-    var cooked = main.ReadFor(TimeSpan.FromSeconds(2));
+    var cooked = main.ReadThroughSync();
     var cookResult = cooked.Select(p => p.Message).OfType<SC_LobbyDishCook>().FirstOrDefault();
     Check("cooking: two fish cubes make dish 1741001 at rank 4 (success, first time)",
         cookResult is not null && cookResult.Result == SC_LobbyDishCook.Types.ICIFJHKELNP.Success && cookResult.CGFMCGJBBKB.ItemId == 1741001 && cookResult.CGFMCGJBBKB.Rank == 4 && cookResult.NFDNIGCBNEF,
         $"result={cookResult?.Result} dish={cookResult?.CGFMCGJBBKB?.ItemId} rank={cookResult?.CGFMCGJBBKB?.Rank}");
+    Check("cooking: a successful recipe advances daily order 12",
+        cooked.Select(p => p.Message).OfType<SC_PlayerStatusCounterSync>()
+            .Any(c => c.Num == 1 && c.Watchers.Any(w => w.SystemId == 3 && w.UniqueId == 12)));
     Check("cooking: the ingredients are spent, the dish enters the bag and proficiency rises to 1",
         cooked.Select(p => p.Message).OfType<SC_Items>().Any(i => i.Items.ContainsKey(1731001u))
         && cooked.Select(p => p.Message).OfType<SC_UpdateDishNum>().Any(u => u.ItemId == 1741001 && u.Rank == 4 && u.Num == 1)
@@ -4438,7 +4566,7 @@ if (scenario == "cooking")
         && cookGroup.GMEAMJPGLBH.TryGetValue(1741001, out var cookFlags) && !cookFlags.NHOAAJOECCK && !cookFlags.BGJNHNFFEKK);
 
     main.Send(Cook(1731001));
-    var failed = main.ReadFor(TimeSpan.FromSeconds(2));
+    var failed = main.ReadThroughSync();
     Check("cooking: a combination without recipe fails and the ingredient is lost",
         failed.Select(p => p.Message).OfType<SC_LobbyDishCook>().Any(r => r.Result == SC_LobbyDishCook.Types.ICIFJHKELNP.Fail)
         && failed.Select(p => p.Message).OfType<SC_Items>().Any() && !failed.Any(p => p.Message is SC_UpdateDishNum));
@@ -4459,7 +4587,10 @@ if (scenario == "cooking")
 
     main.Send(new CS_LobbyDishIndexMilestoneClaim { GroupId = 1 });
     var milestone = main.ReadFor(TimeSpan.FromSeconds(2));
-    Check("cooking: milestone 1 (1 dish) is claimable once", milestone.Select(p => p.Message).OfType<SC_LobbyDishIndexMilestoneClaim>().Any(m => m.GroupId == 1 && m.Level == 1));
+    Check("cooking: milestone 1 (1 dish) grants its item 1 reward",
+        milestone.Any(p => p.Message is SC_LobbyDishIndexMilestoneClaim { GroupId: 1, Level: 1 })
+        && milestone.Select(p => p.Message).OfType<SC_ResourceUpdate>()
+            .Any(u => u.ResourceEx.GetValueOrDefault(1u) == startingItem1 + firstDishMilestoneReward));
     main.Send(new CS_LobbyDishIndexMilestoneClaim { GroupId = 1 });
     Check("cooking: milestone 2 (3 dishes) is refused with one dish", !main.ReadFor(TimeSpan.FromSeconds(1)).Any(p => p.Message is SC_LobbyDishIndexMilestoneClaim));
 
@@ -4493,27 +4624,57 @@ if (scenario == "cooking")
 
     main.Send(Gift(IKMBDMBBGMH.Property, (1741006, 1), (1741012, 1)));
     Check("cooking: property dishes of different properties cannot be gifted together", !main.ReadFor(TimeSpan.FromSeconds(1)).Any(p => p.Message is SC_GunDishPropertyExpUp));
+    // Dish 1741006 raises defence (primary 1, sub 1). The total packs all tracks, one byte per stat.
+    void CheckDefenceGift(uint expectedPoints, uint remaining)
+    {
+        main.Send(Gift(IKMBDMBBGMH.Property, (1741006, 1)));
+        var reply = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).ToList();
+        var prop = reply.OfType<SC_GunDishPropertyExpUp>().SingleOrDefault();
+        Check($"cooking: defence satiety reaches {expectedPoints}, still below level 1",
+            prop is { FKONCECGFFM: 1, LOJOMOMJLPB: 1, EMOLDIANHCJ: 0 } && prop.GunId == cookGun
+            && ((prop.EEPPFPLKGKN >> 8) & 0xff) == expectedPoints,
+            $"packed={prop?.EEPPFPLKGKN} level={prop?.EMOLDIANHCJ}");
+        Check($"cooking: {remaining} defence dishes remain after the gift",
+            reply.OfType<SC_UpdateDishNum>().Any(d => d.ItemId == 1741006 && d.Rank == 4 && d.Num == remaining));
+    }
+    CheckDefenceGift(4, 1);
+    CheckDefenceGift(8, 0);
+    main.Send(new CS_DishBagInfo());
+    var afterGifts = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_DishBagInfo>().FirstOrDefault();
+    Check("cooking: the last defence dish left the bag, the other property dish is still there",
+        afterGifts is not null && !afterGifts.Info.DABKAEIBBGA.ContainsKey(1741006) && afterGifts.Info.DABKAEIBBGA.ContainsKey(1741012));
     main.Send(Gift(IKMBDMBBGMH.Property, (1741006, 1)));
-    var prop1 = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_GunDishPropertyExpUp>().FirstOrDefault();
-    Check("cooking: one property dish gives 4 satiety (below level 1)", prop1 is not null && prop1.GunId == cookGun && prop1.EEPPFPLKGKN == 4 && prop1.EMOLDIANHCJ == 0, $"total={prop1?.EEPPFPLKGKN} level={prop1?.EMOLDIANHCJ}");
-    main.Send(Gift(IKMBDMBBGMH.Property, (1741006, 1)));
-    var prop2 = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_GunDishPropertyExpUp>().FirstOrDefault();
-    Check("cooking: the second one reaches 8 satiety, still level 0 (level 1 needs 10)", prop2 is not null && prop2.EEPPFPLKGKN == 8 && prop2.EMOLDIANHCJ == 0, $"total={prop2?.EEPPFPLKGKN} level={prop2?.EMOLDIANHCJ}");
+    var retry = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).ToList();
+    Check("cooking: retrying the last gift neither spends another dish nor grants satiety",
+        retry.Any(m => m is SC_ReportError { ErrorNo: -10015 })
+        && !retry.Any(m => m is SC_UpdateDishNum or SC_GunDishPropertyExpUp));
 
     // daily dinner and coffee
     main.Send(new CS_LobbyBuffInfo());
     var buff0 = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_LobbyBuffInfo>().FirstOrDefault();
     Check("cooking: before the dinner the buff info is empty", buff0 is not null && buff0.KFNCPJPPGEF == 0 && !buff0.LHGLNJNFIPM);
     main.Send(new CS_LobbyStartCook { Type = 1, GunId = cookGun });
-    var start1 = main.ReadFor(TimeSpan.FromSeconds(2));
+    var start1 = main.ReadThroughSync();
     var startMsg = start1.Select(p => p.Message).OfType<SC_LobbyStartCook>().FirstOrDefault();
-    Check("cooking: the first dinner of the day is free and activates group 1", startMsg is not null && startMsg.KFNCPJPPGEF == 1 && startMsg.Result == 1 && startMsg.LHGLNJNFIPM && !start1.Any(p => p.Message is SC_Items));
+    // R-46: the client reads a LobbyCookBuffData row. We upgraded group 1 to level 2 above.
+    const uint upgradedDinnerRow = 2;
+    Check("cooking: the first dinner is free and uses group 1 at level 2",
+        startMsg is { Type: 1, KFNCPJPPGEF: upgradedDinnerRow, Result: 1, LHGLNJNFIPM: true }
+        && !start1.Any(p => p.Message is SC_Items), $"row={startMsg?.KFNCPJPPGEF}");
     main.Send(new CS_LobbyBuffInfo());
     var buff1 = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_LobbyBuffInfo>().FirstOrDefault();
-    Check("cooking: the buff info keeps the dinner (survives a new request)", buff1 is not null && buff1.KFNCPJPPGEF == 1 && buff1.LHGLNJNFIPM);
+    Check("cooking: the buff info keeps the upgraded dinner row",
+        buff1 is { KFNCPJPPGEF: upgradedDinnerRow, LHGLNJNFIPM: true }, $"row={buff1?.KFNCPJPPGEF}");
+    // Earlier claims can replenish leaves. Compare against the actual balance before dinner.
+    main.Send(new CS_Items());
+    int leavesBefore = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_Items>()
+        .LastOrDefault(i => i.Items.ContainsKey(1610000u))?.Items[1610000u] ?? -1;
     main.Send(new CS_LobbyStartCook { Type = 2, GunId = cookGun });
     var start2 = main.ReadFor(TimeSpan.FromSeconds(2));
-    Check("cooking: a second dinner costs 20 hash leaves", start2.Any(p => p.Message is SC_LobbyStartCook) && start2.Select(p => p.Message).OfType<SC_Items>().Any(i => i.Items.ContainsKey(1610000u)));
+    Check("cooking: a second dinner costs 20 hash leaves",
+        leavesBefore >= 20 && start2.Any(p => p.Message is SC_LobbyStartCook { Type: 2 })
+        && start2.Select(p => p.Message).OfType<SC_Items>().Any(i => i.Items.TryGetValue(1610000u, out int left) && left == leavesBefore - 20),
+        $"before={leavesBefore}");
     main.Send(new CS_LobbyStartCook { Type = 99, GunId = cookGun });
     Check("cooking: an unknown dinner group is refused", !main.ReadFor(TimeSpan.FromSeconds(1)).Any(p => p.Message is SC_LobbyStartCook));
 
@@ -4524,6 +4685,35 @@ if (scenario == "cooking")
     Check("cooking: only one coffee per day", !main.ReadFor(TimeSpan.FromSeconds(1)).Any(p => p.Message is SC_LobbyCafeMakeCoffee));
     main.Send(new CS_LobbyGetCafeInfo());
     Check("cooking: the café info carries today's coffee", main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_LobbyGetCafeInfo>().Any(c => c.FMICMDLIOJD == 1));
+}
+
+if (scenario is "cooking-bedroom" or "cooking-bedroom-check")
+    new Griffin.ProtocolSmoke.CookingSmoke(main, Check, scenario).Bedroom(scenario == "cooking-bedroom-check");
+
+if (scenario == "cooking-edges")
+    new Griffin.ProtocolSmoke.CookingSmoke(main, Check, scenario).Run();
+
+// Run on the same isolated account after "cooking" and the next 05:00 China reset.
+// Try to gift the leftover dish first: refreshing the bag must not be required for expiry.
+if (scenario == "cooking-reset")
+{
+    main.Send(new CS_Guns());
+    uint gun = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_Guns>().FirstOrDefault()?.Guns.FirstOrDefault()?.Id ?? 0;
+    var stale = new CS_LobbyDishGift { Type = IKMBDMBBGMH.Property, GunId = gun };
+    stale.LIMCAHKNPFJ.Add(new CS_LobbyDishGift.Types.MOMMFHIJPBK { ItemId = 1741012, Rank = 4, Num = 1 });
+    main.Send(stale);
+    var refused = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).ToList();
+    Check("cooking-reset: yesterday's dish cannot be gifted before a refresh",
+        refused.Any(m => m is SC_ReportError { ErrorNo: -10015 })
+        && !refused.Any(m => m is SC_UpdateDishNum or SC_GunDishPropertyExpUp));
+    main.Send(new CS_DishBagInfo());
+    var bag = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_DishBagInfo>().FirstOrDefault();
+    Check("cooking-reset: expired stacks are hidden", bag?.Info?.DABKAEIBBGA.Count == 0);
+    main.Send(new CS_LobbyCookingInfo());
+    var info = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_LobbyCookingInfo>().FirstOrDefault()?.Info;
+    Check("cooking-reset: proficiency, milestone, claim and favourite survive",
+        info is { CLLCFMCMONP: 5 } && info.DJCLEPBDFJD.TryGetValue(1, out var group) && group.CJMDEFFJFLM == 1
+        && group.GMEAMJPGLBH.TryGetValue(1741001, out var flags) && flags.NHOAAJOECCK && flags.BGJNHNFFEKK);
 }
 
 if (scenario == "bugs")
@@ -4664,7 +4854,7 @@ if (scenario == "equip")
     }
 
     var equipAgain = await Connect(true);
-    equipAgain.ReadFor(TimeSpan.FromSeconds(20));
+    equipAgain.ReadLogin();
     equipAgain.Send(new CS_Guns());
     var gunsAfter = equipAgain.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_Guns>().FirstOrDefault();
     var gunAfter = gunsAfter?.Guns.FirstOrDefault(g => g.Id == 1017);
@@ -4676,6 +4866,41 @@ if (scenario == "equip")
     Check("equip: after a new login the weapon keeps exactly the mod put in slot 2", weaponAfter is not null && equipMods.Count == 2 && weaponAfter.WeaponMods.Count == 2 && weaponAfter.WeaponMods[0].Id == 0 && weaponAfter.WeaponMods[1].Id == equipMods[0].Id,
         $"mods={weaponAfter?.WeaponMods.Count}");
     equipAgain.Dispose();
+}
+
+// Use separate, unused accounts for welcome-back-fresh and welcome-back-veteran.
+// A veteran gets an empty reply. Fresh starts require an open panel even before day one (69999).
+if (scenario is "all" or "restored" or "welcome-back-fresh" or "welcome-back-veteran")
+{
+    SC_ActivityBackInfo? ReadBackInfo()
+    {
+        main.Send(new CS_ActivityBackInfo());
+        return main.ReadThroughSync().Select(p => p.Message).OfType<SC_ActivityBackInfo>().FirstOrDefault();
+    }
+
+    var before = ReadBackInfo();
+    bool panel = scenario switch
+    {
+        "welcome-back-fresh" => true,
+        "welcome-back-veteran" => false,
+        _ => before?.Info is not null,
+    };
+    Check("welcome back: initial panel matches account mode", before is not null
+        && (panel ? before.Info is { Version: 2, CheckinDone: false, CJOINHJCPII: 0 } : before.Info is null));
+
+    main.Send(new CS_ActivityBackCheckIn { EventId = 1 });
+    var backIn = main.ReadThroughSync().Select(p => p.Message).ToList();
+    Check("welcome back: day one grants a reward and reports the day",
+        backIn.OfType<SC_ActivityBackCheckIn>().Any(c => c.IOLHEKBEICG == 1) && backIn.Any(m => m is SC_ResourceUpdate or SC_Items),
+        string.Join(",", backIn.Select(m => m?.GetType().Name ?? "<unknown>")));
+    main.Send(new CS_ActivityBackCheckIn { EventId = 1 });
+    var duplicate = main.ReadThroughSync().Select(p => p.Message).ToList();
+    Check("welcome back: repeating the check-in is refused without a reward", duplicate.Any(m => m is SC_ReportError)
+        && !duplicate.Any(m => m is SC_ActivityBackCheckIn or SC_DropCollect or SC_ResourceUpdate or SC_Items));
+
+    var after = ReadBackInfo();
+    Check("welcome back: only the open panel reports day one as claimed", after is not null
+        && (panel ? after.Info is { Version: 2, CheckinDone: true, CJOINHJCPII: 1 } : after.Info is null));
 }
 
 if (scenario is "all" or "restored")
@@ -4699,16 +4924,6 @@ if (scenario is "all" or "restored")
     var cardSlots = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_QueryNameCardGameplayOptions>().FirstOrDefault();
     Check("restored: the name card gameplay slots are returned by the options query", cardSlots is not null && cardSlots.GPDFKEMELKI.SequenceEqual([3u, 4u]));
 
-    main.Send(new CS_ActivityBackCheckIn { EventId = 1 });
-    var backIn = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).ToList();
-    Check("restored: the welcome-back check-in grants its day-1 reward and reports the day",
-        backIn.OfType<SC_ActivityBackCheckIn>().Any(c => c.IOLHEKBEICG == 1) && backIn.Any(m => m is SC_ResourceUpdate or SC_Items), string.Join(",", backIn.Select(m => m.GetType().Name)));
-    main.Send(new CS_ActivityBackCheckIn { EventId = 1 });
-    Check("restored: the check-in cannot be claimed twice the same day", main.ReadFor(TimeSpan.FromSeconds(1)).Select(p => p.Message).OfType<SC_ReportError>().Any());
-    main.Send(new CS_ActivityBackInfo());
-    var backInfo = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_ActivityBackInfo>().FirstOrDefault();
-    Check("restored: ActivityBackInfo reports the check-in as done", backInfo?.Info?.CheckinDone == true && backInfo.Info.CJOINHJCPII == 1);
-
     main.Send(new CS_Guns());
     uint talentGun = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_Guns>().FirstOrDefault()?.Guns.FirstOrDefault()?.Id ?? 0;
     main.Send(new CS_GunPublicTalentSkillItemBelong2 { GunId = talentGun, PublicTalentSkillItemUid = 1843288605358841857UL });
@@ -4731,13 +4946,14 @@ if (scenario is "all" or "restored")
     var partyLeft = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_LobbyPartyInfo>().FirstOrDefault();
     Check("restored: leaving the party clears it", partyLeft is not null && partyLeft.LKIBNJBDDJI == 0);
 
-    // Daily quests whose action the server cannot observe (PvP 6, puzzle exchange 8, Darkov front 14) count as done; the ones it counts (5 supply battle,
-    // 9 gifts) are NOT claimable before the action happens.
+    // The full run won R-83, bought stamina and may also have settled a guild battle in R-80.
+    List<uint> expectedDaily = scenario == "all" ? [6u, 8u] : [];
+    if (completedGuildFront) expectedDaily.Add(14u);
     main.Send(new CS_CommonQuestTakeReward { Type = CommonQuestCounters.Types.Type.Daily, QuestId = { 5u, 6u, 8u, 9u, 14u } });
     var questClaim = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).ToList();
-    Check("restored: claiming pays the quests the server cannot observe (6, 8, 14) and not the ones that need a real action (5, 9)",
-        questClaim.OfType<SC_CommonQuestTakeReward>().FirstOrDefault() is { } qr && qr.QuestId.OrderBy(i => i).SequenceEqual([6u, 8u, 14u])
-        && questClaim.Any(m => m is SC_ResourceUpdate or SC_Items), string.Join(",", questClaim.Select(m => m.GetType().Name)));
+    Check("restored: exchanges and front battles require their respective actions",
+        questClaim.OfType<SC_CommonQuestTakeReward>().FirstOrDefault() is { } qr && qr.QuestId.OrderBy(i => i).SequenceEqual(expectedDaily)
+        && questClaim.Any(m => m is SC_ResourceUpdate or SC_Items) == (expectedDaily.Count > 0), string.Join(",", questClaim.Select(m => m?.GetType().Name ?? "<unknown>")));
     main.Send(new CS_CommonQuestTakeReward { Type = CommonQuestCounters.Types.Type.Daily, QuestId = { 6u } });
     Check("restored: a claimed daily quest is not paid twice", main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_CommonQuestTakeReward>().All(r => r.QuestId.Count == 0));
 
@@ -4792,24 +5008,27 @@ if (scenario is "all" or "restored")
     {
         main.Send(new CS_LobbyUnlockPart { EGINIIGDCBO = 10410 });
         Check("restored: unlocking a lobby part without its price is refused (ItemNotEnough)",
-            main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_ReportError>().Any(e => e.ErrorNo == -10015));
+            main.ReadThroughSync().Select(p => p.Message).OfType<SC_ReportError>().Any(e => e.ErrorNo == -10015));
+        // GM commands on a new account require a language selection first.
+        main.Send(new CS_Chat { Uid = 1, Message = "/lang en" });
+        main.ReadThroughSync();
         main.Send(new CS_Chat { Uid = 1, Message = "/inventory provision" });
-        main.ReadFor(TimeSpan.FromSeconds(8));
+        main.ReadThroughSync();
     }
     main.Send(new CS_LobbyUnlockPart { EGINIIGDCBO = 10410 });
-    var partMsgs = main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).ToList();
+    var partMsgs = main.ReadThroughSync().Select(p => p.Message).ToList();
     main.Send(new CS_LobbyGetBuildInfo());
-    var buildInfo = main.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_LobbyGetBuildInfo>().FirstOrDefault();
+    var buildInfo = main.ReadThroughSync().Select(p => p.Message).OfType<SC_LobbyGetBuildInfo>().FirstOrDefault();
     Check("restored: once paid, a lobby part is unlocked and the build info lists it in its room",
         partMsgs.OfType<SC_LobbyUnlockPart>().Any(u => u.EGINIIGDCBO == 10410) && buildInfo?.CPJOGIOCNMM.GetValueOrDefault(104u)?.KICFGBGNDGF.Contains(10410u) == true,
         string.Join(",", partMsgs.Select(m => m.GetType().Name)));
 
     main.Send(new CS_SimCombatMythicHardHistory());
-    Check("restored: the mythic hard history is answered", main.ReadFor(TimeSpan.FromSeconds(2)).Any(p => p.Message is SC_SimCombatMythicHardHistory));
+    Check("restored: the mythic hard history is answered", main.ReadThroughSync().Any(p => p.Message is SC_SimCombatMythicHardHistory));
 
     main.Send(new CS_ControlRoomWithdrawStamina { Num = 5 });
     Check("restored: withdrawing stamina the room has not produced is refused (ItemNotEnough), not a locked-function error",
-        main.ReadFor(TimeSpan.FromSeconds(2)).Select(p => p.Message).OfType<SC_ReportError>().Any(e => e.ErrorNo == -10015));
+        main.ReadThroughSync().Select(p => p.Message).OfType<SC_ReportError>().Any(e => e.ErrorNo == -10015));
 }
 
 if (scenario is "all" or "dorm")
@@ -5820,10 +6039,18 @@ main.Dispose();
 
 // ---------- reconnect ----------
 var again = await Connect(true);
-var relogin = again.ReadFor(TimeSpan.FromSeconds(20));
+var relogin = again.ReadLogin();
 again.Dump("reconnect", relogin);
 Check("reconnect: SC_Login received", relogin.Any(p => p.Message is SC_Login));
 var reloginUser = relogin.Select(p => p.Message).OfType<SC_Login>().FirstOrDefault()?.User;
+if (cookingGiftRecipient is uint recipient)
+{
+    again.Send(new CS_Guns());
+    var doll = again.ReadFor(TimeSpan.FromSeconds(3)).Select(p => p.Message).OfType<SC_Guns>()
+        .SelectMany(p => p.Guns).FirstOrDefault(g => g.Id == recipient);
+    Check("cooking: defence satiety is still 8 after reconnecting",
+        doll is not null && ((doll.HEENBCJCHFG >> 8) & 0xff) == 8, $"packed={doll?.HEENBCJCHFG}");
+}
 if (changedName is not null)
     Check("profile: name, motto and title survive the next login", reloginUser is not null && reloginUser.Name == changedName && reloginUser.Motto == "protocol smoke" && reloginUser.Title == changedTitle,
         $"name={reloginUser?.Name} motto={reloginUser?.Motto} title={reloginUser?.Title}");
@@ -5910,12 +6137,16 @@ sealed class GameClient : IDisposable
         stream.Write(raw, 0, raw.Length);
     }
 
+    // The statistics push can arrive well before the login bundle on a busy server.
+    public List<BasePacket> ReadLogin() => ReadFor(TimeSpan.FromSeconds(20), waitForLogin: true);
+
     /// <summary>
     /// Reads framed messages: waits up to <paramref name="quiet"/> for the first one, then until nothing more arrives for 500 ms (the server sends
     /// a reply and its pushes together; waiting the whole <paramref name="quiet"/> after every answer made a run take many minutes).
     /// </summary>
-    public List<BasePacket> ReadFor(TimeSpan quiet)
+    public List<BasePacket> ReadFor(TimeSpan quiet, bool waitForLogin = false)
     {
+        long deadline = Environment.TickCount64 + (long)quiet.TotalMilliseconds;
         var packets = new List<BasePacket>();
         stream.ReadTimeout = (int)quiet.TotalMilliseconds;
         while (true)
@@ -5925,11 +6156,53 @@ sealed class GameClient : IDisposable
                 var msg = PacketFramer.Read(stream);
                 if (msg is null) break;
                 packets.AddRange(msg.Packets);
+                if (waitForLogin && !msg.Packets.Any(p => p.Message is SC_Login))
+                {
+                    long remaining = deadline - Environment.TickCount64;
+                    if (remaining <= 0) break;
+                    stream.ReadTimeout = (int)remaining;
+                    continue;
+                }
+                waitForLogin = false;
                 stream.ReadTimeout = Math.Min(500, (int)quiet.TotalMilliseconds);
             }
             catch (IOException) { break; } // read timeout
         }
         return packets;
+    }
+
+    // Use the ordered reply to CS_Sync as an end marker, even for requests with no reply.
+    public List<BasePacket> ReadThroughSync()
+    {
+        Send(new CS_Sync());
+        return ReadUntilSync();
+    }
+
+    // Responses to sync itself can have follow-up pushes. In that case delimit
+    // the exchange with a different, side-effect-free request.
+    public List<IMessage> Exchange<T>(IMessage request, IMessage marker) where T : IMessage
+    {
+        Send(request);
+        Send(marker);
+        return ReadUntil(p => p.Message is T).Select(p => p.Message).OfType<IMessage>().ToList();
+    }
+
+    public List<BasePacket> ReadUntilSync(long? timestamp = null) =>
+        ReadUntil(p => p.Message is SC_Sync sync && (timestamp is null || sync.Timestamp == timestamp));
+
+    private List<BasePacket> ReadUntil(Func<BasePacket, bool> done)
+    {
+        var packets = new List<BasePacket>();
+        long deadline = Environment.TickCount64 + 30_000;
+        while (Environment.TickCount64 < deadline)
+        {
+            stream.ReadTimeout = (int)Math.Max(1, deadline - Environment.TickCount64);
+            var frame = PacketFramer.Read(stream) ?? throw new EndOfStreamException("Disconnected before the expected reply");
+            packets.AddRange(frame.Packets);
+            if (frame.Packets.Any(done))
+                return packets;
+        }
+        throw new TimeoutException("No matching reply within 30s");
     }
 
     public void Dump(string label, List<BasePacket> packets)

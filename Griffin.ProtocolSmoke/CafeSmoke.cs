@@ -84,29 +84,7 @@ internal sealed class CafeSmoke(string scenario, GameClient client, List<BasePac
 
     // SC_QuestCount or SC_BackgroundInfo can precede its counters by several seconds on a slow VM.
     // Requests are dispatched in order. Wait for a following sync instead of guessing from a quiet socket.
-    private List<IMessage> Ask(IMessage request) => Exchange<SC_Sync>(request, new CS_Sync());
-
-    private List<IMessage> Exchange<T>(IMessage request, IMessage marker) where T : IMessage
-    {
-        client.Send(request);
-        client.Send(marker);
-        var timer = System.Diagnostics.Stopwatch.StartNew();
-        var timeout = TimeSpan.FromSeconds(20);
-        List<IMessage> reply = [];
-        while (true)
-        {
-            var remaining = timeout - timer.Elapsed;
-            if (remaining < TimeSpan.FromMilliseconds(1))
-                break;
-            var packets = client.ReadFor(remaining);
-            if (packets.Count == 0)
-                break;
-            reply.AddRange(packets.Select(p => p.Message).OfType<IMessage>());
-            if (packets.Any(p => p.Message is T))
-                return reply;
-        }
-        throw new TimeoutException($"No {typeof(T).Name} after {request.Descriptor.Name}");
-    }
+    private List<IMessage> Ask(IMessage request) => client.Exchange<SC_Sync>(request, new CS_Sync());
 
     private SC_LobbyGetCafeInfo? Menu() =>
         Ask(new CS_LobbyGetCafeInfo()).OfType<SC_LobbyGetCafeInfo>().SingleOrDefault();
@@ -423,11 +401,13 @@ internal sealed class CafeSmoke(string scenario, GameClient client, List<BasePac
     private void Reset()
     {
         const long gap = 1799614800; // First second of plan 200090, missing its guest in 1238494.
-        List<IMessage> Step(IMessage request) => Exchange<SC_LobbyBuffInfo>(request, new CS_LobbyBuffInfo());
+        List<IMessage> Step(IMessage request) => client.Exchange<SC_LobbyBuffInfo>(request, new CS_LobbyBuffInfo());
         void At(long time) => Check($"clock set to {time}", Step(new CS_Chat { Uid = 1, Message = $"/timewarp {time}" })
             .OfType<SC_Sync>().Any(s => s.Timestamp == time));
         IEnumerable<SC_LobbyGetCafeInfo> Beat() => Step(new CS_Sync()).OfType<SC_LobbyGetCafeInfo>();
 
+        // New accounts must choose a bot language before /timewarp is accepted.
+        Step(new CS_Chat { Uid = 1, Message = "/lang en" });
         At(gap - 1);
         uint guest = Ask(new CS_Plan { Type = 20 }).OfType<SC_Plan>().Single().Plans.Single().Args.Single();
         List<IMessage> Topic(uint topic) => Ask(new CS_LobbyCoffeetalkChoice { GunId = guest, IAOJDFGPGKA = topic });
@@ -646,10 +626,10 @@ internal sealed class CafeSmoke(string scenario, GameClient client, List<BasePac
             Check("season counters still sync alongside bedroom tasks", season != null
                 && reply.OfType<SC_PlayerStatusCounterSync>().Any(s => s.Watchers.Any(w => w.SystemId == 92)));
             var progress = reply.OfType<SC_PlayerStatusCounterSync>()
-                .SelectMany(s => s.Watchers.Where(w => w.SystemId == 90 && w.UniqueId is (>= 58 and <= 71) or (>= 75 and <= 78))
+                .SelectMany(s => s.Watchers.Where(w => w.SystemId == 90 && w.UniqueId is (>= 44 and <= 71) or (>= 75 and <= 78))
                     .Select(w => (w.UniqueId, s.Num))).ToArray();
-            Check("all drink and heat bedroom counters match the reward panel", panel != null
-                && progress.Length == 18 && panel.JGOJBNHMJJH.Count == 18
+            Check("all cooking, drink and heat bedroom counters match the reward panel", panel != null
+                && progress.Length == 32 && panel.JGOJBNHMJJH.Count == 32
                 && panel.JGOJBNHMJJH.All(task => progress.Any(p => p.UniqueId == task.Key && p.Num == task.Value)));
             return panel;
         }
@@ -657,7 +637,7 @@ internal sealed class CafeSmoke(string scenario, GameClient client, List<BasePac
         var batch = new CS_MultiQuestTypeTakeReward { Types_ = { bedroom } };
         var initial = DrinkPanel(firstRead: true);
         int claimed = scenario == "cafe-bedroom" ? 0 : scenario == "cafe-bedroom-next" ? 1 : 2;
-        Check("bedroom drink milestones survive login", initial?.JGOJBNHMJJH.Count == 18 && initial.Rewards.Count == claimed
+        Check("bedroom drink milestones survive login", initial?.JGOJBNHMJJH.Count == 32 && initial.Rewards.Count == claimed
             && initial.Rewards.Count(kv => kv.Value) == claimed
             && initial.JGOJBNHMJJH.GetValueOrDefault(71u, -1L) == claimed);
         if (claimed == 0)
