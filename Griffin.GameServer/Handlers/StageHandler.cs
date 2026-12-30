@@ -230,6 +230,8 @@ namespace Griffin.GameServer.Handlers
             // Charge before opening the stage so the client cannot start a paid run without stamina.
             uint costItem = TableFields.U(stage, 8);
             uint costAmount = TableFields.U(stage, 9);
+            uint cafeStamina = 0;
+            long cafeDay = 0;
             // Test switch of the campaign sweep (scripts/campaign-sweep-list.py): thousands of stages in one run cannot be paid with the stamina of one account.
             if (Environment.GetEnvironmentVariable("GRIFFIN_FREE_STAGES") == "1")
                 costItem = costAmount = 0;
@@ -248,8 +250,15 @@ namespace Griffin.GameServer.Handlers
                     }
                     else
                     {
+                        long paidAt = connection.GameClockSeconds();
+                        // A drink ordered while a paid battle is suspended cannot cover that battle.
+                        if (cooking.HasActiveCoffee(connection.Account.Uid, paidAt))
+                        {
+                            cafeStamina = costAmount;
+                            cafeDay = GameDay.Number(paidAt);
+                        }
                         spent = staminaService.TrySpend(connection.Account.Uid, (int)costAmount,
-                            startingValue: StaminaService.StartingValue, refreshTime: connection.GameClockSeconds(), out StaminaBalance balance);
+                            startingValue: StaminaService.StartingValue, refreshTime: paidAt, out StaminaBalance balance);
                         if (spent)
                             connection.SendRawPacket((ushort)MsgId.MsgScStaminaTypeResourceUpdate,
                                 StaminaService.BuildUpdatePayload(itemId: 101, balance));
@@ -352,7 +361,7 @@ namespace Griffin.GameServer.Handlers
                 new PendingStage(stage.Id, request.IsAuto, battle.Id, battle.RandomSeed, request.Other?.Together?.GunId ?? 0, request.Other?.Together?.KFIAKLNJHMB ?? 0,
                     rougePlan, rougeNode, weeklyOther is not null, weeklyOther?.Id ?? 0, weeklyOther?.Status == SimCombatWeekly.Types.Status.Final ? weeklyOther.KNPHEBDLFFP : 0,
                     request.Other is { } startOther ? Convert.ToBase64String(startOther.ToByteArray()) : null,
-                    heroOther?.MIELBFDOBBE ?? 0, heroOther?.ChapterId ?? 0));
+                    heroOther?.MIELBFDOBBE ?? 0, heroOther?.ChapterId ?? 0, CafeStamina: cafeStamina, CafeDay: cafeDay));
             if (resourceUpdate is not null)
                 connection.SendAutoEncrypted(resourceUpdate);
             // a plot-only stage (dialogue, no battle) is passed by playing it: the client plays the AVG by itself and reports nothing at the end (A-63).
@@ -926,7 +935,7 @@ namespace Griffin.GameServer.Handlers
         }
 
         /// <summary>TogetherGun/TogetherLevel: the character of a together-battle (affection event, A-55) that the client names in <c>StageOther.together</c>. HeroLevel/HeroChapterId: the enemy level a heroic chapter battle (英雄模式) scales to, named by the client in <c>StageOther.hero_chapter</c>.</summary>
-        internal sealed record PendingStage(uint StageId, bool IsAuto, long BattleId = 0, long RandomSeed = 0, uint TogetherGun = 0, uint TogetherLevel = 0, uint RougePlan = 0, uint RougeNode = 0, bool Weekly = false, uint WeeklyId = 0, uint WeeklyBoss = 0, string? StartOther = null, uint HeroLevel = 0, uint HeroChapterId = 0, long PvpOpponent = 0);
+        internal sealed record PendingStage(uint StageId, bool IsAuto, long BattleId = 0, long RandomSeed = 0, uint TogetherGun = 0, uint TogetherLevel = 0, uint RougePlan = 0, uint RougeNode = 0, bool Weekly = false, uint WeeklyId = 0, uint WeeklyBoss = 0, string? StartOther = null, uint HeroLevel = 0, uint HeroChapterId = 0, long PvpOpponent = 0, uint CafeStamina = 0, long CafeDay = 0);
         internal sealed record SavedLineup(List<uint> Lineup, List<uint> Sequence);
 
 

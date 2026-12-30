@@ -15,6 +15,7 @@ namespace Griffin.GameServer.Handlers
         ITableService tableService,
         IAccountStateService accountState,
         IRewardService rewardService,
+        ILobbyCookingService cooking,
         IItemUseService itemUse,
         IDailyQuestProgressService questProgress,
         IAchievementService achievements, ILoadingPictureService loadingPictures,
@@ -341,6 +342,13 @@ namespace Griffin.GameServer.Handlers
                 }
 
                 GrantRepeatableDrops(uid, stage, response, push);
+                // A disconnected battle can resume after reset. Do not apply a new cup to an earlier payment.
+                if (pending is { CafeStamina: > 0 })
+                {
+                    long now = connection.GameClockSeconds();
+                    if (pending.CafeDay == GameDay.Number(now))
+                        response.OtherDrop.AddRange(cooking.GrantCafeDrops(uid, now, pending.CafeStamina, push));
+                }
                 GrantSyncGrades(uid, stage, stageProgress, response, push);
                 CompleteLoveEvent(uid, pending, stage.Id, response, push);
 

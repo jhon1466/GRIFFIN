@@ -34,11 +34,14 @@ namespace Griffin.GameServer.Services
         public uint DinnerGun { get; set; }
         public long CoffeeDay { get; set; } = -1;
         public uint CoffeeBuff { get; set; }
+        public uint ActiveCoffeeBuff(long now) => CoffeeDay == GameDay.Number(now) ? CoffeeBuff : 0;
         // Keep the existing maxed lobby in veteran mode. Fresh accounts build the cafe from level one.
         public uint CafeLevel { get; set; } = FreshStartOptions.IsEnabled ? 1u : 5u;
         public uint CoffeeGuest { get; set; }
         public uint DrinksMade { get; set; }
         public HashSet<uint> CafeClaims { get; set; } = [];
+        public uint CoffeeRemainder { get; set; }
+        public uint CafeRemainder { get; set; }
         public HashSet<uint> CoffeeFavorites { get; set; } = [];
         public Dictionary<uint, uint> CoffeeTopics { get; set; } = [];
         public HashSet<uint> CafeChallengeClaims { get; set; } = [];
@@ -99,12 +102,14 @@ namespace Griffin.GameServer.Services
         static readonly IReadOnlyDictionary<uint, uint> Condiments = new Dictionary<uint, uint> { [1001] = 5, [1008] = 4, [1009] = 5, [1013] = 48, [1015] = 5, [1017] = 5, [1021] = 5, [1022] = 4, [1023] = 4, [1024] = 5, [1025] = 4, [1026] = 5, [1027] = 4, [1029] = 4, [1032] = 7, [1033] = 4, [1034] = 5, [1035] = 4, [1036] = 4, [1038] = 5, [1039] = 8, [1040] = 4, [1042] = 5, [1043] = 4, [1044] = 5, [1045] = 5, [1047] = 4, [1048] = 4, [1049] = 4, [1050] = 4, [1051] = 4, [1052] = 4, [1053] = 5, [1054] = 4, [1055] = 4, [1056] = 4, [1057] = 4, [1058] = 4, [1059] = 4, [1060] = 5, [1061] = 5, [1062] = 4, [1063] = 4, [1064] = 5, [1065] = 5, [1066] = 4, [1068] = 4, [1069] = 4, [1070] = 5, [1071] = 4, [1072] = 4, [1073] = 5, [1074] = 4, [1076] = 4, [1077] = 4 };
 
         SC_LobbyGetCafeInfo CafeInfo(uint uid, long now);
+        bool HasActiveCoffee(uint uid, long now);
         CommonQuestCounters CafeTasks(uint uid, long now);
         CommonQuestCounters CafeChallenges(uint uid);
         List<uint> ClaimCafeChallenges(uint uid, IEnumerable<uint>? requested, List<IMessage> messages);
         IEnumerable<IMessage> CafeSyncs(uint uid, long now, bool notify = false);
         List<uint> ClaimCafeTasks(uint uid, long now, IEnumerable<uint>? requested, List<IMessage> messages);
         HNINDAOJCKP UpgradeCafe(uint uid, uint lobbyLevel, out uint level);
+        IReadOnlyList<UserDropCache> GrantCafeDrops(uint uid, long now, uint stamina, List<IMessage> updates);
 
         HNINDAOJCKP StartCook(uint uid, uint group, uint gun, List<IMessage> messages);
 
@@ -664,6 +669,12 @@ namespace Griffin.GameServer.Services
             }
         }
 
+        public bool HasActiveCoffee(uint uid, long now)
+        {
+            lock (Gate)
+                return Load(uid).ActiveCoffeeBuff(now) != 0;
+        }
+
         public SC_LobbyGetCafeInfo CafeInfo(uint uid, long now)
         {
             lock (Gate)
@@ -671,7 +682,7 @@ namespace Griffin.GameServer.Services
                 CookState state = Load(uid);
                 var info = new SC_LobbyGetCafeInfo
                 {
-                    FMICMDLIOJD = state.CoffeeDay == Day(now) ? state.CoffeeBuff : 0,
+                    FMICMDLIOJD = state.ActiveCoffeeBuff(now),
                     CMADKJPJPHF = state.CafeLevel,
                     IAOJDFGPGKA = { state.CoffeeTopics },
                     // The client rebuilds unlocked specials from field 5 on login, not the
@@ -682,6 +693,64 @@ namespace Griffin.GameServer.Services
                 foreach (uint kind in ILobbyCookingService.CoffeeKinds)
                     info.FFNCCJADIDB[kind] = state.CoffeeLevels.GetValueOrDefault(kind, 1u);
                 return info;
+            }
+        }
+
+        public IReadOnlyList<UserDropCache> GrantCafeDrops(uint uid, long now, uint stamina, List<IMessage> updates)
+        {
+            if (stamina == 0)
+                return [];
+
+            lock (Gate)
+            {
+                var state = Load(uid);
+                uint buff = state.ActiveCoffeeBuff(now);
+                if (buff == 0)
+                    return [];
+
+                var recipe = tableService.GetTable<LobbyCafeBuffData>().FirstOrDefault(r => TableFields.U(r, 1) == buff);
+                var cafe = tableService.GetTable<LobbyCafeLevelData>().FirstOrDefault(r => TableFields.U(r, 1) == state.CafeLevel);
+                if (recipe is null || cafe is null)
+                    return [];
+                uint drinkStep = TableFields.U(recipe, 14);
+                uint cafeStep = TableFields.U(cafe, 3);
+                if (drinkStep == 0 || cafeStep == 0)
+                    return [];
+
+                // The two thresholds are independent. Kind 67 rolls every 60 stamina, credits every 10.
+                ulong drinkTotal = (ulong)state.CoffeeRemainder + stamina;
+                ulong cafeTotal = (ulong)state.CafeRemainder + stamina;
+                state.CoffeeRemainder = (uint)(drinkTotal % drinkStep);
+                state.CafeRemainder = (uint)(cafeTotal % cafeStep);
+                Save(uid, state);
+
+                List<UserDropCache> drops = [];
+                void Grant(uint id, ulong count)
+                {
+                    if (id != 0 && count is > 0 and <= int.MaxValue && rewardService.Grant(uid, id, (int)count, updates).Granted)
+                        drops.Add(new UserDropCache { ItemId = id, ItemNum = (uint)count });
+                }
+
+                foreach ((uint item, uint amount) in TableFields.Map(cafe, 4))
+                    Grant(item, (cafeTotal / cafeStep) * amount);
+
+                // Column 18 points to a weighted DropPackageData row, including zero drops and
+                // variable amounts (e.g. 400012 pays 1 or 2). Roll once per completed interval,
+                // then grant the totals so a batch sweep sends one inventory update per item.
+                uint package = TableFields.U(recipe, 18);
+                ulong rolls = drinkTotal / drinkStep;
+                if (package != 0 && rolls > 0)
+                {
+                    Dictionary<uint, ulong> totals = [];
+                    for (ulong i = 0; i < rolls; i++)
+                        foreach ((uint item, int count) in itemUse.RollPackage(package))
+                            totals[item] = totals.GetValueOrDefault(item) + (uint)count;
+
+                    foreach ((uint item, ulong total) in totals)
+                        Grant(item, total);
+                }
+
+                return drops;
             }
         }
 
@@ -957,6 +1026,7 @@ namespace Griffin.GameServer.Services
 
                 made = true;
                 state.DrinksMade++;
+                state.CoffeeRemainder = state.CafeRemainder = 0;
 
                 state.CoffeeGuest = TableFields.U(row, 3) == 2 ? CurrentBarista(now) : 0;
                 state.CoffeeDay = today;

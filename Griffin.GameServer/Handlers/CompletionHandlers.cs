@@ -214,7 +214,8 @@ namespace Griffin.GameServer.Handlers
         IAccountStateService accountState,
         IRewardService rewardService,
         IItemUseService itemUse,
-        IStaminaService staminaService) : RaidHandlerBase
+        IStaminaService staminaService,
+        ILobbyCookingService cooking) : RaidHandlerBase
     {
         /// <summary>The real client asked for 24 sweeps of the weapon-experience stage in one go (log 2026-10-16), so the old cap of 10 refused a legitimate request; energy is the limit.</summary>
         private const uint MaxRaidTimes = 100;
@@ -312,6 +313,8 @@ namespace Griffin.GameServer.Handlers
                 ModWish.CurrentEffect = 0;
             }
 
+            if (costItem == 101 && cost > 0)
+                cache.Cache.AddRange(cooking.GrantCafeDrops(uid, connection.GameClockSeconds(), (uint)cost, messages));
             reply.Drops.Drop.DropCache.Add(cache);
             Log.Information("Raid of stage {Stage} x{Times} for account {Uid}: {Items} item kinds.", request.StcStageId, request.RaidTimes, uid, totals.Count);
             messages.Add(reply);
