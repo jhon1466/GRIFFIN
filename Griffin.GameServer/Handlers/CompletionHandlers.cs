@@ -92,14 +92,14 @@ namespace Griffin.GameServer.Handlers
     }
 
     /// <summary>
-    /// "Claim all" of several quest tabs at once. Only the daily tab exists on this server: every completed unclaimed daily quest and every
-    /// reachable point reward is paid (same rules and state as <see cref="CommonQuestHandler"/>); the other tabs have nothing to claim.
+    /// Claim completed dailies, daily point rewards and supported bedroom drink milestones.
     /// </summary>
     public sealed class MultiQuestTypeHandler(
         ITableService tableService,
         IAccountStateService accountState,
         IDailyQuestProgressService questProgress,
-        IRewardService rewardService) : MultiQuestTypeHandlerBase
+        IRewardService rewardService,
+        ILobbyCookingService cooking) : MultiQuestTypeHandlerBase
     {
         public override void HandleMultiQuestTypeTakeReward(CS_MultiQuestTypeTakeReward request, Connection connection)
         {
@@ -141,6 +141,23 @@ namespace Griffin.GameServer.Handlers
                 }
 
                 accountState.Set(uid, "quest.daily.claims", state);
+            }
+
+            if (request.Types_.Contains(CommonQuestCounters.Types.Type.LobbyBedRoom))
+            {
+                using var drops = RewardDrops.Begin();
+                cooking.ClaimCafeTasks(uid, connection.GameClockSeconds(), null, messages);
+                drops.Finish(messages);
+            }
+
+            if (request.Types_.Contains(CommonQuestCounters.Types.Type.AchievementChallenge))
+            {
+                // Keep the challenge drop source separate from other types claimed in the same request.
+                List<IMessage> topics = [];
+                using var drops = RewardDrops.Begin();
+                cooking.ClaimCafeChallenges(uid, null, topics);
+                drops.Finish(topics);
+                messages.AddRange(CommonQuestHandler.OfficialOrder(topics, CommonQuestCounters.Types.Type.AchievementChallenge));
             }
 
             messages.Add(new SC_MultiQuestTypeTakeReward { Types_ = { request.Types_ } });
@@ -197,7 +214,8 @@ namespace Griffin.GameServer.Handlers
         IAccountStateService accountState,
         IRewardService rewardService,
         IItemUseService itemUse,
-        IStaminaService staminaService) : RaidHandlerBase
+        IStaminaService staminaService,
+        ILobbyCookingService cooking) : RaidHandlerBase
     {
         /// <summary>The real client asked for 24 sweeps of the weapon-experience stage in one go (log 2026-10-16), so the old cap of 10 refused a legitimate request; energy is the limit.</summary>
         private const uint MaxRaidTimes = 100;
@@ -295,6 +313,8 @@ namespace Griffin.GameServer.Handlers
                 ModWish.CurrentEffect = 0;
             }
 
+            if (costItem == 101 && cost > 0)
+                cache.Cache.AddRange(cooking.GrantCafeDrops(uid, connection.GameClockSeconds(), (uint)cost, messages));
             reply.Drops.Drop.DropCache.Add(cache);
             Log.Information("Raid of stage {Stage} x{Times} for account {Uid}: {Items} item kinds.", request.StcStageId, request.RaidTimes, uid, totals.Count);
             messages.Add(reply);

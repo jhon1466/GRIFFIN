@@ -5,7 +5,7 @@ using Griffin.Common.Table;
 namespace Griffin.GameServer.Services
 {
     /// <summary>Daily/weekly "heat" of the lobby as the client shows it (<c>SC_LobbyGetQuestInfo</c> and updates).</summary>
-    public sealed record LobbyHeatSnapshot(uint Today, uint Week, bool FirstClaimed, IReadOnlyList<uint> Claimed, IReadOnlyDictionary<uint, uint> Counts);
+    public sealed record LobbyHeatSnapshot(uint Today, uint Week, bool FirstClaimed, IReadOnlyList<uint> Claimed, IReadOnlyDictionary<uint, uint> Counts, uint Total = 0);
 
     /// <summary>
     /// Lobby heat. Every lobby activity (interactions with a character, cooking, watering plants, upgrades, messages...) is a row of
@@ -17,13 +17,13 @@ namespace Griffin.GameServer.Services
     /// </summary>
     public interface ILobbyHeatService : IGameService
     {
-        LobbyHeatSnapshot Get(uint uid);
+        LobbyHeatSnapshot Get(uint uid, long now);
 
         /// <summary>Counts an activity; returns the messages to send (heat update and the first-interaction reward), none when nothing counted.</summary>
-        List<IMessage> Add(uint uid, uint source);
+        List<IMessage> Add(uint uid, uint source, long now);
 
         /// <summary>Claims weekly rewards; returns the claimed ids (empty when nothing is claimable, <paramref name="error"/> says why).</summary>
-        IReadOnlyList<uint> ClaimWeekly(uint uid, IEnumerable<uint> ids, List<IMessage> messages, out HNINDAOJCKP error);
+        IReadOnlyList<uint> ClaimWeekly(uint uid, long now, IEnumerable<uint> ids, List<IMessage> messages, out HNINDAOJCKP error);
     }
 
     public sealed class LobbyHeatService(ITableService tableService, IAccountStateService accountState, IRewardService rewardService) : ILobbyHeatService
@@ -37,6 +37,7 @@ namespace Griffin.GameServer.Services
             public long Week { get; set; }
             public uint Today { get; set; }
             public uint WeekHeat { get; set; }
+            public uint? TotalHeat { get; set; }
             public bool FirstClaimed { get; set; }
             public Dictionary<uint, uint> Counts { get; set; } = [];
             public List<uint> Claimed { get; set; } = [];
@@ -48,15 +49,15 @@ namespace Griffin.GameServer.Services
 
         private uint WeeklyCap => Config is { } c && TableFields.U(c, 16) is var v and > 0 ? v : 400;
 
-        private static long CurrentDay() => GameDay.Number(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-
         /// <summary>Monday of the game week (day 0 of the epoch was a Thursday).</summary>
         private static long WeekOf(long day) => day - ((day + 3) % 7);
 
-        private HeatState Load(uint uid)
+        private HeatState Load(uint uid, long now)
         {
             HeatState state = accountState.Get<HeatState>(uid, StateKey) ?? new HeatState();
-            long day = CurrentDay();
+            // Old saves only have a weekly total. Carry that known amount forward once, before a reset.
+            state.TotalHeat ??= state.WeekHeat;
+            long day = GameDay.Number(now);
             if (state.Day != day)
             {
                 state.Day = day;
@@ -75,16 +76,16 @@ namespace Griffin.GameServer.Services
             return state;
         }
 
-        public LobbyHeatSnapshot Get(uint uid)
+        public LobbyHeatSnapshot Get(uint uid, long now)
         {
             lock (Locks.GetOrAdd(uid, static _ => new object()))
             {
-                HeatState s = Load(uid);
-                return new LobbyHeatSnapshot(s.Today, s.WeekHeat, s.FirstClaimed, s.Claimed.ToList(), new Dictionary<uint, uint>(s.Counts));
+                HeatState s = Load(uid, now);
+                return new LobbyHeatSnapshot(s.Today, s.WeekHeat, s.FirstClaimed, s.Claimed.ToList(), new Dictionary<uint, uint>(s.Counts), s.TotalHeat.GetValueOrDefault());
             }
         }
 
-        public List<IMessage> Add(uint uid, uint source)
+        public List<IMessage> Add(uint uid, uint source, long now)
         {
             List<IMessage> messages = [];
             IMessage? row = tableService.GetTable<LobbyDailyHeatData>().FirstOrDefault(r => TableFields.U(r, 1) == source);
@@ -93,7 +94,7 @@ namespace Griffin.GameServer.Services
 
             lock (Locks.GetOrAdd(uid, static _ => new object()))
             {
-                HeatState state = Load(uid);
+                HeatState state = Load(uid, now);
                 uint limit = TableFields.U(row, 3);
                 uint done = state.Counts.GetValueOrDefault(source);
                 if (limit != 0 && done >= limit)
@@ -109,6 +110,7 @@ namespace Griffin.GameServer.Services
 
                 state.Today += heat;
                 state.WeekHeat += heat;
+                state.TotalHeat = (uint)Math.Min(uint.MaxValue, (ulong)state.TotalHeat.GetValueOrDefault() + heat);
                 if (!state.FirstClaimed)
                 {
                     state.FirstClaimed = true;
@@ -131,13 +133,13 @@ namespace Griffin.GameServer.Services
             return messages;
         }
 
-        public IReadOnlyList<uint> ClaimWeekly(uint uid, IEnumerable<uint> ids, List<IMessage> messages, out HNINDAOJCKP error)
+        public IReadOnlyList<uint> ClaimWeekly(uint uid, long now, IEnumerable<uint> ids, List<IMessage> messages, out HNINDAOJCKP error)
         {
             error = HNINDAOJCKP.LobbyWeeklyHeatNotEnough;
             List<uint> done = [];
             lock (Locks.GetOrAdd(uid, static _ => new object()))
             {
-                HeatState state = Load(uid);
+                HeatState state = Load(uid, now);
                 foreach (uint id in ids.Distinct())
                 {
                     IMessage? row = tableService.GetTable<LobbyWeeklyRewardData>().FirstOrDefault(r => TableFields.U(r, 1) == id);
@@ -163,9 +165,9 @@ namespace Griffin.GameServer.Services
         }
 
         /// <summary>Ids of the weekly rewards reached and not yet claimed.</summary>
-        public IEnumerable<uint> Claimable(uint uid)
+        public IEnumerable<uint> Claimable(uint uid, long now)
         {
-            LobbyHeatSnapshot snapshot = Get(uid);
+            LobbyHeatSnapshot snapshot = Get(uid, now);
             return tableService.GetTable<LobbyWeeklyRewardData>()
                 .Where(r => snapshot.Week >= TableFields.U(r, 2) && !snapshot.Claimed.Contains(TableFields.U(r, 1)))
                 .Select(r => TableFields.U(r, 1));

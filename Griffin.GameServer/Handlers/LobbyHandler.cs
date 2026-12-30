@@ -8,9 +8,31 @@ using Griffin.Database.Services;
 using Griffin.GameServer.Extensions;
 using Griffin.GameServer.Services;
 using System;
+using System.Runtime.CompilerServices;
 
 namespace Griffin.GameServer.Handlers
 {
+    // Only clients that use the cafe need session state. Heartbeats must not create it.
+    internal sealed class CafeSession
+    {
+        private static readonly ConditionalWeakTable<Connection, CafeSession> Sessions = new();
+        internal static CafeSession For(Connection connection) => Sessions.GetOrCreateValue(connection);
+
+        internal Plan? LastShift { get; set; }
+        private long? drinkDay;
+
+        internal void NoteDrink(uint buff, long now) => drinkDay = buff == 0 ? null : GameDay.Number(now);
+
+        internal static bool ExpireDrink(Connection connection, long now)
+        {
+            if (!Sessions.TryGetValue(connection, out var cafe) || cafe.drinkDay is not long day || day >= GameDay.Number(now))
+                return false;
+
+            cafe.drinkDay = null;
+            return true;
+        }
+    }
+
     public sealed class LobbyHandler(ILobbyGardenService garden, ILobbyProgressService lobbyProgress, IAccountStateService accountState, IAccountService accountService, IRewardService rewardService, ITableService tableService, ILobbyCookingService cooking, IDailyQuestProgressService questProgress, IItemUseService itemUse, ILobbyHeatService heat, ILobbyMiniGameService miniGames, ILobbyPartyService parties, IInventoryService inventoryService) : LobbyHandlerBase
     {
         int lobbyGetBuildInfoCount;
@@ -1049,25 +1071,48 @@ namespace Griffin.GameServer.Handlers
             connection.Send(new SC_LobbySetSchemeV2 { PNMFJCGGKNC = request.PNMFJCGGKNC });
         }
 
-                public override void HandleLobbyGetCafeInfo(CS_LobbyGetCafeInfo request, Connection connection)
+        public override void HandleLobbyGetCafeInfo(CS_LobbyGetCafeInfo request, Connection connection)
         {
-                    connection.Send(new SC_LobbyGetCafeInfo
-                    {
-                        FMICMDLIOJD = connection.Account is null ? 0 : cooking.CoffeeBuff(connection.Account.Uid),
-                        CMADKJPJPHF = 5,
-                        FFNCCJADIDB = { (connection.Account is null ? ILobbyCookingService.CoffeeKinds.ToDictionary(k => k, _ => 1u) : cooking.CoffeeLevels(connection.Account.Uid).ToDictionary(p => p.Key, p => p.Value)) },
-                        IAOJDFGPGKA =
-                        {
-                            [1001] = 24,
-                            [1008] = 24,
-                            [1035] = 24,
-                            [1048] = 8,
-                            [1062] = 8,
-                            [1066] = 57,
-                        },
-                        PMNDAICHKKO = { },
-                        POFLALGADAO = { },
-                    });
+            long now = connection.GameClockSeconds();
+            var info = connection.Account is { } account
+                ? cooking.CafeInfo(account.Uid, now)
+                : new SC_LobbyGetCafeInfo
+                {
+                    CMADKJPJPHF = 5,
+                    FFNCCJADIDB = { ILobbyCookingService.CoffeeKinds.ToDictionary(k => k, _ => 1u) }
+                };
+            if (connection.Account != null)
+            {
+                var cafe = CafeSession.For(connection);
+                cafe.NoteDrink(info.FMICMDLIOJD, now);
+                // Keep the last displayed guest if this week's assets are missing.
+                cafe.LastShift = CafeSchedule.Current(tableService, now) ?? cafe.LastShift;
+            }
+            connection.Send(info);
+        }
+
+        public override void HandleLobbyCoffeetalkChoice(CS_LobbyCoffeetalkChoice request, Connection connection)
+        {
+            if (connection.Account is null)
+                return;
+
+            long now = connection.GameClockSeconds();
+            List<IMessage> updates = [];
+            var cafe = CafeSession.For(connection);
+            HNINDAOJCKP error = cooking.RecordCoffeeTopic(connection.Account.Uid,
+                request.GunId, request.IAOJDFGPGKA, now, updates, cafe.LastShift);
+            if (error != HNINDAOJCKP.None)
+            {
+                connection.Refuse(MsgId.MsgCsLobbyCoffeetalkChoice, error);
+                return;
+            }
+
+            // A stale scene also refreshes the panel before the next heartbeat.
+            if (updates is [SC_LobbyGetCafeInfo panel])
+                cafe.NoteDrink(panel.FMICMDLIOJD, now);
+            connection.Send(new SC_LobbyCoffeetalkChoice { GunId = request.GunId, IAOJDFGPGKA = request.IAOJDFGPGKA });
+            if (updates.Count > 0)
+                connection.SendAutoEncrypted(updates.ToArray());
         }
 
         public override void HandleLobbyCookingInfo(CS_LobbyCookingInfo request, Connection connection)
@@ -1095,7 +1140,7 @@ namespace Griffin.GameServer.Handlers
         /// <summary>Daily and weekly heat of the lobby (ASSUMPTION A-17: field 1 = today, 2 = week, as in <c>SC_LobbyQuestHeatUpdate</c>).</summary>
         public override void HandleLobbyGetQuestInfo(CS_LobbyGetQuestInfo request, Connection connection)
         {
-            LobbyHeatSnapshot snapshot = connection.Account is null ? new LobbyHeatSnapshot(0, 0, false, [], new Dictionary<uint, uint>()) : heat.Get(connection.Account.Uid);
+            LobbyHeatSnapshot snapshot = connection.Account is null ? new LobbyHeatSnapshot(0, 0, false, [], new Dictionary<uint, uint>()) : heat.Get(connection.Account.Uid, connection.GameClockSeconds());
             SC_LobbyGetQuestInfo reply = new() { PAKHJDKPENP = snapshot.Today, LNJNKGNGBAC = snapshot.Week };
             reply.GKPAAEMKODB.AddRange(snapshot.Claimed);
             foreach ((uint source, uint count) in snapshot.Counts)
@@ -1104,14 +1149,32 @@ namespace Griffin.GameServer.Handlers
         }
 
         /// <summary>Counts a lobby activity as heat and tells the client (also pays the first-interaction reward of the day).</summary>
-        private void AddHeat(Connection connection, uint source)
+        private void AddHeat(Connection connection, uint source, Action? sendReply = null, bool brewed = false)
         {
             if (connection.Account is null)
                 return;
 
-            List<IMessage> messages = heat.Add(connection.Account.Uid, source);
+            uint uid = connection.Account.Uid;
+            long now = connection.GameClockSeconds();
+            // A disconnected client can fail on the first write. Save heat and first-use
+            // rewards before acknowledging the action, but keep the reply ahead of the updates.
+            List<IMessage> messages = heat.Add(uid, source, now);
+            sendReply?.Invoke();
             if (messages.Count > 0)
+            {
+                // The first interaction can award more of the currency shown in the cafe.
+                if (source is 605 or 99011 or 99012 or 99013)
+                    PurchaseFeedback.Add(messages, []);
                 connection.SendAutoEncrypted(messages.ToArray());
+            }
+
+            // Brewing still advances the drink counter when today's heat is already capped.
+            if (brewed || messages.Any(m => m is SC_LobbyQuestHeatUpdate))
+            {
+                var syncs = cooking.CafeSyncs(uid, now, notify: true).ToArray();
+                if (syncs.Length > 0)
+                    connection.SendAutoEncrypted(syncs);
+            }
         }
 
         public override void HandleLobbyInteract(CS_LobbyInteract request, Connection connection)
@@ -1120,7 +1183,7 @@ namespace Griffin.GameServer.Handlers
             connection.Send(new SC_LobbyInteract
             {
                 EKMDGLKBILM = request.EKMDGLKBILM,
-                NGCBPMPCMMJ = connection.Account is null || heat.Get(connection.Account.Uid).FirstClaimed,
+                NGCBPMPCMMJ = connection.Account is null || heat.Get(connection.Account.Uid, connection.GameClockSeconds()).FirstClaimed,
                 ECGAHCPCDDI = request.ECGAHCPCDDI,
             });
         }
@@ -1957,23 +2020,80 @@ namespace Griffin.GameServer.Handlers
             connection.Send(new SC_LobbyDishIndexFavorite { ItemId = request.ItemId, BGJNHNFFEKK = favorite });
         }
 
+        public override void HandleLobbyCafeFavourite(CS_LobbyCafeFavourite request, Connection connection)
+        {
+            if (connection.Account is null)
+                return;
+
+            // Field 2 is the remove flag, not the desired state. Repeated actions must not toggle.
+            HNINDAOJCKP error = cooking.SetCoffeeFavorite(connection.Account.Uid, request.NLCBMKPBHFE, request.OLPHDKCGFIG);
+            if (error != HNINDAOJCKP.None)
+            {
+                connection.Refuse(MsgId.MsgCsLobbyCafeFavourite, error);
+                return;
+            }
+
+            connection.Send(new SC_LobbyCafeFavourite { NLCBMKPBHFE = request.NLCBMKPBHFE, OLPHDKCGFIG = request.OLPHDKCGFIG });
+        }
+
+        public override void HandleLobbyCafeUnlockSpCoffee(CS_LobbyCafeUnlockSpCoffee request, Connection connection)
+        {
+            if (connection.Account is null)
+                return;
+
+            List<IMessage> messages = [];
+            HNINDAOJCKP error = cooking.UnlockSpecialCoffee(connection.Account.Uid, request.NLCBMKPBHFE,
+                request.BGDEDDJDOOF, messages, out bool learned);
+            if (error != HNINDAOJCKP.None)
+            {
+                connection.Refuse(MsgId.MsgCsLobbyCafeUnlockSpCoffee, error);
+                return;
+            }
+
+            PurchaseFeedback.Add(messages, []);
+            messages.Add(new SC_LobbyCafeUnlockSpCoffee { NLCBMKPBHFE = request.NLCBMKPBHFE, BGDEDDJDOOF = request.BGDEDDJDOOF });
+            void Reply() => connection.SendAutoEncrypted(messages.ToArray());
+            if (learned)
+                AddHeat(connection, 99011, Reply);
+            else
+                Reply();
+        }
+
         public override void HandleLobbyCafeMakeCoffee(CS_LobbyCafeMakeCoffee request, Connection connection)
         {
             if (connection.Account is null)
                 return;
 
-            HNINDAOJCKP error = cooking.MakeCoffee(connection.Account.Uid, request.Type, out uint buff);
+            long now = connection.GameClockSeconds();
+            HNINDAOJCKP error = cooking.MakeCoffee(connection.Account.Uid, request.Type, now, out uint buff, out bool made);
             if (error != HNINDAOJCKP.None)
             {
                 connection.Refuse(MsgId.MsgCsLobbyCafeMakeCoffee, error);
                 return;
             }
 
-            connection.Send(new SC_LobbyCafeMakeCoffee { Type = request.Type, FMICMDLIOJD = buff });
+            CafeSession.For(connection).NoteDrink(buff, now);
+            void Reply() => connection.Send(new SC_LobbyCafeMakeCoffee { Type = request.Type, FMICMDLIOJD = buff });
+            if (made)
+                AddHeat(connection, 605, Reply, brewed: true);
+            else
+                Reply();
         }
 
-        public override void HandleLobbyCafeUpgrade(CS_LobbyCafeUpgrade request, Connection connection) =>
-            connection.Refuse(MsgId.MsgCsLobbyCafeUpgrade, HNINDAOJCKP.LobbyCafeBuffLevelMax);
+        public override void HandleLobbyCafeUpgrade(CS_LobbyCafeUpgrade request, Connection connection)
+        {
+            if (connection.Account is null)
+                return;
+
+            uint uid = connection.Account.Uid;
+            var error = cooking.UpgradeCafe(uid, lobbyProgress.Get(uid).Level, out uint level);
+            if (error != HNINDAOJCKP.None)
+            {
+                connection.Refuse(MsgId.MsgCsLobbyCafeUpgrade, error);
+                return;
+            }
+            AddHeat(connection, 99012, () => connection.Send(new SC_LobbyCafeUpgrade { JOMLDNKALNP = level }));
+        }
 
         // Coffee kind / dinner buff group level-ups: the cost is the one of the target level row of the client tables (see ILobbyCookingService).
         public override void HandleLobbyCafeCoffeeUpgrade(CS_LobbyCafeCoffeeUpgrade request, Connection connection)
@@ -1989,9 +2109,10 @@ namespace Griffin.GameServer.Handlers
                 return;
             }
 
+            // SC_Items stores the balance. SC_UpdateItem also refreshes open UI counters.
+            PurchaseFeedback.Add(messages, []);
             messages.Add(new SC_LobbyCafeCoffeeUpgrade { Type = request.Type, JOMLDNKALNP = level });
-            connection.SendAutoEncrypted(messages.ToArray());
-            AddHeat(connection, 99013);
+            AddHeat(connection, 99013, () => connection.SendAutoEncrypted(messages.ToArray()));
         }
 
         public override void HandleLobbyCookBuffUpgrade(CS_LobbyCookBuffUpgrade request, Connection connection)
@@ -2075,7 +2196,7 @@ namespace Griffin.GameServer.Handlers
                 return;
 
             List<IMessage> messages = [];
-            IReadOnlyList<uint> done = heat.ClaimWeekly(connection.Account.Uid, [request.RewardId], messages, out HNINDAOJCKP error);
+            IReadOnlyList<uint> done = heat.ClaimWeekly(connection.Account.Uid, connection.GameClockSeconds(), [request.RewardId], messages, out HNINDAOJCKP error);
             if (done.Count == 0)
             {
                 connection.Refuse(MsgId.MsgCsLobbyGetWeeklyQuestReward, error);
@@ -2092,12 +2213,13 @@ namespace Griffin.GameServer.Handlers
                 return;
 
             uint uid = connection.Account.Uid;
-            LobbyHeatSnapshot snapshot = heat.Get(uid);
+            long now = connection.GameClockSeconds();
+            LobbyHeatSnapshot snapshot = heat.Get(uid, now);
             IEnumerable<uint> reached = tableService.GetTable<LobbyWeeklyRewardData>()
                 .Where(r => snapshot.Week >= TableFields.U(r, 2))
                 .Select(r => TableFields.U(r, 1));
             List<IMessage> messages = [];
-            IReadOnlyList<uint> done = heat.ClaimWeekly(uid, reached, messages, out HNINDAOJCKP error);
+            IReadOnlyList<uint> done = heat.ClaimWeekly(uid, now, reached, messages, out HNINDAOJCKP error);
             if (done.Count == 0)
             {
                 connection.Refuse(MsgId.MsgCsLobbyGetAllWeeklyQuestReward, error);

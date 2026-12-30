@@ -14,7 +14,8 @@ namespace Griffin.GameServer.Handlers
         IAccountStateService accountState,
         IResourceService resources,
         IStaminaService staminaService,
-        IRewardService rewardService) : DifficultStoryRaidHandlerBase
+        IRewardService rewardService,
+        ILobbyCookingService cooking) : DifficultStoryRaidHandlerBase
     {
 
         public override void HandleDifficultStoryRaid(CS_DifficultStoryRaid request, Connection connection)
@@ -122,6 +123,8 @@ namespace Griffin.GameServer.Handlers
                     return;
                 }
 
+                if (staminaCost > 0)
+                    package.Cache.AddRange(cooking.GrantCafeDrops(uid, connection.GameClockSeconds(), (uint)staminaCost, updates));
                 drop.DropCache.Add(package);
                 daily.Counts[stage.Id] = checked(completedToday + accepted);
                 accountState.Set(uid, "difficult.story_raid_daily", daily);

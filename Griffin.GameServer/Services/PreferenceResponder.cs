@@ -32,7 +32,7 @@ namespace Griffin.GameServer.Services
             "ControlRoomSetWeaponExhibition", "CustomFormationModify", "CustomFormationModifyName", "FormationAiPresetModify",
             "FriendSetMark", "GunBattleAiPresetUpdate", "GunRemouldingPluginDelLockPlan", "GunRemouldingPluginLockPlan",
             "GunRemouldingPluginSetLockPlan", "GunWeaponModRedDotClear", "HeartBeat", "LobbyApplySchemeV3",
-            "LobbyBedRoomRebuildTaskRedPoint", "LobbyBirthdayCarePlayedNtf", "LobbyCafeFavourite", "LobbyCharacterFavouriteGun",
+            "LobbyBedRoomRebuildTaskRedPoint", "LobbyBirthdayCarePlayedNtf", "LobbyCharacterFavouriteGun",
             "LobbyChoosePhoto", "LobbyFinishEvent", "LobbyDishIndexFavorite", "NpcChangeCostume", "LobbyOldSchemeTransformShareCode", "LobbySaveEvent", "LobbySaveSchemeV3", "LobbySaveShareCode",
             "LobbySchemeModifyName", "LobbySetCustomizeRoom", "LobbySetGunFavourite", "LobbySetSchemeV2",
             "LobbyShareCodeModifyName", "LockGunPublicTalentItem", "NamingCardGroup", "ReadNewDailyQuest", "SetAutoDismantleModRule", "TutorialSend", "SetBgm",

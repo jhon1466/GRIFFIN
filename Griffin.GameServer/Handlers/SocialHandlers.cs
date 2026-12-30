@@ -10,7 +10,8 @@ namespace Griffin.GameServer.Handlers
     /// The profile of another player (CS_OtherUserDisplayBoard, R-84), like the official answer of the capture: the uid, true (the player
     /// exists) and their card with the User data, level, last login and name.
     /// </summary>
-    public sealed class OtherUserHandler(IGuildService guilds, Griffin.Database.Services.IAccountService accounts, IPlayerLevelService playerLevel) : OtherUserHandlerBase
+    public sealed class OtherUserHandler(IGuildService guilds, Griffin.Database.Services.IAccountService accounts, IPlayerLevelService playerLevel,
+        IAccountStateService accountState) : OtherUserHandlerBase
     {
         public override void HandleOtherUserDisplayBoard(CS_OtherUserDisplayBoard request, Connection connection)
         {
@@ -22,6 +23,7 @@ namespace Griffin.GameServer.Handlers
                 reply.OANKLPINLFB = new IPMBHDNIJAG.Types.HNNCLKHPLDN
                 {
                     User = guilds.Binary(account.Uid),
+                    GAACAOPBGKO = NameCardHandler.EquippedLobby(accountState, account.Uid),
                     Uid = account.Uid,
                     Level = playerLevel.GetLevel(account.Uid),
                     LoginTime = user.Status?.LoginTime ?? 0,

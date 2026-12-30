@@ -14,7 +14,8 @@ public sealed class DifficultChapterHandler(
     IAccountStateService accountState,
     IResourceService resources,
     IStaminaService staminaService,
-    IRewardService rewardService) : DifficultChapterHandlerBase
+    IRewardService rewardService,
+    ILobbyCookingService cooking) : DifficultChapterHandlerBase
 {
     private const string ChapterRaidStateKey = "difficult.chapter_raids";
     internal const string ClaimedStateKey = "difficult.chapter_rewards.claimed";
@@ -98,6 +99,8 @@ public sealed class DifficultChapterHandler(
                 return;
             }
 
+            if (staminaCost > 0)
+                cooking.GrantCafeDrops(uid, connection.GameClockSeconds(), (uint)staminaCost, updates);
             totals[chapter.Id] = checked(previous + accepted);
             accountState.Set(uid, ChapterRaidStateKey, totals);
 

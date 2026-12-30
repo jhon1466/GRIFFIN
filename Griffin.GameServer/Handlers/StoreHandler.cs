@@ -33,6 +33,7 @@ namespace Griffin.GameServer.Handlers
             Dictionary<uint, uint> purchases = connection.Account is null ? [] : Purchases(connection.Account.Uid);
             Dictionary<uint, StoreGoodData> goods = tableService.GetTable<StoreGoodData>().ToDictionary(good => good.Id);
             Dictionary<uint, StoreTagData> tags = tableService.GetTable<StoreTagData>().ToDictionary(tag => tag.Id);
+            var recipeItems = tableService.GetTable<ItemData>().Where(i => i.Type == GuestRecipe).Select(i => i.Id).ToHashSet();
 
             // Build the catalog from the installed client's versioned tables. The previous
             // response was copied from another account and contained fixed IDs and deadlines.
@@ -45,7 +46,7 @@ namespace Griffin.GameServer.Handlers
                 MarketTag marketTag = new();
                 foreach (uint goodId in group.Id)
                 {
-                    if (!goods.TryGetValue(goodId, out StoreGoodData? good))
+                    if (!goods.TryGetValue(goodId, out StoreGoodData? good) || !RecipeOnSale(good, storeNow, recipeItems))
                         continue;
 
                     uint bought = purchases.GetValueOrDefault(good.Id);
@@ -116,7 +117,7 @@ namespace Griffin.GameServer.Handlers
             {
                 List<IMessage> messages = [];
                 List<(uint ItemId, int Count)> obtained = [];
-                SC_StoreBuy result = Buy(connection.Account.Uid, request, messages, obtained);
+                SC_StoreBuy result = Buy(connection.Account.Uid, request, messages, obtained, connection.GameClockSeconds());
                 PurchaseFeedback.Add(messages, obtained);
                 messages.Add(result);
                 connection.SendAutoEncrypted(messages.ToArray());
@@ -133,8 +134,9 @@ namespace Griffin.GameServer.Handlers
                 List<IMessage> messages = [];
                 SC_StoreBatchBuy batch = new();
                 List<(uint ItemId, int Count)> obtained = [];
+                long now = connection.GameClockSeconds();
                 foreach (CS_StoreBuy buy in request.HDNGMDLJHGJ)
-                    batch.HDNGMDLJHGJ.Add(Buy(connection.Account.Uid, buy, messages, obtained));
+                    batch.HDNGMDLJHGJ.Add(Buy(connection.Account.Uid, buy, messages, obtained, now));
                 PurchaseFeedback.Add(messages, obtained);
 
                 messages.Add(batch);
@@ -251,20 +253,20 @@ namespace Griffin.GameServer.Handlers
         /// refresh periods are not in the tables).
         /// </summary>
         /// <summary>A purchase made by another feature (the bargained skin of an event), under the same rules as the store.</summary>
-        public SC_StoreBuy BuyFor(uint uid, uint goodsId, List<IMessage> messages)
+        public SC_StoreBuy BuyFor(uint uid, uint goodsId, List<IMessage> messages, long now)
         {
             lock (AccountLock(uid))
             {
                 // the store checks the price type the client names: take the catalog's own one
                 uint priceType = tableService.GetTable<StoreGoodData>().FirstOrDefault(g => g.Id == goodsId)?.PriceType ?? 0;
                 List<(uint ItemId, int Count)> obtained = [];
-                SC_StoreBuy result = Buy(uid, new CS_StoreBuy { GoodsId = goodsId, PriceType = priceType }, messages, obtained);
+                SC_StoreBuy result = Buy(uid, new CS_StoreBuy { GoodsId = goodsId, PriceType = priceType }, messages, obtained, now);
                 PurchaseFeedback.Add(messages, obtained);
                 return result;
             }
         }
 
-        private SC_StoreBuy Buy(uint uid, CS_StoreBuy request, List<IMessage> messages, List<(uint ItemId, int Count)> obtained)
+        private SC_StoreBuy Buy(uint uid, CS_StoreBuy request, List<IMessage> messages, List<(uint ItemId, int Count)> obtained, long now)
         {
             SC_StoreBuy Reply(MANKAOBLPBJ.Types.Code code) =>
                 new() { Code = code, GoodsId = request.GoodsId, PriceType = request.PriceType };
@@ -275,6 +277,9 @@ namespace Griffin.GameServer.Handlers
                 Log.Warning("Store: goods {GoodsId} is not in StoreGoodData.", request.GoodsId);
                 return Reply(MANKAOBLPBJ.Types.Code.Locked);
             }
+
+            if (!RecipeOnSale(good, now))
+                return Reply(MANKAOBLPBJ.Types.Code.Locked);
 
             // Optional reward selection is a separate catalog flow. Until its price and
             // ownership contract is implemented, reject it rather than granting the default item.
@@ -463,6 +468,24 @@ namespace Griffin.GameServer.Handlers
                 _ => DateTimeOffset.MinValue,
             };
             return next == DateTimeOffset.MinValue ? 0 : next.ToUnixTimeSeconds();
+        }
+
+        // Guest recipes are timed individually, even when the lobby shop stays open.
+        // The universal recipe has no sale window and follows the normal monthly limit.
+        private const uint LobbyShop = 1008;
+        private const uint GuestRecipe = 165;
+
+        private bool RecipeOnSale(StoreGoodData good, long now, HashSet<uint>? recipeItems = null)
+        {
+            if (good.Tag != LobbyShop)
+                return true;
+            ulong start = TableFields.U64(good, 18);
+            ulong end = TableFields.U64(good, 19);
+            if ((start == 0 || start <= (ulong)now) && (end == 0 || end >= (ulong)now))
+                return true;
+
+            uint item = TableFields.U(good, 40);
+            return !(recipeItems?.Contains(item) ?? tableService.GetTable<ItemData>().Any(i => i.Id == item && i.Type == GuestRecipe));
         }
 
         private static bool IsActive(StoreTagData tag, long gameNow)

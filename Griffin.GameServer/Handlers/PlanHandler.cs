@@ -9,6 +9,18 @@ namespace Griffin.GameServer.Handlers
     {
         public override void HandlePlan(CS_Plan req, Connection connection)
         {
+            if (req.Type == CafeSchedule.SystemId)
+            {
+                SC_Plan schedule = new() { Type = req.Type };
+                if (CafeSchedule.Current(tableService, connection.GameClockSeconds()) is { } shift)
+                {
+                    schedule.Id = shift.Id;
+                    schedule.Plans.Add(shift);
+                }
+                connection.Send(schedule);
+                return;
+            }
+
             // Use the installed, versioned PlanData and the same game clock as SC_Sync.
             ulong now = checked((ulong)connection.GameClockSeconds());
             List<PlanData> active = tableService.GetTable<PlanData>()

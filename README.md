@@ -27,6 +27,12 @@
 
 > **Griffin es gratuito y no comercial.** Si alguien te lo vendió (Xianyu, Taobao u otra tienda), te estafaron: pide el reembolso y denuncia al vendedor. La única descarga oficial es este repositorio.
 
+> **Cafetería** · `fix/cafe` guarda las recetas y los temas de conversación por cuenta y aplica las bonificaciones de las bebidas en las victorias y los barridos.
+>
+> Según el autor de la contribución, **GPT 6.3 (Astra)** generó el código, las pruebas automatizadas y la documentación de este cambio en la cafetería mediante OpenAI Codex.
+>
+> [Guía de la cafetería](docs/cafe.md) · [Café guide](docs/cafe.en.md) · [咖啡厅说明](docs/cafe.zh.md)
+
 
 ---
 

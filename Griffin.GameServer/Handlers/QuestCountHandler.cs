@@ -15,6 +15,7 @@ namespace Griffin.GameServer.Handlers
         IResourceService resourceService,
         IBattlepassService battlepass,
         IEventTaskService eventTasks,
+        ILobbyCookingService cooking,
         IItemService itemService, TreasureHandler treasure, Services.Darkov.IDarkovSeasonService? darkovSeason = null) : QuestCountHandlerBase
     {
         private const string PointsDayKey = "quest.daily.points-day";
@@ -71,9 +72,13 @@ namespace Griffin.GameServer.Handlers
                 }
 
                 quest.Counters.Add(daily);
+                var cafe = cooking.CafeTasks(connection.Account.Uid, connection.GameClockSeconds());
+                if (cafe.JGOJBNHMJJH.Count > 0)
+                    quest.Counters.Add(cafe);
                 quest.Counters.Add(treasure.Missions(connection.Account.Uid).Counters);
                 // the unlock conditions of chapters and activity stories (see IAchievementService)
                 quest.Counters.Add(achievements.Counters(connection.Account.Uid));
+                quest.Counters.Add(cooking.CafeChallenges(connection.Account.Uid));
                 quest.Counters.Add(week.QuestCounters(connection.Account.Uid));
                 quest.Counters.Add(miniGames.Counters(connection.Account.Uid));
                 quest.Counters.AddRange(battlepass.Counters(connection.Account.Uid));
@@ -162,7 +167,7 @@ namespace Griffin.GameServer.Handlers
                 },
             });
             if (connection.Account is not null && !LoginSyncs.Defer(connection))
-                connection.SendAutoEncrypted(LoginSyncs.Build(connection.Account.Uid, questProgress, battlepass, eventTasks, darkovSeason));
+                connection.SendAutoEncrypted(LoginSyncs.Build(connection.Account.Uid, questProgress, battlepass, eventTasks, cooking, connection.GameClockSeconds(), darkovSeason));
         }
     }
 
@@ -177,14 +182,15 @@ namespace Griffin.GameServer.Handlers
         private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Connection, object> Seen = new();
         private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Connection, object> Pending = new();
 
-        public static Google.Protobuf.IMessage[] Build(uint uid, IDailyQuestProgressService questProgress, IBattlepassService battlepass, IEventTaskService eventTasks, Services.Darkov.IDarkovSeasonService? darkovSeason = null)
+        public static Google.Protobuf.IMessage[] Build(uint uid, IDailyQuestProgressService questProgress, IBattlepassService battlepass, IEventTaskService eventTasks,
+            ILobbyCookingService cooking, long now, Services.Darkov.IDarkovSeasonService? darkovSeason = null)
         {
             IEnumerable<Google.Protobuf.IMessage> all = questProgress.CounterSyncs(uid)
                 .Concat(battlepass.CounterSyncs(uid))
                 .Concat(eventTasks.CounterSyncs(uid));
             if (darkovSeason is not null)
                 all = all.Concat(darkovSeason.CounterSyncs(uid));
-            return all.ToArray();
+            return all.Concat(cooking.CafeSyncs(uid, now)).ToArray();
         }
 
         /// <summary>True when this is the first request of the connection: the syncs then wait for <see cref="TakePending"/>.</summary>

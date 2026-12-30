@@ -46,15 +46,27 @@ namespace Griffin.GameServer.Handlers
             connection.SendRawPacket((ushort)Griffin.Common.Protocol.MsgId.MsgScQueryNameCardGameplayOptions, body.ToArray());
         }
 
-        /// <summary>The collection slots chosen for one category of the name card (field 1); empty if none were set. ASSUMPTION: the selectable
-        /// options (field 2) stay empty, the client lists what the collection index holds. Before, the request had no handler and got an empty
-        /// reply, so the profile showed no slots after saving (A-293).</summary>
+        /// <summary>Return saved slots for this category and current dish and drink counts on the lobby tab.</summary>
         public override void HandleQueryNameCardCollectionOptions(CS_QueryNameCardCollectionOptions request, Connection connection)
         {
             SC_QueryNameCardCollectionOptions reply = new() { IMABPMACCPJ = request.IMABPMACCPJ };
+            if (connection.Account is { } account && request.IMABPMACCPJ == NameCardHandler.LobbyGameplay)
+                foreach (var (id, count) in NameCardHandler.LobbyOptions(accountState, account.Uid))
+                    reply.EABFOMIKCDM.Add(new MMCKDBHIPGD { IMABPMACCPJ = request.IMABPMACCPJ, Id = id, Value = count });
             if (connection.Account is not null
                 && NameCardHandler.CollectionSlots(accountState, connection.Account.Uid).TryGetValue((int)request.IMABPMACCPJ, out List<uint>? slots))
                 reply.NNIHIEBCAGA.AddRange(slots);
+
+            // On PC 4.0.5136 the options populate the totals, but saved lobby slots stay blank
+            // after login until the slot sync follows. Replay the saved order, including gaps, without writing it.
+            if (request.IMABPMACCPJ == NameCardHandler.LobbyGameplay && reply.NNIHIEBCAGA.Any(id => id != 0))
+            {
+                connection.SendAutoEncrypted<Google.Protobuf.IMessage>(reply, new SC_SetNameCardCollectionSlots
+                {
+                    IMABPMACCPJ = request.IMABPMACCPJ, NNIHIEBCAGA = { reply.NNIHIEBCAGA }
+                });
+                return;
+            }
             connection.Send(reply);
         }
     }
@@ -63,6 +75,29 @@ namespace Griffin.GameServer.Handlers
     /// titles that were saved before (A-293).</summary>
     public sealed class NameCardHandler(IAccountStateService accountState) : NameCardHandlerBase
     {
+        // Collection option IDs within lobby gameplay are distinct from the saved slot positions.
+        internal const HLCNGJHKDDO LobbyGameplay = HLCNGJHKDDO.NameCardCollectionGroupLobbyGameplay;
+        internal static Dictionary<uint, uint> LobbyOptions(IAccountStateService state, uint uid)
+        {
+            var (dishes, drinks) = LobbyCookingService.CollectionCounts(state, uid);
+            return new() { [4] = dishes, [5] = drinks };
+        }
+
+        internal static NIJALNLPGLB? EquippedLobby(IAccountStateService state, uint uid)
+        {
+            if (!CollectionSlots(state, uid).TryGetValue((int)LobbyGameplay, out var slots) || slots.Count == 0)
+                return null;
+            var totals = LobbyOptions(state, uid);
+            var card = new NIJALNLPGLB();
+            for (int i = 0; i < slots.Count; i++)
+                if (totals.TryGetValue(slots[i], out uint value))
+                    card.BAJGPCCGEAK.Add(new TriggerCollision
+                    {
+                        IMABPMACCPJ = LobbyGameplay, OJHHBMEKGLL = (uint)i + 1, Id = slots[i], Value = value
+                    });
+            return card.BAJGPCCGEAK.Count > 0 ? card : null;
+        }
+
         internal const string SlotsKey = "namecard.collection";
 
         internal static Dictionary<int, List<uint>> CollectionSlots(IAccountStateService state, uint uid) =>

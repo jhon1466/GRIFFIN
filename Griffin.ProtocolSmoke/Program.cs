@@ -3,7 +3,7 @@
 // It never touches the user's game client. Test account credentials come from args/env, never hardcoded secrets.
 //
 // Usage: dotnet run --project Griffin.ProtocolSmoke -- [--http https://127.0.0.1] [--tcp 127.0.0.1:7001]
-//            [--email smoke@local.test] [--password <pw>] [--scenario all|darkov|darkovroom|weekly|party|rouge|roguelegacy|roguemigrate|bugs|login|calendar|inventory|store|mail|profile|prefs|formation|gun|weapon|love|items|cumulative|controlroom|restored|provision|provisionlogin|mods|talents|garden|cooking|equip|lobby|guild|display|locked|battlepass|gacha|dorm|regress]
+//            [--email smoke@local.test] [--password <pw>] [--scenario all|darkov|darkovroom|weekly|party|rouge|roguelegacy|roguemigrate|bugs|login|calendar|inventory|store|mail|profile|prefs|formation|gun|weapon|love|items|cumulative|controlroom|restored|provision|provisionlogin|mods|talents|garden|cooking|cafe-favorites|cafe-special|cafe-unlock|cafe-dialogue|cafe-rotation|cafe-no-guest|cafe-reset|cafe-shop|cafe-medals|cafe-battle|cafe-battle-next|cafe-battle-late|cafe-topics|cafe-topics-legacy|cafe-topics-next|cafe-topics-check|cafe-fresh|cafe-grow|cafe-max|cafe-drops|cafe-expired|cafe-americano|cafe-jujube|cafe-meter|cafe-meter-revisit|cafe-bedroom|cafe-bedroom-next|cafe-bedroom-check|cafe-bedroom-all|cafe-bedroom-heat|cafe-bedroom-heat-check|cafe-difficult|equip|lobby|guild|display|locked|battlepass|gacha|dorm|regress]
 using System.Net.Sockets;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -85,8 +85,14 @@ Check("login: SC_Login received", login.Any(p => p.Message is SC_Login));
 Check("login: SC_Resource received", login.Any(p => p.Message is SC_Resource));
 Check("login: SC_Sync received", login.Any(p => p.Message is SC_Sync));
 var loginResource = login.Select(p => p.Message).OfType<SC_Resource>().FirstOrDefault();
-Check("login: resource balances come from the database (item 1 = 123456789 for a new account)",
-    loginResource is not null && loginResource.Res.ResourceEx.Count > 1 && loginResource.Res.ResourceEx[1] == 123456789);
+if (scenario is "cafe-fresh" or "cafe-grow" or "cafe-max")
+    Check("login: fresh account has no veteran grant", loginResource != null && loginResource.Res.ResourceEx.Count > 1 && loginResource.Res.ResourceEx[1] != 123456789);
+else if (scenario is "cafe-expired" or "cafe-meter-revisit")
+    Check("login: stage 26301 first clear paid 50 gems once", loginResource != null && loginResource.Res.ResourceEx.Count > 1
+        && loginResource.Res.ResourceEx[1] == 123456789 + 50);
+else
+    Check("login: resource balances come from the database (item 1 = 123456789 for a new account)",
+        loginResource is not null && loginResource.Res.ResourceEx.Count > 1 && loginResource.Res.ResourceEx[1] == 123456789);
 Check("login: commander stamina is present as type-resource 101",
     loginResource is not null
     && loginResource.Res.StaminaTypeResource.TryGetValue(101, out var loginStamina)
@@ -4379,6 +4385,9 @@ if (scenario is "all" or "battlepass")
     Check("battlepass: shared tasks answer that the task does not exist", shared?.State == BpShareTaskState.NoExist);
 }
 
+if (scenario.StartsWith("cafe-", StringComparison.Ordinal))
+    new Griffin.ProtocolSmoke.CafeSmoke(scenario, main, login, Check).Run();
+
 if (scenario == "cooking")
 {
     // Lobby kitchen and café (opt-in: needs ingredients and hash leaves the account does not have; run seed-items.py first:
@@ -5847,6 +5856,9 @@ if (scenario is "all" or "formation")
         && formationsAfterReconnect[3].Name == "Bravo" && formationsAfterReconnect[3].Guns.Count == 2,
         $"slots={formationsAfterReconnect?.Count}");
 }
+if (scenario.StartsWith("cafe-", StringComparison.Ordinal))
+    new Griffin.ProtocolSmoke.CafeSmoke(scenario, again, relogin, Check).Reconnect();
+
 again.Dispose();
 
 Console.WriteLine(failures == 0 ? "ALL CHECKS PASSED" : $"{failures} CHECK(S) FAILED");
