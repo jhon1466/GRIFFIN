@@ -167,8 +167,8 @@ namespace Griffin.GameServer.Services
 
         public static long Now() => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
-        /// <summary>The day of the daily reset (05:00 server time, like the daily quests).</summary>
-        public static string Today() => DateTime.Now.AddHours(-5).ToString("yyyy-MM-dd");
+        /// <summary>Use the same 05:00 China reset as daily quests, regardless of the server time zone.</summary>
+        public static string Today() => GameDay.Key();
 
         public string Name(uint uid)
         {
