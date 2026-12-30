@@ -409,6 +409,19 @@ namespace Griffin.GameServer.Services.Darkov
                     if (att is { Uid: 0 })
                         att.Uid = NewUid();
             }
+            // Wallet currencies/vouchers (304xxxx: 空白密钥, 制造加急凭证, 新克朗, etc.) belong in the Ammo wallet, never in physical bag/stash slots.
+            foreach (List<DItem?> grid in new[] { Bag, SafeBox, Stash })
+            {
+                for (int gi = 0; gi < grid.Count; gi++)
+                {
+                    if (grid[gi] is { } curItem && curItem.Cfg / 10000u == 304u)
+                    {
+                        ulong sum = (ulong)Ammo.GetValueOrDefault(curItem.Cfg) + curItem.Count;
+                        Ammo[curItem.Cfg] = (uint)Math.Min(sum, uint.MaxValue);
+                        grid[gi] = null;
+                    }
+                }
+            }
             foreach (DItem? item in Bag.Concat(SafeBox).Concat(Stash).Concat(AttachmentStorage).Concat(Equip))
                 if (item is { Uid: 0 })
                     item.Uid = NewUid();

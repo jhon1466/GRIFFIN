@@ -165,7 +165,7 @@ namespace Griffin.GameServer.Services.Darkov
                 return true;
             return kind switch
             {
-                310 or 318 or 397 => nextState is 209 or 220, // repairable bridges & map repairs
+                310 or 318 or 397 => nextState is 209 or 220 || prevState is 208 or 295, // repairable bridges & map repairs
                 201 or 202 or 206 or 207 or 208 or 210 or 213 or 216 or 220 or 222 => nextState is 297 or 298 or 305 or 306 or 308 or 315,
                 196 => nextState is 119 or 120,               // one-time famous-gun stash
                 501 or 502 or 503 or 507 or 508 => nextState is 605 or 613 or 614 or 615, // green balls

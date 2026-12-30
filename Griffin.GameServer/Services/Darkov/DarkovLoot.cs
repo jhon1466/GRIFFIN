@@ -26,7 +26,6 @@ namespace Griffin.GameServer.Services.Darkov
             Blueprint,
             Valuable,
             TacticalUnit,
-            Currency,
         }
 
         private readonly record struct DropEntry(uint Cfg, uint Count, int Weight, int Rank);
@@ -86,6 +85,13 @@ namespace Griffin.GameServer.Services.Darkov
                 }
             }
 
+            // Include top-tier Red (Rank 6) ballistic armor from EsItemData that EsDropItemData omits (3051026/3052026)
+            foreach (uint redArmorCfg in new uint[] { 3051026u, 3052026u })
+            {
+                if (rankById.GetValueOrDefault(redArmorCfg, 0) == 6)
+                    dedup.TryAdd((LootCat.Armor, 6, redArmorCfg, 1u), 100);
+            }
+
             foreach (var ((lootCat, rank, cfg, count), w) in dedup)
             {
                 var bKey = (lootCat, rank);
@@ -125,7 +131,9 @@ namespace Griffin.GameServer.Services.Darkov
                 case 313: category = LootCat.Medical; return true;
                 case 316: category = LootCat.ArmorPlugin; return true;
                 case 319: category = LootCat.TacticalUnit; return true;
-                case 304: category = LootCat.Currency; return true;
+                // 304xxxx are wallet currencies/vouchers (3041001 空白密钥, 3041002 制造加急凭证, 3041006 新克朗, etc.)
+                // granted only by Green Balls, POI challenges, and quests directly into Profile.Ammo — never physical box loot.
+                case 304: category = default; return false;
                 case 305:
                     category = cfg / 1000u == 3054u ? LootCat.ArmorAccessory : LootCat.Armor;
                     return true;
@@ -217,23 +225,20 @@ namespace Griffin.GameServer.Services.Darkov
                     return RollExplicit(rng, profile, explicitEntries, Math.Max(1, slots), items);
             }
 
-            // 3. Tiered open-world container & enemy corpse loot driven by area stage, WorldLevel, local enemy level, enemy rank, and container kind
-            uint wl = Math.Max(1u, worldLevel);
-            uint effLevel = dangerLevel > 1 ? Math.Clamp(dangerLevel, 1u, 30u)
-                : stage is >= 1201 and <= 1210 ? 30u
-                : Math.Clamp((wl - 1u) * 5u + 2u, 1u, 30u);
+            // 3. Discrete 5%-step tiered loot driven by WorldLevel (Depth 1..6), container/enemy tier (T0..T6),
+            //    map stage (Zone 1 vs Zone 2 vs High-Risk Boss), and local sub-zone danger.
+            //    Every non-zero rarity probability is an explicit multiple of 5% (minimum non-zero step = 5%,
+            //    generously rounded upward from higher rarities, remainder on the base rarity, summing to 100%).
+            //    Key invariant: Rank is rolled FIRST from this exact 5%-step table, then category is chosen only
+            //    from categories with minRank <= targetRank (never upgrading a low-rank roll into Blue/Purple).
+            uint wl = Math.Clamp(worldLevel, 1u, 6u);
+            uint wlMid = (wl - 1u) * 5u + 3u;
+            uint wlMax = wl * 5u;
+            uint effLevel = dangerLevel > 0 ? Math.Clamp(dangerLevel, 1u, 30u) : wlMid;
+            bool isHighRiskBossStage = stage is >= 1201 and <= 1210;
+            uint effectiveWl = isHighRiskBossStage ? 6u : wl;
 
-            // Smooth level progression: Lv.1 -> 1.1, Lv.10 -> 2.3, Lv.20 -> 3.6, Lv.30 -> 4.9
-            double baseTier = 1.1 + (effLevel - 1u) * (3.8 / 29.0);
-            double stageBonus = stage switch
-            {
-                1002 => 0.45,                         // 猩红矿脉 (Zone 2)
-                1004 => 0.50,                         // 数字荒原
-                >= 1201 and <= 1210 => 0.75,          // 深度高危/Boss区
-                _ => 0.0,                             // 锈迹荒原 (Zone 1)
-            };
-
-            double sourceBonus;
+            int sourceTier;
             int minRolls, maxRolls;
             (LootCat Cat, int Weight)[] profileWeights;
 
@@ -241,8 +246,8 @@ namespace Griffin.GameServer.Services.Darkov
             {
                 if (enemyRank >= 3)
                 {
-                    // Boss corpse: guaranteed high-tier gear, mods, tactical units, valuables, AP/Ace ammo
-                    sourceBonus = 1.60;
+                    // T6: Boss corpse
+                    sourceTier = 6;
                     minRolls = 4; maxRolls = 6;
                     profileWeights =
                     [
@@ -252,8 +257,8 @@ namespace Griffin.GameServer.Services.Darkov
                 }
                 else if (enemyRank == 2)
                 {
-                    // Elite enemy corpse
-                    sourceBonus = 0.85;
+                    // T4: Elite enemy corpse
+                    sourceTier = 4;
                     minRolls = 3; maxRolls = 4;
                     profileWeights =
                     [
@@ -263,22 +268,34 @@ namespace Griffin.GameServer.Services.Darkov
                 }
                 else
                 {
-                    // Normal enemy corpse
-                    sourceBonus = 0.0;
+                    // T0: Normal enemy corpse
+                    sourceTier = 0;
                     minRolls = 2; maxRolls = 3;
                     profileWeights =
                     [
-                        (LootCat.Ammo, 30), (LootCat.Material, 22), (LootCat.Valuable, 18),
-                        (LootCat.Medical, 16), (LootCat.Armor, 10), (LootCat.Grenade, 6), (LootCat.ArmorPlugin, 4),
+                        (LootCat.Ammo, 30), (LootCat.Material, 24), (LootCat.Valuable, 16),
+                        (LootCat.Medical, 14), (LootCat.Armor, 10), (LootCat.Grenade, 4), (LootCat.ArmorPlugin, 2),
                     ];
                 }
             }
             else
             {
-                (sourceBonus, minRolls, maxRolls, profileWeights) = ContainerProfile(kind);
+                (sourceTier, minRolls, maxRolls, profileWeights) = ContainerProfile(kind);
             }
 
-            double targetTier = Math.Clamp(baseTier + stageBonus + sourceBonus, 1.0, 6.0);
+            // Base 5%-quantized probability table [R1..R6] (sum = 100) for (effectiveWl, sourceTier)
+            Span<int> rankProbs = stackalloc int[6];
+            FillBaseRankProbs(effectiveWl, sourceTier, rankProbs);
+
+            // Preserve exact 5% step quantization when applying Stage 2 / high-danger sub-zone / Boss-stage bonuses:
+            // each +1 shift moves 5% from the lowest active rank into the highest active rank (never breaking the tier cap).
+            int bonusShifts = 0;
+            if (isHighRiskBossStage) bonusShifts += 2;
+            else if (stage is 1002 or 1004) bonusShifts += 1;
+            if (!isHighRiskBossStage && effLevel >= wlMax) bonusShifts += 1;
+            if (bonusShifts > 0)
+                ApplyFivePercentShift(rankProbs, bonusShifts);
+
             int rollCount = rng.Next(minRolls, maxRolls + 1);
             var catalog = GetCatalog();
             var result = new List<DItem?>(rollCount);
@@ -287,9 +304,10 @@ namespace Griffin.GameServer.Services.Darkov
 
             for (int i = 0; i < rollCount; i++)
             {
-                LootCat chosenCat = PickCategory(rng, profileWeights, catalog);
-                int chosenRank = PickRank(rng, catalog.AvailableRanks[chosenCat], targetTier);
-                if (!catalog.Buckets.TryGetValue((chosenCat, chosenRank), out var bucket) || bucket.Count == 0)
+                int targetRank = PickRankFromTable(rng, rankProbs);
+                LootCat chosenCat = PickCategoryForRank(rng, profileWeights, catalog, targetRank);
+                int actualRank = HighestRankAtOrBelow(catalog.AvailableRanks[chosenCat], targetRank);
+                if (!catalog.Buckets.TryGetValue((chosenCat, actualRank), out var bucket) || bucket.Count == 0)
                     continue;
                 DropEntry entry = PickEntry(rng, bucket, pickedUnique);
                 if (entry.Count == 1)
@@ -301,137 +319,266 @@ namespace Griffin.GameServer.Services.Darkov
 
             if (ProtocolDebug.IsModuleEnabled("Darkov"))
             {
-                Log.Information("Darkov Loot: stage={Stage} wl={Wl} dangerLv={Lv} {Src} -> targetTier={Tier:F2} items={Count} maxRank={MaxRank} cfgs=[{Cfgs}]",
-                    stage, wl, effLevel, corpse ? $"corpse(rank={enemyRank})" : $"box(kind={kind})",
-                    targetTier, result.Count, maxRankSeen, string.Join(",", result.Where(x => x is not null).Select(x => $"{x!.Cfg}x{x.Count}")));
+                Log.Information("Darkov Loot: stage={Stage} wl={Wl} dangerLv={Lv} {Src}(T{Tier}) probs=[{R1}/{R2}/{R3}/{R4}/{R5}/{R6}] items={Count} maxRank={MaxRank} cfgs=[{Cfgs}]",
+                    stage, wl, effLevel, corpse ? $"corpse(rank={enemyRank})" : $"box(kind={kind})", sourceTier,
+                    rankProbs[0], rankProbs[1], rankProbs[2], rankProbs[3], rankProbs[4], rankProbs[5],
+                    result.Count, maxRankSeen, string.Join(",", result.Where(x => x is not null).Select(x => $"{x!.Cfg}x{x.Count}")));
             }
 
             return result;
         }
 
-        private static (double Bonus, int MinRolls, int MaxRolls, (LootCat, int)[] Weights) ContainerProfile(uint kind) => kind switch
+        /// <summary>
+        /// Explicit 5%-quantized rarity tables (R1 White, R2 Green, R3 Blue, R4 Purple, R5 Gold, R6 Red; sum = 100)
+        /// indexed by (WorldLevel 1..6, SourceTier 0..6):
+        /// T0=NormalMob, T1=JunkI/Ammo/Supply/Material, T2=JunkII, T3=JunkIII/Armor/Mod/Plugin, T4=Elite, T5=Vault, T6=Airdrop/Boss.
+        /// Every non-zero entry is a multiple of 5% (minimum jump = 5%).
+        /// </summary>
+        private static void FillBaseRankProbs(uint wl, int tier, Span<int> dst)
         {
-            // 杂物箱I / 杂物I (Tier 1 common junk)
-            144 or 147 => (-0.40, 2, 3,
+            ReadOnlySpan<int> row = (wl, tier) switch
+            {
+                // Depth 1 (WL1): White/Green core, Blue starts cleanly at 5%..40%, Purple only in Vaults/Airdrops/Bosses
+                (1, 0) => [75, 20, 5, 0, 0, 0],
+                (1, 1) => [65, 30, 5, 0, 0, 0],
+                (1, 2) => [55, 35, 10, 0, 0, 0],
+                (1, 3) => [45, 40, 15, 0, 0, 0],
+                (1, 4) => [35, 45, 20, 0, 0, 0],
+                (1, 5) => [25, 45, 25, 5, 0, 0],
+                (1, _) => [15, 35, 40, 10, 0, 0],
+
+                // Depth 2 (WL2): Green core, ordinary boxes 10-15% Blue / 0% Purple, Tier III/Gear 5% Purple, Vault/Boss 10-20% Purple
+                (2, 0) => [55, 40, 5, 0, 0, 0],
+                (2, 1) => [45, 45, 10, 0, 0, 0],
+                (2, 2) => [35, 50, 15, 0, 0, 0],
+                (2, 3) => [25, 50, 20, 5, 0, 0],
+                (2, 4) => [15, 45, 35, 5, 0, 0],
+                (2, 5) => [10, 35, 45, 10, 0, 0],
+                (2, _) => [5, 25, 50, 20, 0, 0],
+
+                // Depth 3 (WL3): Green/Blue core, ordinary boxes 5% Purple, Vault/Boss solid Purple + 5% Gold
+                (3, 0) => [30, 55, 15, 0, 0, 0],
+                (3, 1) => [20, 55, 20, 5, 0, 0],
+                (3, 2) => [15, 50, 30, 5, 0, 0],
+                (3, 3) => [10, 40, 40, 10, 0, 0],
+                (3, 4) => [5, 25, 55, 15, 0, 0],
+                (3, 5) => [0, 20, 55, 20, 5, 0],
+                (3, _) => [0, 10, 50, 35, 5, 0],
+
+                // Depth 4 (WL4): Blue/Purple core + Orange rising, Vault/Airdrop/Boss unlock first 5% Red
+                (4, 0) => [10, 45, 40, 5, 0, 0],
+                (4, 1) => [5, 40, 45, 10, 0, 0],
+                (4, 2) => [5, 30, 50, 15, 0, 0],
+                (4, 3) => [0, 20, 55, 20, 5, 0],
+                (4, 4) => [0, 10, 50, 30, 10, 0],
+                (4, 5) => [0, 5, 35, 45, 10, 5],
+                (4, _) => [0, 0, 25, 45, 25, 5],
+
+                // Depth 5 (WL5): Purple/Orange core, Tier III/Elite 5% Red, Vault 10% Red, Airdrop/Boss 15% Red
+                (5, 0) => [0, 25, 50, 20, 5, 0],
+                (5, 1) => [0, 20, 45, 30, 5, 0],
+                (5, 2) => [0, 15, 40, 35, 10, 0],
+                (5, 3) => [0, 10, 35, 40, 10, 5],
+                (5, 4) => [0, 5, 20, 45, 25, 5],
+                (5, 5) => [0, 0, 15, 40, 35, 10],
+                (5, _) => [0, 0, 5, 30, 50, 15],
+
+                // Depth 6 (WL6) & High-Risk Boss Maps (1201..1210): Orange/Red core, 5-30% Red across crates/Elites/Vaults/Bosses
+                (_, 0) => [0, 10, 40, 40, 10, 0],
+                (_, 1) => [0, 5, 30, 45, 15, 5],
+                (_, 2) => [0, 5, 20, 50, 20, 5],
+                (_, 3) => [0, 0, 15, 45, 30, 10],
+                (_, 4) => [0, 0, 5, 35, 45, 15],
+                (_, 5) => [0, 0, 5, 25, 50, 20],
+                (_, _) => [0, 0, 0, 15, 55, 30],
+            };
+            row.CopyTo(dst);
+        }
+
+        /// <summary>Moves <paramref name="steps"/> x 5% from the lowest active rarity to the highest active rarity while keeping all values multiples of 5%.</summary>
+        private static void ApplyFivePercentShift(Span<int> probs, int steps)
+        {
+            for (int s = 0; s < steps; s++)
+            {
+                int low = -1, high = -1;
+                for (int i = 0; i < 6; i++)
+                {
+                    if (probs[i] > 0)
+                    {
+                        if (low < 0) low = i;
+                        high = i;
+                    }
+                }
+                if (low < 0 || high <= low || probs[low] < 10)
+                    break;
+                probs[low] -= 5;
+                probs[high] += 5;
+            }
+        }
+
+        private static (int Tier, int MinRolls, int MaxRolls, (LootCat, int)[] Weights) ContainerProfile(uint kind) => kind switch
+        {
+            // T1: 杂物箱I / 杂物I (Tier 1 common junk)
+            144 or 147 => (1, 2, 3,
             [
-                (LootCat.Material, 42), (LootCat.Valuable, 28), (LootCat.Medical, 14),
-                (LootCat.Ammo, 10), (LootCat.Currency, 6),
+                (LootCat.Material, 46), (LootCat.Valuable, 30), (LootCat.Medical, 14),
+                (LootCat.Ammo, 10),
             ]),
 
-            // 杂物箱II / 杂物II / 损毁的好兵 (Tier 2 mid containers)
-            105 or 119 or 145 or 148 or 197 or 198 => (0.15, 2, 4,
+            // T2: 杂物箱II / 杂物II / 损毁的好兵 (Tier 2 mid containers)
+            105 or 119 or 145 or 148 or 197 or 198 => (2, 2, 3,
             [
-                (LootCat.Material, 30), (LootCat.Valuable, 26), (LootCat.Medical, 14),
-                (LootCat.Ammo, 12), (LootCat.ArmorPlugin, 8), (LootCat.Armor, 6), (LootCat.Blueprint, 4),
+                (LootCat.Material, 32), (LootCat.Valuable, 28), (LootCat.Medical, 14),
+                (LootCat.Ammo, 10), (LootCat.ArmorPlugin, 6), (LootCat.Armor, 6), (LootCat.Blueprint, 4),
             ]),
 
-            // 杂物箱III / 杂物III / 重要杂物 (Tier 3 high-value containers)
-            112 or 146 or 149 or 154 or 155 or 156 or 191 or 192 or 193 => (0.75, 3, 5,
+            // T3: 杂物箱III / 杂物III / 重要杂物 (Tier 3 common high-value crates; below Vaults)
+            112 or 146 or 149 or 154 or 155 or 156 or 191 or 192 or 193 => (3, 3, 4,
             [
-                (LootCat.Valuable, 30), (LootCat.Material, 22), (LootCat.ArmorPlugin, 14),
-                (LootCat.WeaponMod, 12), (LootCat.TacticalUnit, 10), (LootCat.Blueprint, 8), (LootCat.ArmorAccessory, 4),
+                (LootCat.Valuable, 32), (LootCat.Material, 26), (LootCat.ArmorPlugin, 12),
+                (LootCat.WeaponMod, 10), (LootCat.Blueprint, 10), (LootCat.TacticalUnit, 6), (LootCat.ArmorAccessory, 4),
             ]),
 
-            // 密藏箱 / 密码密藏箱 / 被封锁宝箱 / 被封锁密藏箱 (High-tier Vaults & Safes!)
-            111 or 113 or 126 or 152 or 153 or 183 => (1.35, 3, 5,
+            // T5: 密藏箱 / 密码密藏箱 / 被封锁宝箱 / 被封锁密藏箱 (High-tier Vaults & Safes!)
+            111 or 113 or 126 or 152 or 153 or 183 => (5, 3, 5,
             [
                 (LootCat.Valuable, 30), (LootCat.Armor, 18), (LootCat.WeaponMod, 18),
                 (LootCat.TacticalUnit, 14), (LootCat.ArmorPlugin, 12), (LootCat.ArmorAccessory, 8),
             ]),
 
-            // 空投物资箱 / 武造储藏箱 (Top-tier Airdrops & Weapon Vaults!)
-            110 or 159 or 195 or 196 => (1.50, 4, 6,
+            // T6: 空投物资箱 / 武造储藏箱 (Top-tier Airdrops & Weapon Vaults!)
+            110 or 159 or 195 or 196 => (6, 4, 6,
             [
                 (LootCat.Armor, 24), (LootCat.WeaponMod, 24), (LootCat.Ammo, 18),
                 (LootCat.TacticalUnit, 14), (LootCat.Valuable, 12), (LootCat.Medical, 8),
             ]),
 
-            // 装备箱 (Armor / Helmet / Backpack crates)
-            107 or 121 or 139 or 141 or 182 or 184 => (0.45, 2, 3,
+            // T3: 装备箱 (Armor / Helmet / Backpack crates)
+            107 or 121 or 139 or 141 or 182 or 184 => (3, 2, 3,
             [
-                (LootCat.Armor, 58), (LootCat.ArmorPlugin, 26), (LootCat.ArmorAccessory, 16),
+                (LootCat.Armor, 60), (LootCat.ArmorPlugin, 26), (LootCat.ArmorAccessory, 14),
             ]),
 
-            // 配件箱 (Weapon attachment crates)
-            143 or 185 => (0.55, 2, 3,
+            // T3: 配件箱 (Weapon attachment crates)
+            143 or 185 => (3, 2, 3,
             [
                 (LootCat.WeaponMod, 75), (LootCat.Blueprint, 25),
             ]),
 
-            // 弹药箱 / 投掷箱 (Ammo & Grenade crates)
-            106 or 120 or 127 or 138 or 150 or 180 or 186 or 187 => (0.35, 2, 4,
+            // T1: 弹药箱 / 投掷箱 (Ammo & Grenade crates)
+            106 or 120 or 127 or 138 or 150 or 180 or 186 or 187 => (1, 2, 3,
             [
-                (LootCat.Ammo, 80), (LootCat.Grenade, 20),
+                (LootCat.Ammo, 82), (LootCat.Grenade, 18),
             ]),
 
-            // 补给箱 / 修理箱 (Medical, Repair plates, Stims, Radiators)
-            103 or 104 or 117 or 118 or 136 or 137 or 151 or 181 or 188 => (0.35, 2, 4,
+            // T1: 补给箱 / 修理箱 (Medical, Repair plates, Stims, Radiators)
+            103 or 104 or 117 or 118 or 136 or 137 or 151 or 181 or 188 => (1, 2, 4,
             [
                 (LootCat.Medical, 82), (LootCat.Grenade, 18),
             ]),
 
-            // 材料箱 (Crafting materials)
-            102 or 116 or 142 => (0.25, 3, 4,
+            // T1: 材料箱 (Crafting materials)
+            102 or 116 or 142 => (1, 3, 4,
             [
-                (LootCat.Material, 76), (LootCat.Blueprint, 14), (LootCat.Currency, 10),
+                (LootCat.Material, 84), (LootCat.Blueprint, 16),
             ]),
 
-            // 装备插件箱 (kind 189)
-            189 => (0.50, 2, 3,
+            // T3: 装备插件箱 (kind 189)
+            189 => (3, 2, 3,
             [
                 (LootCat.ArmorPlugin, 85), (LootCat.ArmorAccessory, 15),
             ]),
 
-            // Default fallback (misc boxes, cargo 161, quest boxes 125/157/407)
-            _ => (0.20, 2, 4,
+            // T1: Default fallback (misc boxes, cargo 161, quest boxes 125/157/407)
+            _ => (1, 2, 3,
             [
-                (LootCat.Material, 28), (LootCat.Valuable, 24), (LootCat.Ammo, 18),
-                (LootCat.Medical, 14), (LootCat.Armor, 8), (LootCat.WeaponMod, 8),
+                (LootCat.Material, 32), (LootCat.Valuable, 26), (LootCat.Ammo, 18),
+                (LootCat.Medical, 14), (LootCat.Armor, 6), (LootCat.WeaponMod, 4),
             ]),
         };
 
-        private static LootCat PickCategory(Random rng, (LootCat Cat, int Weight)[] weights, LootCatalog cat)
+        /// <summary>Rolls a rarity rank (1..6) directly from the 5%-quantized percentage table (sum = 100).</summary>
+        private static int PickRankFromTable(Random rng, ReadOnlySpan<int> probs)
         {
             int total = 0;
-            foreach (var (c, w) in weights)
-                if (cat.AvailableRanks.TryGetValue(c, out int[]? ranks) && ranks.Length > 0)
-                    total += w;
-            if (total <= 0)
-                return LootCat.Material;
-            int pick = rng.Next(total);
-            foreach (var (c, w) in weights)
+            for (int i = 0; i < 6; i++)
+                total += probs[i];
+            int pick = rng.Next(Math.Max(1, total));
+            for (int i = 0; i < 6; i++)
             {
-                if (!cat.AvailableRanks.TryGetValue(c, out int[]? ranks) || ranks.Length == 0)
-                    continue;
-                pick -= w;
+                pick -= probs[i];
                 if (pick < 0)
-                    return c;
+                    return i + 1;
             }
+            return 1;
+        }
+
+        /// <summary>
+        /// Chooses an item category eligible at <paramref name="targetRank"/> (i.e. <c>minRank &lt;= targetRank</c>)
+        /// so high-rank-only categories such as <see cref="LootCat.ArmorAccessory"/> (R3+) and <see cref="LootCat.TacticalUnit"/> (R3+)
+        /// never force a low-rank roll upward into Blue/Purple. When <paramref name="targetRank"/> == 6 (Red), prefers categories
+        /// that actually contain R6 items (Ammo, Armor, Valuable) so Red rolls genuinely award Red loot.
+        /// </summary>
+        private static LootCat PickCategoryForRank(Random rng, (LootCat Cat, int Weight)[] weights, LootCatalog cat, int targetRank)
+        {
+            if (targetRank == 6)
+            {
+                int redTotal = 0;
+                foreach (var (c, w) in weights)
+                    if (cat.Buckets.TryGetValue((c, 6), out var b) && b.Count > 0)
+                        redTotal += w;
+                if (redTotal > 0)
+                {
+                    int rPick = rng.Next(redTotal);
+                    foreach (var (c, w) in weights)
+                    {
+                        if (!cat.Buckets.TryGetValue((c, 6), out var b) || b.Count == 0)
+                            continue;
+                        rPick -= w;
+                        if (rPick < 0)
+                            return c;
+                    }
+                }
+                // Even if a specialized crate (e.g. Material/Medical/Mod) has no R6 in its own categories,
+                // award a Red Valuable (一袋黄金 / 一盒坍塌晶条) so a Red roll always feels like a real Red drop.
+                if (cat.Buckets.TryGetValue((LootCat.Valuable, 6), out var redVal) && redVal.Count > 0)
+                    return LootCat.Valuable;
+            }
+            int total = 0;
+            foreach (var (c, w) in weights)
+                if (cat.AvailableRanks.TryGetValue(c, out int[]? ranks) && ranks.Length > 0 && ranks[0] <= targetRank)
+                    total += w;
+            if (total > 0)
+            {
+                int pick = rng.Next(total);
+                foreach (var (c, w) in weights)
+                {
+                    if (!cat.AvailableRanks.TryGetValue(c, out int[]? ranks) || ranks.Length == 0 || ranks[0] > targetRank)
+                        continue;
+                    pick -= w;
+                    if (pick < 0)
+                        return c;
+                }
+            }
+            // Fallback: pick any category in profile that has items
+            foreach (var (c, _) in weights)
+                if (cat.AvailableRanks.TryGetValue(c, out int[]? ranks) && ranks.Length > 0)
+                    return c;
             return LootCat.Material;
         }
 
-        private static int PickRank(Random rng, int[] availableRanks, double targetTier)
+        /// <summary>Returns the highest available rank in <paramref name="availableRanks"/> that is &lt;= <paramref name="targetRank"/> (never steps up).</summary>
+        private static int HighestRankAtOrBelow(int[] availableRanks, int targetRank)
         {
-            if (availableRanks.Length == 1)
-                return availableRanks[0];
-            // Gaussian bell centered on targetTier (sigma = 0.85) so low zones stay low-rarity and high zones/safes roll purple/gold/red.
-            Span<double> weights = stackalloc double[availableRanks.Length];
-            double total = 0;
+            int best = availableRanks[0];
             for (int i = 0; i < availableRanks.Length; i++)
             {
-                double diff = availableRanks[i] - targetTier;
-                double w = Math.Exp(-0.5 * (diff * diff) / (0.85 * 0.85));
-                weights[i] = w;
-                total += w;
+                if (availableRanks[i] <= targetRank)
+                    best = availableRanks[i];
+                else
+                    break;
             }
-            double pick = rng.NextDouble() * total;
-            for (int i = 0; i < availableRanks.Length; i++)
-            {
-                pick -= weights[i];
-                if (pick <= 0)
-                    return availableRanks[i];
-            }
-            return availableRanks[^1];
+            return best;
         }
 
         private static DropEntry PickEntry(Random rng, List<DropEntry> bucket, HashSet<uint> avoid)

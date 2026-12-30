@@ -46,6 +46,7 @@ namespace Griffin.GameServer.Services.Darkov
         private bool deathCorpseLooted;
         private bool cheatDeathUsed;
         private uint activeWeightBonusBuff;
+        private uint lastSpecialEquipWearFrame;
         public byte[]? FinishedPayload { get; private set; }
 
         private sealed class SpawnerState(DPoiSpawner def)
@@ -845,6 +846,16 @@ namespace Griffin.GameServer.Services.Darkov
                     if (isWeightBuff) return;
                     var evComps = new List<PbW> { Comp(17, new PbW().M(13, entry)) };
                     ApplyPlayerBuffAttrs(buffId, frame, evComps);
+                    // Activating Special Equipment (Slot 3: Night Vision 3054001, Speed Boots 3054002, Disguise Masks 3054003..3054005)
+                    // consumes gadget durability once per activation (buffId = 300000000 + equipCfg * 10 + 1)
+                    if (Profile.Equip.Count > 3 && Profile.Equip[3] is { HasDur: true, DurCur: > 0 } spEquip
+                        && buffId == 300_000_000u + spEquip.Cfg * 10u + 1u && frame != lastSpecialEquipWearFrame)
+                    {
+                        lastSpecialEquipWearFrame = frame;
+                        const uint gadgetWear = 1500u;
+                        spEquip.DurCur = spEquip.DurCur > gadgetWear ? spEquip.DurCur - gadgetWear : 0;
+                        evComps.Add(Comp(4, new PbW().M(1, new PbW().V(1, 3).M(2, spEquip.Write()))));
+                    }
                     packets.Add(Update(frame, evComps.ToArray()));
                 }
                 else
@@ -875,10 +886,21 @@ namespace Griffin.GameServer.Services.Darkov
 
             if (usedCfg / 100 == 31301)
             {
-                // Armor repair plate (3130101..3130104 防护插板): restore equipped armor/helmet durability via Comp 4
-                int armorSlot = Profile.Equip.Count > 0 && Profile.Equip[0] is { HasDur: true } a0 && a0.DurCur < a0.DurMax ? 0
-                    : Profile.Equip.Count > 1 && Profile.Equip[1] is { HasDur: true } a1 && a1.DurCur < a1.DurMax ? 1
-                    : Profile.Equip.FindIndex(i => i is { HasDur: true });
+                // Armor repair plate (3130101..3130104 防护插板): restore the most damaged armor piece among Helmet (Slot 0) and Vest (Slot 1) via Comp 4
+                int armorSlot = -1;
+                double lowestRatio = 1.0;
+                for (int si = 0; si <= 1 && si < Profile.Equip.Count; si++)
+                {
+                    if (Profile.Equip[si] is { HasDur: true } eq && eq.DurCur < eq.DurMax)
+                    {
+                        double ratio = (double)eq.DurCur / eq.DurMax;
+                        if (armorSlot < 0 || ratio < lowestRatio)
+                        {
+                            armorSlot = si;
+                            lowestRatio = ratio;
+                        }
+                    }
+                }
                 if (armorSlot >= 0)
                 {
                     DItem armor = Profile.Equip[armorSlot]!;
@@ -1038,11 +1060,12 @@ namespace Griffin.GameServer.Services.Darkov
                 }
 
                 var comps = new List<PbW>();
-                int wearSlot = Profile.Equip.Count > 1 && Profile.Equip[1] is { HasDur: true } ? 1 : Profile.Equip.FindIndex(i => i is { HasDur: true });
-                if (wearSlot >= 0)
+                // Official Capture #11 verified 1:1 (Connection 3105->7020, 7011->11431, 7015->14197):
+                // hit.U(4) == 1 is a headshot -> wears Helmet (Slot 0); hit.U(4) == 0 is a body shot -> wears Vest (Slot 1).
+                // Slot 3 (Special Equipment: Speed Boots / Night Vision / Disguise Masks) is NOT bullet armor and wears on gadget activation instead.
+                int wearSlot = hit.U(4) == 1 ? 0 : 1;
+                if (wearSlot < Profile.Equip.Count && Profile.Equip[wearSlot] is { HasDur: true, DurCur: > 0 } worn)
                 {
-                    // being hit wears the equipment (1.2459 times the base damage of the hit, as the official server did)
-                    DItem worn = Profile.Equip[wearSlot]!;
                     uint wear = (uint)Math.Max(1, (hit.U(10) != 0 ? (long)hit.U(10) : damage) * 12459 / 10000);
                     worn.DurCur = worn.DurCur > wear ? worn.DurCur - wear : 0;
                     var entry = new PbW();
@@ -1792,32 +1815,46 @@ namespace Griffin.GameServer.Services.Darkov
             return rng.NextDouble() < chance;
         }
 
-        /// <summary>Estimates local danger level (1..30) at <paramref name="pos"/> from nearby enemy spawns so containers in deeper/harder map zones scale rarity naturally.</summary>
+        /// <summary>
+        /// Estimates local danger level at <paramref name="pos"/> from nearby enemy spawns within 25m so containers
+        /// in harder sub-zones scale modestly above outer edges without letting a single outlier boss/event mob
+        /// inflate roadside crates across half the map.
+        /// </summary>
         private uint LocalDangerLevel((long X, long Y, long Z) pos)
         {
             if (Stage is >= 1201 and <= 1210)
                 return 30u;
-            uint bestNear = 0;
+            uint wl = Math.Clamp(Profile.WorldLevel, 1u, 6u);
+            uint wlMin = (wl - 1u) * 5u + 1u;
+            uint wlMax = wl * 5u;
+            uint wlMid = wlMin + 2u;
+
+            long nearSum = 0;
+            int nearCount = 0;
             long bestDistSq = long.MaxValue;
-            uint fallbackClosest = 0;
-            const long nearRadiusSq = 4500L * 4500L; // ~45m radius
+            uint fallbackClosest = wlMid;
+            const long nearRadiusSq = 2500L * 2500L; // ~25m radius
             foreach (DUnit u in World.Units)
             {
                 if (!u.Enemy || u.Level == 0) continue;
+                // Exclude dynamic/outlier high-level mobs (e.g. Lv.15 storm wave spawns on Depth 1/2)
+                if (u.Level > wlMax + 2u) continue;
                 long dx = u.X - pos.X, dz = u.Z - pos.Z;
                 long d2 = dx * dx + dz * dz;
-                if (d2 <= nearRadiusSq && u.Level > bestNear)
-                    bestNear = u.Level;
+                if (d2 <= nearRadiusSq)
+                {
+                    nearSum += u.Level;
+                    nearCount++;
+                }
                 if (d2 < bestDistSq)
                 {
                     bestDistSq = d2;
                     fallbackClosest = u.Level;
                 }
             }
-            uint wlFloor = (Math.Max(1u, Profile.WorldLevel) - 1u) * 5u + 2u;
-            if (bestNear > 0) return Math.Max(bestNear, wlFloor);
-            if (fallbackClosest > 0) return Math.Max(fallbackClosest, wlFloor);
-            return Math.Clamp(wlFloor, 1u, 30u);
+            if (nearCount > 0)
+                return Math.Clamp((uint)Math.Round((double)nearSum / nearCount), wlMin, wlMax);
+            return Math.Clamp(fallbackClosest, wlMin, wlMax);
         }
 
         /// <summary>A killed enemy leaves a container with tiered loot scaled by enemy level, enemy rank (Normal/Elite/Boss), stage, and WorldLevel (plus quest-guaranteed drops).</summary>
@@ -1952,7 +1989,13 @@ namespace Griffin.GameServer.Services.Darkov
 
             // Record permanent cross-raid map state changes (repaired bridges 208->209, repairs 295->220, permanent shortcut/key doors f6=9 -> 298/308/315, famous-gun box 120, green balls 614)
             if (Preset == 0 && DarkovTables.IsPersistentWorldObject(unit.Kind, prev, next))
-                persistentIobjStates[unit.Cfg] = DarkovTables.SettledStateOf(next);
+            {
+                uint settled = DarkovTables.SettledStateOf(next);
+                persistentIobjStates[unit.Cfg] = settled;
+                if (ProtocolDebug.IsModuleEnabled("Darkov"))
+                    Log.Information("Darkov: recorded persistent world state stage={Stage} cfg={Cfg} kind={Kind} {Prev}->{Next} (settled={Settled})",
+                        Stage, unit.Cfg, unit.Kind, prev, next, settled);
+            }
 
             // Hook / elevator state-based transitions
             if (unit.Kind is 307 or 392 && next != prev)
@@ -3053,6 +3096,15 @@ namespace Griffin.GameServer.Services.Darkov
 
         private void OnSkillCast(uint skillId, uint frame, List<(ushort, byte[])> packets)
         {
+            // Special equipment activation (Slot 3: 3054001 NVG, 3054002 Speed Boots, 3054003..3054005 Disguise Masks) wears gadget durability
+            if (Profile.Equip.Count > 3 && Profile.Equip[3] is { HasDur: true, DurCur: > 0 } spEquip
+                && skillId == spEquip.Cfg && frame != lastSpecialEquipWearFrame)
+            {
+                lastSpecialEquipWearFrame = frame;
+                const uint gadgetWear = 1500u;
+                spEquip.DurCur = spEquip.DurCur > gadgetWear ? spEquip.DurCur - gadgetWear : 0;
+                packets.Add(Update(frame, Comp(4, new PbW().M(1, new PbW().V(1, 3).M(2, spEquip.Write())))));
+            }
             // Groza / healing skill 100911 grants 7s HoT buff 310091101 (+2200 HP/s, observed in stage 2012)
             if (skillId == 100911)
             {
