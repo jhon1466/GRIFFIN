@@ -15,6 +15,12 @@ namespace Griffin.GameServer.Services.Darkov
         public static readonly ConcurrentDictionary<string, DarkovRoom> ByConnection = new();
         private static long counter;
 
+        static DarkovRooms()
+        {
+            // Clean up strictly by connection.Id so a reconnecting room on a new socket is never disturbed.
+            Connection.Disconnected += conn => ByConnection.TryRemove(conn.Id, out _);
+        }
+
         public static ulong NewRoomId() => 1877000000000000000UL + (ulong)DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1000 + (ulong)(Interlocked.Increment(ref counter) % 1000);
     }
 

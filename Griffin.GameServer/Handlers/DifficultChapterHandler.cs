@@ -17,8 +17,47 @@ public sealed class DifficultChapterHandler(
     IRewardService rewardService,
     ILobbyCookingService cooking) : DifficultChapterHandlerBase
 {
-    private const string ChapterRaidStateKey = "difficult.chapter_raids";
+    internal const string ChapterRaidStateKey = "difficult.chapter_raids";
+    private const string ChapterRaidDayKey = "difficult.chapter_raids.day";
+    private const string ChapterRaidTotalKey = "difficult.chapter_raids.total";
     internal const string ClaimedStateKey = "difficult.chapter_rewards.claimed";
+
+    /// <summary>
+    /// Returns today's daily chapter sweep counts while keeping <c>difficult.chapter_raids</c> in its legacy
+    /// <c>Dictionary&lt;uint, uint&gt;</c> format. On game-day rollover (or first load of a legacy un-dated save),
+    /// prior counts are folded into <c>difficult.chapter_raids.total</c> so cumulative raid progress never regresses.
+    /// </summary>
+    internal static Dictionary<uint, uint> LoadDailyChapterRaids(IAccountStateService accountState, uint uid)
+    {
+        string today = GameDay.Key();
+        string? savedDay = accountState.Get<string>(uid, ChapterRaidDayKey);
+        Dictionary<uint, uint> current = accountState.Get<Dictionary<uint, uint>>(uid, ChapterRaidStateKey) ?? [];
+        if (savedDay == today)
+            return current;
+
+        if (current.Count > 0)
+        {
+            Dictionary<uint, uint> archive = accountState.Get<Dictionary<uint, uint>>(uid, ChapterRaidTotalKey) ?? [];
+            foreach ((uint chapterId, uint count) in current)
+                archive[chapterId] = checked(archive.GetValueOrDefault(chapterId) + count);
+            accountState.Set(uid, ChapterRaidTotalKey, archive);
+            current = [];
+            accountState.Set(uid, ChapterRaidStateKey, current);
+        }
+
+        accountState.Set(uid, ChapterRaidDayKey, today);
+        return current;
+    }
+
+    internal static Dictionary<uint, uint> CumulativeChapterRaids(IAccountStateService accountState, uint uid)
+    {
+        Dictionary<uint, uint> daily = LoadDailyChapterRaids(accountState, uid);
+        Dictionary<uint, uint> archive = accountState.Get<Dictionary<uint, uint>>(uid, ChapterRaidTotalKey) ?? [];
+        Dictionary<uint, uint> total = new(archive);
+        foreach ((uint chapterId, uint count) in daily)
+            total[chapterId] = checked(total.GetValueOrDefault(chapterId) + count);
+        return total;
+    }
 
     public override void HandleDifficultChapterRaid(CS_DifficultChapterRaid request, Connection connection)
     {
@@ -35,7 +74,7 @@ public sealed class DifficultChapterHandler(
         uint uid = connection.Account.Uid;
         lock (DifficultAccountLocks.For(uid))
         {
-            Dictionary<uint, uint> totals = accountState.Get<Dictionary<uint, uint>>(uid, ChapterRaidStateKey) ?? [];
+            Dictionary<uint, uint> totals = LoadDailyChapterRaids(accountState, uid);
             uint previous = totals.GetValueOrDefault(chapter.Id);
             uint limit = chapter.SweepsTimes;
             uint accepted = limit == 0 ? request.Num : Math.Min(request.Num, previous >= limit ? 0 : limit - previous);
@@ -103,6 +142,7 @@ public sealed class DifficultChapterHandler(
                 cooking.GrantCafeDrops(uid, connection.GameClockSeconds(), (uint)staminaCost, updates);
             totals[chapter.Id] = checked(previous + accepted);
             accountState.Set(uid, ChapterRaidStateKey, totals);
+            accountState.Set(uid, ChapterRaidDayKey, GameDay.Key());
 
             if (resourceCost.Count > 0)
                 connection.Send(update!);
@@ -140,7 +180,7 @@ public sealed class DifficultChapterHandler(
             if (!claims.TryGetValue(chapterKey, out HashSet<uint>? claimed))
                 claims[chapterKey] = claimed = [];
 
-            Dictionary<uint, uint> raids = accountState.Get<Dictionary<uint, uint>>(uid, ChapterRaidStateKey) ?? [];
+            Dictionary<uint, uint> raids = CumulativeChapterRaids(accountState, uid);
             uint progress = raids.GetValueOrDefault(chapter.Id);
             DifficultyStoryByChapterData? relation = tableService.GetTable<DifficultyStoryByChapterData>()
                 .FirstOrDefault(row => row.Chapter == chapter.Id);
@@ -211,7 +251,7 @@ public sealed class DifficultChapterHandler(
 
     private uint TotalRaid(uint uid)
     {
-        Dictionary<uint, uint> chapterRaids = accountState.Get<Dictionary<uint, uint>>(uid, ChapterRaidStateKey) ?? [];
+        Dictionary<uint, uint> chapterRaids = CumulativeChapterRaids(accountState, uid);
         Dictionary<uint, uint> storyRaids = accountState.Get<Dictionary<uint, uint>>(uid, "difficult.story_raids") ?? [];
         return chapterRaids.Values.Concat(storyRaids.Values).Aggregate(0u, (sum, value) => checked(sum + value));
     }

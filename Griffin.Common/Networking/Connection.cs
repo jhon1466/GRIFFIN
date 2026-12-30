@@ -87,6 +87,9 @@ namespace Griffin.Common.Networking
 
         private int sentMessageCount;
 
+        /// <summary>Raised when a client TCP connection closes (safe per-subscriber exception isolation).</summary>
+        public static event Action<Connection>? Disconnected;
+
         /// <summary>Set by the dispatcher while a request is handled on this thread: may add messages to what is sent (the reward window).</summary>
         [ThreadStatic] public static Func<Connection, IMessage[], IMessage[]>? OutgoingFilter;
 
@@ -134,6 +137,14 @@ namespace Griffin.Common.Networking
             finally
             {
                 connectionManager.Remove(this);
+                if (Disconnected is { } handlers)
+                {
+                    foreach (Action<Connection> handler in handlers.GetInvocationList().Cast<Action<Connection>>())
+                    {
+                        try { handler(this); }
+                        catch (Exception ex) { logger.LogWarning(ex, "Disconnect hook failed for {Id}", Id); }
+                    }
+                }
                 client.Close();
                 logger.LogInformation("{Id} disconnected", Id);
             }
@@ -292,6 +303,28 @@ namespace Griffin.Common.Networking
             this.SendAutoEncrypted(messages);
         }
 
+        /// <summary>
+        /// Sends unsolicited background pushes (e.g. from <c>DeferredConditions</c>) with <c>sequenceId = 0</c>
+        /// and without incrementing <see cref="SentMessageCount"/> so an in-flight main request is neither hijacked
+        /// nor deprived of its fallback/error reply.
+        /// </summary>
+        public void SendBackgroundPush(params IMessage[] messages)
+        {
+            ArgumentNullException.ThrowIfNull(messages);
+            BasePacket[] basePackets = BuildBasePackets(messages);
+            if (basePackets.Length == 0)
+                return;
+
+            ushort bodyLength = checked((ushort)basePackets.Sum(
+                packet => BasePacketHeader.HeaderLength + packet.Header.IMessageLength));
+            byte encryptionByte = MainMessageHeader.ComputeEncryptionByte(bodyLength);
+            var main = new MainMessage(0, encryptionByte, basePackets);
+            byte[] raw = main.ToRawMessageData();
+            PacketUtils.LogBasePackets("Sending", "Sending", main.Packets, main.SequenceId, main.Header.EncryptionByte, raw, logger);
+            lock (writeLock)
+                PacketFramer.WriteClientSizedChunks(_stream, raw);
+        }
+
         private void Send(params MainMessage[] messages)
         {
             if (_stream is null)
@@ -302,10 +335,11 @@ namespace Griffin.Common.Networking
             foreach (MainMessage message in messages)
             {
                 Interlocked.Increment(ref sentMessageCount);
-                PacketUtils.LogBasePackets("Sending", "Sending", message.Packets, message.SequenceId, message.Header.EncryptionByte, message.ToRawMessageData(), logger);
+                byte[] raw = message.ToRawMessageData();
+                PacketUtils.LogBasePackets("Sending", "Sending", message.Packets, message.SequenceId, message.Header.EncryptionByte, raw, logger);
 
                 lock (writeLock)
-                    PacketFramer.WriteClientSizedChunks(_stream, message.ToRawMessageData());
+                    PacketFramer.WriteClientSizedChunks(_stream, raw);
             }
         }
 
@@ -365,7 +399,8 @@ namespace Griffin.Common.Networking
                 throw new ArgumentException("Raw main message must include the 5-byte main message header.", nameof(rawMainMessage));
             }
 
-            PacketFramer.WriteClientSizedChunks(_stream, rawMainMessage);
+            lock (writeLock)
+                PacketFramer.WriteClientSizedChunks(_stream, rawMainMessage);
         }
 
         public void Close()
@@ -393,7 +428,7 @@ namespace Griffin.Common.Networking
                         );
                     }
 
-                    return BasePacket.FromIMessageBytes(rawMsgId, ProtobufGameWireSerializer.ToByteArray(message));
+                    return BasePacket.FromIMessageBytes(rawMsgId, ProtobufGameWireSerializer.ToByteArray(message), message);
                 })
                 .ToArray();
         }

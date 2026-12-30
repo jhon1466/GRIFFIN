@@ -20,6 +20,7 @@ namespace Griffin.GameServer.Handlers
         ITableService tableService,
         IGachaService gachaService,
         IResourceService resourceService,
+        IItemService itemService,
         IRewardService rewardService,
         IAccountStateService accountState,
         IAchievementService achievements) : GachaHandlerBase
@@ -38,17 +39,53 @@ namespace Griffin.GameServer.Handlers
             uint uid = connection.Account.Uid;
 
             // Cost: what the client sent, otherwise one unit of the banner currency per pull (assumption; the capture of the
-            // official ten-pull carries no cost). A cost item that is not a tracked resource is treated as free.
+            // official ten-pull carries no cost). Split into resource-type currencies (type 1) and bag ticket items (non-type-1).
             Dictionary<uint, int> cost = requestCost.Count > 0
                 ? requestCost.ToDictionary(pair => pair.Key, pair => (int)pair.Value)
                 : new Dictionary<uint, int> { [banner.CostItem] = count };
-            bool tracked = tableService.GetTable<ItemData>().Any(item => cost.ContainsKey(item.Id) && item.Type == ResourceService.ResourceItemType);
+            Dictionary<uint, int> resourceCost = [];
+            Dictionary<uint, int> itemCost = [];
+            List<ItemData> itemTable = tableService.GetTable<ItemData>();
+            foreach ((uint costId, int amount) in cost)
+            {
+                if (costId == 0 || amount <= 0)
+                    continue;
+                ItemData? row = itemTable.FirstOrDefault(item => item.Id == costId);
+                if (row is null)
+                    continue;
+                if (row.Type == ResourceService.ResourceItemType)
+                    resourceCost[costId] = resourceCost.GetValueOrDefault(costId) + amount;
+                else
+                    itemCost[costId] = itemCost.GetValueOrDefault(costId) + amount;
+            }
 
-            SC_ResourceUpdate resourceUpdate = new();
-            if (tracked && !resourceService.TrySpend(uid, cost, out resourceUpdate))
+            MsgId requestMsgId = count == 1 ? MsgId.MsgCsGachaOnetime : MsgId.MsgCsGachaTentimes;
+            if ((resourceCost.Count > 0 && !resourceService.CanAfford(uid, resourceCost))
+                || (itemCost.Count > 0 && !itemService.CanAfford(uid, itemCost)))
             {
                 Log.Warning("Gacha {GachaId}: account {Uid} cannot afford {Cost}; nothing rolled.", gachaId, uid,
                     string.Join(",", cost.Select(pair => $"{pair.Key}x{pair.Value}")));
+                connection.Refuse(requestMsgId, HNINDAOJCKP.ItemNotEnough);
+                return true;
+            }
+
+            SC_ResourceUpdate resourceUpdate = new();
+            if (resourceCost.Count > 0 && !resourceService.TrySpend(uid, resourceCost, out resourceUpdate))
+            {
+                Log.Warning("Gacha {GachaId}: account {Uid} cannot afford resources {Cost}; nothing rolled.", gachaId, uid,
+                    string.Join(",", resourceCost.Select(pair => $"{pair.Key}x{pair.Value}")));
+                connection.Refuse(requestMsgId, HNINDAOJCKP.ItemNotEnough);
+                return true;
+            }
+
+            SC_Items itemUpdate = new();
+            if (itemCost.Count > 0 && !itemService.TrySpend(uid, itemCost, out itemUpdate))
+            {
+                if (resourceCost.Count > 0)
+                    resourceService.Add(uid, resourceCost);
+                Log.Warning("Gacha {GachaId}: account {Uid} cannot afford items {Cost}; nothing rolled.", gachaId, uid,
+                    string.Join(",", itemCost.Select(pair => $"{pair.Key}x{pair.Value}")));
+                connection.Refuse(requestMsgId, HNINDAOJCKP.ItemNotEnough);
                 return true;
             }
 
@@ -96,6 +133,8 @@ namespace Griffin.GameServer.Handlers
             message.Add(acquirement);
             if (resourceUpdate.ResourceEx.Count > 0)
                 message.Add(resourceUpdate);
+            if (itemUpdate.Items.Count > 0)
+                message.Add(itemUpdate);
             message.Add(BuildCumulativeInfo(uid));
             if (achievements.NewlyCompleted(uid, achievementsBefore) is { } unlocked)
                 message.Add(new SC_CommonQuestCountUpdate { Counters = unlocked });

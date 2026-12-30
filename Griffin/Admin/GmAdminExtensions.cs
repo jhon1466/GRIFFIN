@@ -1326,13 +1326,23 @@ public static class GmAdminExtensions
         catch (Exception ex) { loggerFactory.CreateLogger("GmAdmin").LogWarning(ex, "Could not push GM update to connected account {Uid}; persisted change remains available on next refresh.", uid); }
     }
 
+    private static readonly SemaphoreSlim AuditLock = new(1, 1);
+
     private static async Task AuditAsync(WebApplication app, uint? uid, string operation, object details)
     {
         string directory = Path.Combine(AppContext.BaseDirectory, "logs");
         Directory.CreateDirectory(directory);
         string path = Path.Combine(directory, $"gm-audit-{DateTime.UtcNow:yyyy-MM-dd}.jsonl");
         string json = JsonSerializer.Serialize(new { atUtc = DateTime.UtcNow, actor = "loopback-gm", uid, operation, details });
-        await File.AppendAllTextAsync(path, json + Environment.NewLine, Encoding.UTF8);
+        await AuditLock.WaitAsync();
+        try
+        {
+            await File.AppendAllTextAsync(path, json + Environment.NewLine, Encoding.UTF8);
+        }
+        finally
+        {
+            AuditLock.Release();
+        }
         app.Logger.LogInformation("GM operation {Operation} on account {Uid}", operation, uid);
     }
 

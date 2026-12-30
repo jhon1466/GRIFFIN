@@ -55,8 +55,8 @@ namespace Griffin.GameServer.Services
 
         public int GetBalance(uint accountUid, uint itemId)
         {
-            ItemEntity? row = Rows(accountUid).FirstOrDefault(i => i.ItemId == itemId);
-            return row?.Count ?? 0;
+            ItemEntity? row = itemRepository.GetByItemId(accountUid, itemId);
+            return row is { Type: ResourceItemType } ? row.Count : 0;
         }
 
         /// <summary>
@@ -119,13 +119,15 @@ namespace Griffin.GameServer.Services
 
         public bool CanAfford(uint accountUid, IReadOnlyDictionary<uint, int> cost)
         {
-            AccountEntity account = Account(accountUid);
             foreach ((uint itemId, int amount) in cost)
             {
                 if (amount < 0)
                     return false;
+                if (amount == 0)
+                    continue;
 
-                int have = account.Items.FirstOrDefault(i => i.ItemId == itemId && i.Type == ResourceItemType)?.Count ?? 0;
+                ItemEntity? row = itemRepository.GetByItemId(accountUid, itemId);
+                int have = row is { Type: ResourceItemType } ? row.Count : 0;
                 if (have < amount)
                     return false;
             }
@@ -136,21 +138,30 @@ namespace Griffin.GameServer.Services
         public bool TrySpend(uint accountUid, IReadOnlyDictionary<uint, int> cost, out SC_ResourceUpdate update)
         {
             update = new SC_ResourceUpdate();
-            if (!CanAfford(accountUid, cost))
-                return false;
+            var resolved = new List<(uint ItemId, int Amount, ItemEntity Row)>(cost.Count);
 
-            AccountEntity account = Account(accountUid);
             foreach ((uint itemId, int amount) in cost)
             {
+                if (amount < 0)
+                    return false;
                 if (amount == 0)
                     continue;
 
-                ItemEntity row = account.Items.First(i => i.ItemId == itemId && i.Type == ResourceItemType);
+                ItemEntity? row = itemRepository.GetByItemId(accountUid, itemId);
+                if (row is not { Type: ResourceItemType } || row.Count < amount)
+                    return false;
+
+                resolved.Add((itemId, amount, row));
+            }
+
+            foreach ((uint itemId, int amount, ItemEntity row) in resolved)
+            {
                 row.Count -= amount;
                 update.ResourceEx[itemId] = row.Count;
             }
 
-            itemRepository.SaveChanges();
+            if (resolved.Count > 0)
+                itemRepository.SaveChanges();
             // R-103: gold (萨狄斯金, item 2) spent is condition class 2 link 4002, which battle pass and event tasks ask for
             if (services is not null && cost.GetValueOrDefault(2u) is > 0 and int gold)
                 DeferredConditions.Add(services, accountUid, 2, "4002", (uint)gold);
@@ -159,26 +170,36 @@ namespace Griffin.GameServer.Services
 
         public SC_ResourceUpdate Add(uint accountUid, IReadOnlyDictionary<uint, int> gains)
         {
-            AccountEntity account = Account(accountUid);
             SC_ResourceUpdate update = new();
+            AccountEntity? account = null;
+            bool changed = false;
 
             foreach ((uint itemId, int amount) in gains)
             {
                 if (itemId == 0 || amount <= 0)
                     continue;
 
-                ItemEntity? row = account.Items.FirstOrDefault(i => i.ItemId == itemId && i.Type == ResourceItemType);
+                // Look up by ItemId regardless of Type so a pre-existing row with a stale Type is promoted
+                // instead of failing the (AccountUid, ItemId) unique index.
+                ItemEntity? row = itemRepository.GetByItemId(accountUid, itemId);
                 if (row is null)
                 {
-                    row = new ItemEntity { ItemId = itemId, Type = ResourceItemType, Count = 0 };
-                    account.Items.Add(row);
+                    account ??= Account(accountUid);
+                    row = new ItemEntity { Account = account, ItemId = itemId, Type = ResourceItemType, Count = 0 };
+                    itemRepository.Add(row);
+                }
+                else if (row.Type != ResourceItemType)
+                {
+                    row.Type = ResourceItemType;
                 }
 
                 row.Count = (int)Math.Min((long)row.Count + amount, int.MaxValue);
                 update.ResourceEx[itemId] = row.Count;
+                changed = true;
             }
 
-            itemRepository.SaveChanges();
+            if (changed)
+                itemRepository.SaveChanges();
             return update;
         }
 
@@ -187,6 +208,6 @@ namespace Griffin.GameServer.Services
             ?? throw new InvalidOperationException($"Account with uid '{accountUid}' was not found.");
 
         private IEnumerable<ItemEntity> Rows(uint accountUid) =>
-            Account(accountUid).Items.Where(i => i.Type == ResourceItemType);
+            itemRepository.GetItemsByUidAndType(accountUid, ResourceItemType);
     }
 }

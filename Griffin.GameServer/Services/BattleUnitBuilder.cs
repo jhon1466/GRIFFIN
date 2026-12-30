@@ -53,9 +53,6 @@ namespace Griffin.GameServer.Services
 
         private const int GunWeaponColumn = GunPropertyRowsColumn;
 
-        /// <summary>Highest <c>PropertyData</c> column read as a stat (the columns above describe other things).</summary>
-        private const int LastStatColumn = 82;
-
         /// <summary>Attack (<c>pow</c>), column 2 of <c>PropertyData</c>.</summary>
         private const int AttackColumn = 2;
 
@@ -88,6 +85,7 @@ namespace Griffin.GameServer.Services
         /// <summary>A <c>DevelopProperty</c> the client's builder always sets to 1 for characters.</summary>
         private const int AlwaysOneProperty = 77;
 
+        private static int statRowsGen = -1;
         private static Dictionary<uint, Dictionary<int, int>>? statRows;
 
         private static readonly object StatRowsLock = new();
@@ -875,9 +873,14 @@ namespace Griffin.GameServer.Services
         /// </summary>
         private static Dictionary<uint, Dictionary<int, int>> StatRows(ITableService tables)
         {
+            int gen = TableService.Generation;
+            Dictionary<uint, Dictionary<int, int>>? cached = statRows;
+            if (cached is not null && statRowsGen == gen)
+                return cached;
+
             lock (StatRowsLock)
             {
-                if (statRows is not null)
+                if (statRows is not null && statRowsGen == gen)
                     return statRows;
 
                 var rows = new Dictionary<uint, Dictionary<int, int>>();
@@ -899,7 +902,7 @@ namespace Griffin.GameServer.Services
                         long value = input.ReadInt64();
                         if (number == 1)
                             id = (uint)value;
-                        else if (number <= LastStatColumn && value != 0)
+                        else if (ColumnToDevelopProperty.ContainsKey(number) && value != 0)
                             columns[number] = (int)value;
                     }
 
@@ -907,6 +910,7 @@ namespace Griffin.GameServer.Services
                         rows[id] = columns;
                 }
 
+                statRowsGen = gen;
                 return statRows = rows;
             }
         }

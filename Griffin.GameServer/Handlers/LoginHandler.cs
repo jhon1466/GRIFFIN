@@ -26,7 +26,8 @@ namespace Griffin.GameServer.Handlers
         IMonthCardService monthCards,
         IRewardService rewardService,
         IGunService gunService,
-        IGuildWarService guildWar
+        IGuildWarService guildWar,
+        ConnectionManager connections
         ) : LoginHandlerBase
     {
         public override void HandleLogin(CS_Login req, Connection connection)
@@ -50,6 +51,14 @@ namespace Griffin.GameServer.Handlers
             }
 
             connection.Account = account;
+
+            // Evict any stale half-open main connection for the same account so GM pushes and room commits
+            // target the active socket (secondary ChatNode / DarkovRoom sockets have Account == null and stay untouched).
+            foreach (Connection stale in connections.Connections.Where(c => !ReferenceEquals(c, connection) && c.Account?.Uid == account.Uid).ToList())
+            {
+                Log.Information("Closing stale duplicate connection {OldId} for account {Uid} replaced by {NewId}.", stale.Id, account.Uid, connection.Id);
+                try { stale.Close(); } catch { }
+            }
 
             // The progression mode is per account: one with no characters yet is new and starts from zero; one that already played keeps
             // the complete account it had (veteran). Decided once and stored.

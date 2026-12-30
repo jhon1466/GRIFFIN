@@ -746,7 +746,7 @@ namespace Griffin.GameServer.Services
         /// <summary>ASSUMPTION A-124: the coins of a new run are RougeConfigData col 17 (80); no table says it.</summary>
         private static uint StartCoins(RougeConfigData config) => TableFields.U(config, 17);
 
-        private int Balance(uint uid, uint item) => itemService.GetPlayerItems(uid).FirstOrDefault(i => i.ItemId == item)?.Count ?? 0;
+        private int Balance(uint uid, uint item) => itemService.GetBalance(uid, item);
 
         private void AddCoins(uint uid, uint item, int delta, List<Google.Protobuf.IMessage> messages)
         {

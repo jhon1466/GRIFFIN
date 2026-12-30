@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using Google.Protobuf;
 using Griffin.Common.Proto;
 
@@ -29,12 +28,12 @@ public sealed class StaminaService(IAccountStateService accountState, Griffin.Co
     private static bool KeepFull => string.Equals(Environment.GetEnvironmentVariable("GRIFFIN_STAMINA"), "full", StringComparison.OrdinalIgnoreCase);
 
     private const int FullValue = 240;
-    private static readonly ConcurrentDictionary<uint, object> Locks = new();
 
     /// <summary>
-    /// Natural recovery. ASSUMPTION (no official capture): <c>ItemData</c> row 101, column 18 = "300,1,240;" means a cap of 300, +1 point
-    /// every 240 seconds. The balance stores the moment the recovery clock started (<c>RefreshTime</c>), as the client reads it; at the cap the
-    /// clock restarts on the next spend. Without the table service (unit tests) nothing recovers.
+    /// Natural recovery: <c>ItemData</c> row 101, column 18 = "300,1,240;" means +1 point every 300 seconds up to a natural cap of 240
+    /// (verified against ItemData[106] = "7200,1,90;" and client stamina UI). The balance stores the moment the recovery clock started
+    /// (<c>RefreshTime</c>), as the client reads it; at the cap the clock restarts on the next spend. Without the table service (unit tests)
+    /// nothing recovers.
     /// </summary>
     private (int Cap, int Interval)? Recovery()
     {
@@ -43,7 +42,7 @@ public sealed class StaminaService(IAccountStateService accountState, Griffin.Co
 
         Griffin.Common.Table.ItemData? row = tables.GetTable<Griffin.Common.Table.ItemData>().FirstOrDefault(r => r.Id == 101);
         string[] parts = (row is null ? string.Empty : GameServer.Services.TableFields.S(row, 18).TrimEnd(';')).Split(',');
-        return parts.Length >= 3 && int.TryParse(parts[0], out int cap) && int.TryParse(parts[2], out int interval) && cap > 0 && interval > 0
+        return parts.Length >= 3 && int.TryParse(parts[0], out int interval) && int.TryParse(parts[2], out int cap) && cap > 0 && interval > 0
             ? (cap, interval) : null;
     }
 
@@ -68,7 +67,7 @@ public sealed class StaminaService(IAccountStateService accountState, Griffin.Co
 
     public StaminaBalance GetOrSeed(uint accountUid, int startingValue, long refreshTime)
     {
-        lock (Locks.GetOrAdd(accountUid, static _ => new object()))
+        lock (AccountLock.For(accountUid))
         {
             StaminaBalance? balance = accountState.Get<StaminaBalance>(accountUid, StateKey);
             if (balance is not null)
@@ -94,7 +93,7 @@ public sealed class StaminaService(IAccountStateService accountState, Griffin.Co
             return amount == 0;
         }
 
-        lock (Locks.GetOrAdd(accountUid, static _ => new object()))
+        lock (AccountLock.For(accountUid))
         {
             balance = accountState.Get<StaminaBalance>(accountUid, StateKey)
                 ?? new StaminaBalance { Value = Math.Max(0, startingValue), RefreshTime = Math.Max(0, refreshTime) };
@@ -118,10 +117,12 @@ public sealed class StaminaService(IAccountStateService accountState, Griffin.Co
 
     public StaminaBalance AddKeepingClock(uint accountUid, int amount)
     {
-        lock (Locks.GetOrAdd(accountUid, static _ => new object()))
+        lock (AccountLock.For(accountUid))
         {
+            long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             StaminaBalance balance = accountState.Get<StaminaBalance>(accountUid, StateKey)
-                ?? new StaminaBalance { Value = StartingValue, RefreshTime = Griffin.Common.Networking.Connection.GameClockBase };
+                ?? new StaminaBalance { Value = StartingValue, RefreshTime = now };
+            Recover(balance, now);
             balance.Value = (int)Math.Min(int.MaxValue, (long)balance.Value + Math.Max(0, amount));
             accountState.Set(accountUid, StateKey, balance);
             return balance;
@@ -133,7 +134,7 @@ public sealed class StaminaService(IAccountStateService accountState, Griffin.Co
         if (amount <= 0)
             return GetOrSeed(accountUid, startingValue, refreshTime);
 
-        lock (Locks.GetOrAdd(accountUid, static _ => new object()))
+        lock (AccountLock.For(accountUid))
         {
             StaminaBalance balance = accountState.Get<StaminaBalance>(accountUid, StateKey)
                 ?? new StaminaBalance { Value = Math.Max(0, startingValue), RefreshTime = Math.Max(0, refreshTime) };

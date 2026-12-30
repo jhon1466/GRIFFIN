@@ -121,25 +121,32 @@ namespace Griffin.GameServer.Services
 
         public IEnumerable<CommonQuestCounters> Counters(uint uid)
         {
-            BattlepassState state = Sync(uid);
-            List<CommonQuestCounters> all = [];
-            foreach ((uint kind, CommonQuestCounters.Types.Type type, _) in Kinds)
+            lock (AccountLock.For(uid))
             {
-                CommonQuestCounters counters = new() { Type = type };
-                foreach (uint id in TasksOf(state, kind))
+                BattlepassState state = Sync(uid);
+                List<CommonQuestCounters> all = [];
+                foreach ((uint kind, CommonQuestCounters.Types.Type type, _) in Kinds)
                 {
-                    // As the official server: a task is in rewards only once completed (false = to claim, true = claimed). Every task was
-                    // listed, so the client offered 领取 on unfinished ones (2/45) and the refusal read "客户端时间不符" (R-113).
-                    if (state.Done.Contains(id) || Complete(state, id))
-                        counters.Rewards[id] = state.Done.Contains(id);
-                    counters.JGOJBNHMJJH[id] = state.Progress.GetValueOrDefault(id);
+                    CommonQuestCounters counters = new() { Type = type };
+                    foreach (uint id in TasksOf(state, kind))
+                    {
+                        // As the official server: a task is in rewards only once completed (false = to claim, true = claimed). Every task was
+                        // listed, so the client offered 领取 on unfinished ones (2/45) and the refusal read "客户端时间不符" (R-113).
+                        if (state.Done.Contains(id) || Complete(state, id))
+                            counters.Rewards[id] = state.Done.Contains(id);
+                        counters.JGOJBNHMJJH[id] = state.Progress.GetValueOrDefault(id);
+                    }
+                    all.Add(counters);
                 }
-                all.Add(counters);
+                return all;
             }
-            return all;
         }
 
-        public IReadOnlyList<SC_PlayerStatusCounterSync> CounterSyncs(uint uid) => Syncs(Sync(uid), null);
+        public IReadOnlyList<SC_PlayerStatusCounterSync> CounterSyncs(uint uid)
+        {
+            lock (AccountLock.For(uid))
+                return Syncs(Sync(uid), null);
+        }
 
         private static List<SC_PlayerStatusCounterSync> Syncs(BattlepassState state, HashSet<uint>? only)
         {
@@ -158,10 +165,10 @@ namespace Griffin.GameServer.Services
 
         private bool Complete(BattlepassState state, uint id) => TaskRow(id) is { } row && state.Progress.GetValueOrDefault(id) >= Need(row);
 
-        private void Push(uint uid, BattlepassState state, HashSet<uint> changed)
+        private IMessage[] BuildPushMessages(BattlepassState state, HashSet<uint> changed)
         {
             if (connections is null || changed.Count == 0)
-                return;
+                return [];
             List<IMessage> list = [.. Syncs(state, changed)];
             // a task that became complete enters rewards (false) like the official SC_CommonQuestCountUpdate (capture: type 6, 44012 false)
             foreach ((uint kind, CommonQuestCounters.Types.Type type, _) in Kinds)
@@ -172,31 +179,43 @@ namespace Griffin.GameServer.Services
                 if (done.Rewards.Count > 0)
                     list.Add(new SC_CommonQuestCountUpdate { Counters = done });
             }
-            IMessage[] syncs = list.ToArray();
+            return list.ToArray();
+        }
+
+        private void SendPush(uint uid, IMessage[] syncs)
+        {
+            if (connections is null || syncs.Length == 0)
+                return;
             foreach (Connection connection in connections.Connections.Where(c => c.Account?.Uid == uid))
-                connection.SendAutoEncrypted(syncs);
+            {
+                try { connection.SendBackgroundPush(syncs); }
+                catch { }
+            }
         }
 
         public List<uint> ClaimTasks(uint uid, CommonQuestCounters.Types.Type type, IEnumerable<uint> ids, List<IMessage> messages)
         {
-            BattlepassState state = Sync(uid);
-            uint kind = Kinds.First(k => k.Type == type).Kind;
-            List<uint> claimed = [];
-            foreach (uint id in ids.Distinct())
+            lock (AccountLock.For(uid))
             {
-                if (!TasksOf(state, kind).Contains(id) || state.Done.Contains(id) || TaskRow(id) is not { } row
-                    || state.Progress.GetValueOrDefault(id) < Need(row))
-                    continue;
-                foreach ((uint item, uint count) in TableFields.Map(row, 7))
-                    if (count > 0)
-                        rewardService.Grant(uid, item, (int)count, messages);
-                state.Done.Add(id);
-                claimed.Add(id);
-                Log.Information("Battle pass task {Task} of account {Uid} claimed.", id, uid);
+                BattlepassState state = Sync(uid);
+                uint kind = Kinds.First(k => k.Type == type).Kind;
+                List<uint> claimed = [];
+                foreach (uint id in ids.Distinct())
+                {
+                    if (!TasksOf(state, kind).Contains(id) || state.Done.Contains(id) || TaskRow(id) is not { } row
+                        || state.Progress.GetValueOrDefault(id) < Need(row))
+                        continue;
+                    foreach ((uint item, uint count) in TableFields.Map(row, 7))
+                        if (count > 0)
+                            rewardService.Grant(uid, item, (int)count, messages);
+                    state.Done.Add(id);
+                    claimed.Add(id);
+                    Log.Information("Battle pass task {Task} of account {Uid} claimed.", id, uid);
+                }
+                if (claimed.Count > 0)
+                    Save(uid, state);
+                return claimed;
             }
-            if (claimed.Count > 0)
-                Save(uid, state);
-            return claimed;
         }
         public const uint ExpItem = 601;
 
@@ -209,18 +228,28 @@ namespace Griffin.GameServer.Services
         private const int WeeklyCount = 9;
         private const int SeasonTaskCount = 6;
 
+        private static int cachedSeasonGen = -1;
+        private static uint cachedSeasonId;
+
         /// <summary>
         /// The current season (R-101): the newest BpSeasonData row that has tasks and level rewards in the loaded tables, like the official server
-        /// (season 30044 in the capture of 2026-12-19). It was fixed to 30034, so the pass showed an old season's tasks and rewards.
+        /// (season 30044 in the capture of 2026-12-19). Cached per table generation so LINQ predicates never re-scan 3 tables per row.
         /// </summary>
         public uint SeasonId
         {
             get
             {
+                int gen = TableService.Generation;
+                if (Volatile.Read(ref cachedSeasonGen) == gen && cachedSeasonId != 0)
+                    return cachedSeasonId;
+
                 HashSet<uint> withTasks = tableService.GetTable<BpTaskData>().Select(t => TableFields.U(t, 12)).ToHashSet();
                 HashSet<uint> withRewards = tableService.GetTable<BpRewardDescData>().Select(r => TableFields.U(r, 3)).ToHashSet();
-                return tableService.GetTable<BpSeasonData>().Select(s => s.Id).Where(id => withTasks.Contains(id) && withRewards.Contains(id))
+                uint resolved = tableService.GetTable<BpSeasonData>().Select(s => s.Id).Where(id => withTasks.Contains(id) && withRewards.Contains(id))
                     .DefaultIfEmpty(30034u).Max();
+                cachedSeasonId = resolved;
+                Volatile.Write(ref cachedSeasonGen, gen);
+                return resolved;
             }
         }
 
@@ -278,154 +307,179 @@ namespace Griffin.GameServer.Services
             if (conditionClass == 0 || amount == 0)
                 return;
 
-            BattlepassState state = Sync(uid);
-            HashSet<uint> changed = [];
-            foreach (uint id in state.Daily.Concat(state.Weekly).Concat(state.Season))
+            IMessage[] toPush = [];
+            lock (AccountLock.For(uid))
             {
-                if (state.Done.Contains(id) || TaskRow(id) is not { } row
-                    || TableFields.U(row, 5) != conditionClass || (link is not null && TableFields.S(row, 8) != link && TableFields.S(row, 8) != string.Empty))
-                    continue;
+                BattlepassState state = Sync(uid);
+                HashSet<uint> changed = [];
+                foreach (uint id in state.Daily.Concat(state.Weekly).Concat(state.Season))
+                {
+                    if (state.Done.Contains(id) || TaskRow(id) is not { } row
+                        || TableFields.U(row, 5) != conditionClass || (link is not null && TableFields.S(row, 8) != link && TableFields.S(row, 8) != string.Empty))
+                        continue;
 
-                uint before = state.Progress.GetValueOrDefault(id);
-                uint progress = Math.Min(Need(row), before + amount);
-                if (progress == before)
-                    continue;
-                state.Progress[id] = progress;
-                changed.Add(id);
+                    uint before = state.Progress.GetValueOrDefault(id);
+                    uint progress = Math.Min(Need(row), before + amount);
+                    if (progress == before)
+                        continue;
+                    state.Progress[id] = progress;
+                    changed.Add(id);
+                }
+
+                if (changed.Count > 0)
+                {
+                    Save(uid, state);
+                    toPush = BuildPushMessages(state, changed);
+                }
             }
 
-            if (changed.Count > 0)
-            {
-                Save(uid, state);
-                Push(uid, state, changed);
-            }
+            SendPush(uid, toPush);
         }
 
         public Battlepass Build(uint uid)
         {
-            BattlepassState state = Sync(uid);
-            uint exp = Exp(uid), per = PerLevel(), max = MaxLevel();
-            uint reached = Math.Min(max, exp / per);
-            Battlepass pass = new()
+            lock (AccountLock.For(uid))
             {
-                Status = (BattlepassType)Math.Max(1u, state.Status),
-                Exp = exp % per,
-                CurrId = SeasonId,
-                LeftRewardNum = LeftNum(uid, state, reached, max),
-                MaxLevelReward = reached >= max,
-            };
-            // The client takes the level from the number of entries of reward (0 = reached, not claimed) and exp as the experience inside the
-            // level (official capture 2026-12-19: 5 levels and exp 25; +120 at 7 levels reads level 8, exp 20). Only the claimed levels were
-            // sent with the whole experience, so the pass read Lv.0 whatever was gained (R-113).
-            for (uint level = 1; level <= reached; level++)
-                pass.Reward[level] = state.Claimed.GetValueOrDefault(level);
-            foreach ((uint level, uint mask) in state.Claimed)
-                pass.Reward[level] = mask;
-            pass.DailyTask.AddRange(state.Daily);
-            pass.WeeklyTask.AddRange(state.Weekly);
-            pass.OPJONAGNMKE.AddRange(state.Season);
-            return pass;
+                BattlepassState state = Sync(uid);
+                uint exp = Exp(uid), per = PerLevel(), max = MaxLevel();
+                uint reached = Math.Min(max, exp / per);
+                Battlepass pass = new()
+                {
+                    Status = (BattlepassType)Math.Max(1u, state.Status),
+                    Exp = exp % per,
+                    CurrId = SeasonId,
+                    LeftRewardNum = LeftNum(uid, state, reached, max),
+                    MaxLevelReward = reached >= max,
+                };
+                // The client takes the level from the number of entries of reward (0 = reached, not claimed) and exp as the experience inside the
+                // level (official capture 2026-12-19: 5 levels and exp 25; +120 at 7 levels reads level 8, exp 20). Only the claimed levels were
+                // sent with the whole experience, so the pass read Lv.0 whatever was gained (R-113).
+                for (uint level = 1; level <= reached; level++)
+                    pass.Reward[level] = state.Claimed.GetValueOrDefault(level);
+                foreach ((uint level, uint mask) in state.Claimed)
+                    pass.Reward[level] = mask;
+                pass.DailyTask.AddRange(state.Daily);
+                pass.WeeklyTask.AddRange(state.Weekly);
+                pass.OPJONAGNMKE.AddRange(state.Season);
+                return pass;
+            }
         }
 
         public bool Claim(uint uid, uint level, BattlepassType type, List<IMessage> messages, out uint claimedLevel,
             IReadOnlyDictionary<uint, IReadOnlyList<uint>>? baseChoices = null, IReadOnlyDictionary<uint, IReadOnlyList<uint>>? advancedChoices = null)
         {
-            claimedLevel = 0;
-            BattlepassState state = Load(uid);
-            uint reached = Level(uid);
-            bool advanced = state.Status >= (uint)BattlepassType.AdvanceOne;
-            bool any = false;
-
-            foreach (IMessage row in tableService.GetTable<BpRewardDescData>().Where(r => TableFields.U(r, 3) == SeasonId).OrderBy(r => TableFields.U(r, 2)))
+            lock (AccountLock.For(uid))
             {
-                uint rowLevel = TableFields.U(row, 2);
-                if (rowLevel > reached || (level != 0 && rowLevel != level))
-                    continue;
+                claimedLevel = 0;
+                BattlepassState state = Load(uid);
+                uint reached = Level(uid);
+                bool advanced = state.Status >= (uint)BattlepassType.AdvanceOne;
+                bool any = false;
+                uint seasonId = SeasonId;
 
-                state.Claimed.TryGetValue(rowLevel, out uint mask);
-                uint before = mask;
-                if ((mask & 1) == 0 && type != BattlepassType.AdvanceOne && type != BattlepassType.AdvanceTwo)
+                foreach (IMessage row in tableService.GetTable<BpRewardDescData>().Where(r => TableFields.U(r, 3) == seasonId).OrderBy(r => TableFields.U(r, 2)))
                 {
-                    Grant(uid, TableFields.Map(row, 5), messages, baseChoices?.GetValueOrDefault(rowLevel));
-                    mask |= 1;
+                    uint rowLevel = TableFields.U(row, 2);
+                    if (rowLevel > reached || (level != 0 && rowLevel != level))
+                        continue;
+
+                    state.Claimed.TryGetValue(rowLevel, out uint mask);
+                    uint before = mask;
+                    if ((mask & 1) == 0 && type != BattlepassType.AdvanceOne && type != BattlepassType.AdvanceTwo)
+                    {
+                        Grant(uid, TableFields.Map(row, 5), messages, baseChoices?.GetValueOrDefault(rowLevel));
+                        mask |= 1;
+                    }
+
+                    if ((mask & 2) == 0 && advanced && type != BattlepassType.Base)
+                    {
+                        Grant(uid, TableFields.Map(row, 6), messages, advancedChoices?.GetValueOrDefault(rowLevel));
+                        mask |= 2;
+                    }
+
+                    if (mask != before)
+                    {
+                        state.Claimed[rowLevel] = mask;
+                        claimedLevel = rowLevel;
+                        any = true;
+                    }
                 }
 
-                if ((mask & 2) == 0 && advanced && type != BattlepassType.Base)
-                {
-                    Grant(uid, TableFields.Map(row, 6), messages, advancedChoices?.GetValueOrDefault(rowLevel));
-                    mask |= 2;
-                }
-
-                if (mask != before)
-                {
-                    state.Claimed[rowLevel] = mask;
-                    claimedLevel = rowLevel;
-                    any = true;
-                }
+                if (any)
+                    Save(uid, state);
+                return any;
             }
-
-            if (any)
-                Save(uid, state);
-            return any;
         }
 
         public int ClaimExtra(uint uid, List<IMessage> messages)
         {
-            BattlepassState state = Load(uid);
-            uint available = ExtraEarned(uid);
-            uint pending = available > state.ExtraClaimed ? available - state.ExtraClaimed : 0;
-            if (pending == 0)
-                return 0;
+            lock (AccountLock.For(uid))
+            {
+                BattlepassState state = Load(uid);
+                uint available = ExtraEarned(uid);
+                uint pending = available > state.ExtraClaimed ? available - state.ExtraClaimed : 0;
+                if (pending == 0)
+                    return 0;
 
-            IMessage? season = Season();
-            IReadOnlyList<(uint Key, uint Value)> reward = season is null ? [] : TableFields.Map(season, state.Status >= (uint)BattlepassType.AdvanceOne ? 10 : 9);
-            foreach ((uint item, uint count) in reward)
-                rewardService.Grant(uid, item, (int)(count * pending), messages);
+                IMessage? season = Season();
+                IReadOnlyList<(uint Key, uint Value)> reward = season is null ? [] : TableFields.Map(season, state.Status >= (uint)BattlepassType.AdvanceOne ? 10 : 9);
+                foreach ((uint item, uint count) in reward)
+                    rewardService.Grant(uid, item, (int)(count * pending), messages);
 
-            state.ExtraClaimed += pending;
-            Save(uid, state);
-            return (int)pending;
+                state.ExtraClaimed += pending;
+                Save(uid, state);
+                return (int)pending;
+            }
         }
 
         public IReadOnlyList<uint> Tasks(uint uid, GameBpTaskType type)
         {
-            BattlepassState state = Load(uid);
-            return type switch
+            lock (AccountLock.For(uid))
             {
-                GameBpTaskType.Daily => state.Daily,
-                GameBpTaskType.Weekly => state.Weekly,
-                _ => [],
-            };
+                BattlepassState state = Load(uid);
+                return type switch
+                {
+                    GameBpTaskType.Daily => state.Daily.ToList(),
+                    GameBpTaskType.Weekly => state.Weekly.ToList(),
+                    _ => [],
+                };
+            }
         }
 
         public bool Refresh(uint uid, GameBpTaskType type, uint index, out uint newTask, out uint refreshCount)
         {
-            newTask = 0;
-            refreshCount = 0;
-            BattlepassState state = Load(uid);
-            List<uint> list = type == GameBpTaskType.Daily ? state.Daily : type == GameBpTaskType.Weekly ? state.Weekly : [];
-            if (index >= list.Count)
-                return false;
+            lock (AccountLock.For(uid))
+            {
+                newTask = 0;
+                refreshCount = 0;
+                BattlepassState state = Load(uid);
+                List<uint> list = type == GameBpTaskType.Daily ? state.Daily : type == GameBpTaskType.Weekly ? state.Weekly : [];
+                if (index >= list.Count)
+                    return false;
 
-            uint kind = type == GameBpTaskType.Daily ? 1u : 2u;
-            uint[] candidates = TaskIds(kind).Where(id => !list.Contains(id)).ToArray();
-            if (candidates.Length == 0)
-                return false;
+                uint kind = type == GameBpTaskType.Daily ? 1u : 2u;
+                uint[] candidates = TaskIds(kind).Where(id => !list.Contains(id)).ToArray();
+                if (candidates.Length == 0)
+                    return false;
 
-            newTask = candidates[Random.Shared.Next(candidates.Length)];
-            list[(int)index] = newTask;
-            refreshCount = type == GameBpTaskType.Daily ? ++state.DailyRefreshes : ++state.WeeklyRefreshes;
-            Save(uid, state);
-            return true;
+                newTask = candidates[Random.Shared.Next(candidates.Length)];
+                list[(int)index] = newTask;
+                refreshCount = type == GameBpTaskType.Daily ? ++state.DailyRefreshes : ++state.WeeklyRefreshes;
+                Save(uid, state);
+                return true;
+            }
         }
 
         public void Activate(uint uid, bool advanced)
         {
-            BattlepassState state = Load(uid);
-            state.Started = true;
-            if (advanced && state.Status < (uint)BattlepassType.AdvanceOne)
-                state.Status = (uint)BattlepassType.AdvanceOne;
-            Save(uid, state);
+            lock (AccountLock.For(uid))
+            {
+                BattlepassState state = Load(uid);
+                state.Started = true;
+                if (advanced && state.Status < (uint)BattlepassType.AdvanceOne)
+                    state.Status = (uint)BattlepassType.AdvanceOne;
+                Save(uid, state);
+            }
         }
 
         /// <summary>
@@ -438,14 +492,17 @@ namespace Griffin.GameServer.Services
             BattlepassType tier = item switch { PassItem68 or RestartPassItem68 => BattlepassType.AdvanceOne, PassItem128 => BattlepassType.AdvanceTwo, _ => BattlepassType.None };
             if (tier == BattlepassType.None)
                 return;
-            BattlepassState state = Load(uid);
-            state.Started = true;
-            if (state.Status < (uint)tier)
-                state.Status = (uint)tier;
-            Save(uid, state);
-            uint reached = Level(uid), max = MaxLevel();
-            messages.Add(new SC_BattlepassStatusChange { Status = (BattlepassType)state.Status, LeftRewardNum = LeftNum(uid, state, reached, max) });
-            Log.Information("Battle pass of account {Uid} is now {Tier} (item {Item}).", uid, (BattlepassType)state.Status, item);
+            lock (AccountLock.For(uid))
+            {
+                BattlepassState state = Load(uid);
+                state.Started = true;
+                if (state.Status < (uint)tier)
+                    state.Status = (uint)tier;
+                Save(uid, state);
+                uint reached = Level(uid), max = MaxLevel();
+                messages.Add(new SC_BattlepassStatusChange { Status = (BattlepassType)state.Status, LeftRewardNum = LeftNum(uid, state, reached, max) });
+                Log.Information("Battle pass of account {Uid} is now {Tier} (item {Item}).", uid, (BattlepassType)state.Status, item);
+            }
         }
 
         public uint CurrentLevel(uint uid) => Level(uid);
@@ -497,9 +554,8 @@ namespace Griffin.GameServer.Services
         // as items and the level did not move (R-115).
         private uint RawExp(uint uid)
         {
-            var items = itemService.GetPlayerItems(uid);
-            long exp = Math.Max(0, items.FirstOrDefault(i => i.ItemId == ExpItem)?.Count ?? 0)
-                + (long)Math.Max(0, items.FirstOrDefault(i => i.ItemId == LevelItem)?.Count ?? 0) * PerLevel();
+            long exp = Math.Max(0, itemService.GetBalance(uid, ExpItem))
+                + (long)Math.Max(0, itemService.GetBalance(uid, LevelItem)) * PerLevel();
             return (uint)Math.Min(uint.MaxValue, exp);
         }
 

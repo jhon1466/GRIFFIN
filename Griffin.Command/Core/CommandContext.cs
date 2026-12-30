@@ -13,9 +13,7 @@ public sealed class CommandContext
 
     public void Reply(string message)
     {
-        if (Source == CommandSource.Client && ClientReplyCallback is not null)
-            ClientReplyCallback(message);
-
+        ClientReplyCallback?.Invoke(message);
         Logger.LogInformation("[Cmd] {Message}", message);
     }
 }

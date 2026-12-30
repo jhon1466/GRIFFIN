@@ -28,10 +28,10 @@ namespace Griffin.GameServer.Services
         public static readonly HashSet<string> Names =
         [
             "ActivityAmoTescoUpdateHistoryText", "ActivityCheckInMessageOver", "AdjutantSet", "AfkAssistantSetInfo", "AfkAssistantSetSeq",
-            "AssistantSet", "BackAdjutantSet", "GachaSelectUp", "BattleHeartBeat", "ChangeLanguage", "ChatDeleteMessage",
+            "AssistantSet", "BackAdjutantSet", "GachaSelectUp", "ChangeLanguage", "ChatDeleteMessage",
             "ControlRoomSetWeaponExhibition", "CustomFormationModify", "CustomFormationModifyName", "FormationAiPresetModify",
             "FriendSetMark", "GunBattleAiPresetUpdate", "GunRemouldingPluginDelLockPlan", "GunRemouldingPluginLockPlan",
-            "GunRemouldingPluginSetLockPlan", "GunWeaponModRedDotClear", "HeartBeat", "LobbyApplySchemeV3",
+            "GunRemouldingPluginSetLockPlan", "GunWeaponModRedDotClear", "LobbyApplySchemeV3",
             "LobbyBedRoomRebuildTaskRedPoint", "LobbyBirthdayCarePlayedNtf", "LobbyCharacterFavouriteGun",
             "LobbyChoosePhoto", "LobbyFinishEvent", "LobbyDishIndexFavorite", "NpcChangeCostume", "LobbyOldSchemeTransformShareCode", "LobbySaveEvent", "LobbySaveSchemeV3", "LobbySaveShareCode",
             "LobbySchemeModifyName", "LobbySetCustomizeRoom", "LobbySetGunFavourite", "LobbySetSchemeV2",
@@ -92,9 +92,12 @@ namespace Griffin.GameServer.Services
                 return;
 
             uint uid = connection.Account.Uid;
-            Dictionary<string, string> prefs = accountState.Get<Dictionary<string, string>>(uid, StateKey) ?? [];
-            prefs[request] = Convert.ToBase64String(packet.Message.ToByteArray());
-            accountState.Set(uid, StateKey, prefs);
+            lock (AccountLock.For(uid))
+            {
+                Dictionary<string, string> prefs = accountState.Get<Dictionary<string, string>>(uid, StateKey) ?? [];
+                prefs[request] = Convert.ToBase64String(packet.Message.ToByteArray());
+                accountState.Set(uid, StateKey, prefs);
+            }
         }
 
         /// <summary>Copies every field of <paramref name="from"/> into the same-named, same-typed field of <paramref name="to"/>.</summary>

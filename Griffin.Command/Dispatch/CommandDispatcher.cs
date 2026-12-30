@@ -25,8 +25,7 @@ public sealed class CommandDispatcher(
             var msg = $"Comando desconocido: {name}. Escribe 'help' para ver los comandos disponibles.";
             logger.LogWarning("{Message}", msg);
 
-            if (source == CommandSource.Client && clientReplyCallback is not null)
-                clientReplyCallback(msg);
+            clientReplyCallback?.Invoke(msg);
 
             return;
         }
@@ -36,8 +35,7 @@ public sealed class CommandDispatcher(
             var msg = $"El comando '{name}' no está disponible desde {source}.";
             logger.LogWarning("{Message}", msg);
 
-            if (source == CommandSource.Client && clientReplyCallback is not null)
-                clientReplyCallback(msg);
+            clientReplyCallback?.Invoke(msg);
 
             return;
         }
@@ -86,8 +84,15 @@ public sealed class CommandDispatcher(
                 var converter = TypeDescriptor.GetConverter(argReg.Property.PropertyType);
                 if (converter.CanConvertFrom(typeof(string)))
                 {
-                    var converted = converter.ConvertFromInvariantString(rawValue);
-                    argReg.Property.SetValue(command, converted);
+                    try
+                    {
+                        var converted = converter.ConvertFromInvariantString(rawValue);
+                        argReg.Property.SetValue(command, converted);
+                    }
+                    catch (Exception ex)
+                    {
+                        return $"Invalid value '{rawValue}' for argument '{argReg.Name}': {ex.Message}";
+                    }
                 }
                 else
                 {

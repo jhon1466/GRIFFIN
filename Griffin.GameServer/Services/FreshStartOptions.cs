@@ -29,6 +29,9 @@ public static class FreshStartOptions
     /// <summary>Records the mode of an account (read from its state at login).</summary>
     public static void Remember(uint uid, bool fresh) => FreshAccounts[uid] = fresh;
 
+    /// <summary>Returns whether a specific account is in fresh-start mode (safe across cross-account lookups).</summary>
+    public static bool IsFresh(uint uid) => FreshAccounts.TryGetValue(uid, out bool fresh) && fresh;
+
     /// <summary>Runs the rest of the request as <paramref name="uid"/> (null = no account yet).</summary>
     public static IDisposable Enter(uint? uid)
     {

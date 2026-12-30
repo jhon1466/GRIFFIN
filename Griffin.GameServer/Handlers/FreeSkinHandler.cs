@@ -78,7 +78,7 @@ namespace Griffin.GameServer.Handlers
                 }
 
                 uint progressItem = TableFields.U(main, 2);
-                long progress = itemService.GetPlayerItems(uid).Where(i => i.ItemId == progressItem).Sum(i => (long)i.Count);
+                long progress = Math.Max(0, itemService.GetBalance(uid, progressItem));
                 if (progress < TableFields.U(reward, 4))
                 {
                     connection.Refuse(MsgId.MsgCsFreeSkinGetReward, HNINDAOJCKP.FreeSkinScoreNotEnough);

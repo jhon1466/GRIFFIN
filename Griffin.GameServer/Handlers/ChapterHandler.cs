@@ -13,7 +13,6 @@ namespace Griffin.GameServer.Handlers
         IRewardService rewardService) : ChapterHandlerBase
     {
         private const string ClaimedStateKey = "chapter.rewards.claimed";
-        private static readonly System.Collections.Concurrent.ConcurrentDictionary<uint, object> AccountLocks = new();
 
         public override void HandleChapters(CS_Chapters request, Connection connection)
         {
@@ -63,7 +62,7 @@ namespace Griffin.GameServer.Handlers
             }
 
             uint uid = connection.Account.Uid;
-            lock (AccountLocks.GetOrAdd(uid, static _ => new object()))
+            lock (AccountLock.For(uid))
             {
                 Dictionary<string, HashSet<uint>> claimed = accountState.Get<Dictionary<string, HashSet<uint>>>(uid, ClaimedStateKey) ?? [];
                 string chapterKey = chapter.Id.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -71,21 +70,14 @@ namespace Griffin.GameServer.Handlers
                     claimed[chapterKey] = chapterClaims = [];
 
                 Dictionary<string, StageRecord> records = accountState.Get<Dictionary<string, StageRecord>>(uid, "stage.records") ?? [];
-                // Records saved before the bitmask fix hold a count: rebuild the masks from the objectives actually reported.
                 var metChallenges = accountState.Get<Dictionary<string, HashSet<uint>>>(uid, "stage.challenge_ids") ?? [];
-                Dictionary<uint, StageData> stagesById = tableService.GetTable<StageData>().ToDictionary(s => s.Id);
-                foreach ((string key, StageRecord saved) in records.ToArray())
-                {
-                    if (uint.TryParse(key, out uint savedStage) && stagesById.TryGetValue(savedStage, out StageData? savedData))
-                    {
-                        saved.CompleteChallenges = StageResultHandler.ChallengeMask(savedData, metChallenges.GetValueOrDefault(key) ?? []);
-                    }
-                }
                 uint progress = CalculateProgress(
                     chapter,
                     tableService.GetTable<StoryByChapterData>(),
                     tableService.GetTable<StageData>(),
-                    records);
+                    records,
+                    tableService.GetTable<StoryData>(),
+                    metChallenges);
 
                 List<ChapterRewardClass> granted = [];
                 // The client treats RewardId in SC_ChapterTakeReward as authoritative claimed state.
@@ -166,7 +158,9 @@ namespace Griffin.GameServer.Handlers
             ChapterData chapter,
             IEnumerable<StoryByChapterData> storyRelations,
             IEnumerable<StageData> stages,
-            IReadOnlyDictionary<string, StageRecord> savedRecords)
+            IReadOnlyDictionary<string, StageRecord> savedRecords,
+            IEnumerable<StoryData>? stories = null,
+            IReadOnlyDictionary<string, HashSet<uint>>? metChallenges = null)
         {
             HashSet<uint> storyIds = storyRelations
                 .Where(relation => relation.Chapter == chapter.Id)
@@ -179,16 +173,41 @@ namespace Griffin.GameServer.Handlers
                 uint listedUnder = TableFields.U(chapter, 7);
                 storyIds = storyRelations.Where(relation => relation.Chapter == listedUnder).SelectMany(relation => relation.Id).ToHashSet();
             }
+
+            // StoryByChapterData lists StoryData ids (e.g. hard chapter 91001 -> stories 161..165 -> stages 10161..10165),
+            // whereas StageData.Chapter holds the parent story group (101 for both normal ch1 and hard ch91001).
+            // Resolve StoryData col 4 (live stage_id) so hard chapters (91001..91008), normal Ch 4/5, and event chapters match their exact stages.
+            HashSet<uint> stageIdsFromStories = [];
+            if (stories is not null && storyIds.Count > 0)
+            {
+                foreach (StoryData story in stories)
+                {
+                    if (!storyIds.Contains(TableFields.U(story, 1)))
+                        continue;
+                    uint stageId = TableFields.U(story, 4);
+                    if (stageId != 0)
+                        stageIdsFromStories.Add(stageId);
+                }
+            }
+
+            IEnumerable<StageData> chapterStages = stageIdsFromStories.Count > 0
+                ? stages.Where(stage => stageIdsFromStories.Contains(stage.Id))
+                : stages.Where(stage => storyIds.Contains(stage.Chapter) || storyIds.Contains(stage.Id));
+
             Dictionary<uint, uint> seededChallenges = StageHandler.ActiveClearedStages
                 .ToDictionary(entry => entry.StageId, entry => entry.Challenges);
 
             uint progress = 0;
-            foreach (StageData stage in stages.Where(stage => storyIds.Contains(stage.Chapter) || storyIds.Contains(stage.Id)))
+            foreach (StageData stage in chapterStages)
             {
                 uint mask;
                 string stageKey = stage.Id.ToString(System.Globalization.CultureInfo.InvariantCulture);
                 if (savedRecords.TryGetValue(stageKey, out StageRecord? saved))
-                    mask = saved.CompleteChallenges;
+                {
+                    mask = metChallenges is not null && metChallenges.TryGetValue(stageKey, out HashSet<uint>? met) && met.Count > 0
+                        ? StageResultHandler.ChallengeMask(stage, met)
+                        : saved.CompleteChallenges;
+                }
                 else if (seededChallenges.TryGetValue(stage.Id, out uint seeded))
                     mask = seeded;
                 else

@@ -80,8 +80,7 @@ namespace Griffin.GameServer.Handlers
                 weaponMods.Save();
                 messages.Add(new SC_WeaponModAdvanceEnhance { Mod = ModPolarity.ToProto(tableService, accountState, uid, mod) });
                 messages.Add(new SC_GunWeaponModLvUp { Id = mod.Id, Level = Math.Max(1, mod.Level), Exp = mod.Field6 });
-                messages.AddRange(GunWeaponHandler.RefreshBatch(tableService, accountState, inventoryService, weaponMods, uid));
-                connection.SendAutoEncrypted(messages.ToArray());
+                GunWeaponHandler.SendWithRefreshBatch(connection, messages, tableService, accountState, inventoryService, weaponMods, uid);
             }
         }
 
@@ -127,8 +126,7 @@ namespace Griffin.GameServer.Handlers
                     new SC_GunWeaponModLvUp { Id = mod.Id, Level = Math.Max(1, mod.Level), Exp = mod.Field6 },
                     new SC_WeaponModPolarityRollBack(),
                 ];
-                rollBack.AddRange(GunWeaponHandler.RefreshBatch(tableService, accountState, inventoryService, weaponMods, uid));
-                connection.SendAutoEncrypted<IMessage>(rollBack.ToArray());
+                GunWeaponHandler.SendWithRefreshBatch(connection, rollBack, tableService, accountState, inventoryService, weaponMods, uid);
             }
         }
 

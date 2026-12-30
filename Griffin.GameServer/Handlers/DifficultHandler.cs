@@ -29,14 +29,22 @@ namespace Griffin.GameServer.Handlers
             DifficultStoryClues.Backfill(tableService, accountState, rewardService, uid, clues);
             if (clues.Count > 0)
                 connection.SendAutoEncrypted(clues.ToArray());
-            Dictionary<uint, DifficultStoryState> stories = accountState.Get<Dictionary<uint, DifficultStoryState>>(uid, "difficult.stories") ?? [];
-            Dictionary<uint, uint> chapterRaids = accountState.Get<Dictionary<uint, uint>>(uid, "difficult.chapter_raids") ?? [];
-            Dictionary<uint, uint> storyRaids = accountState.Get<Dictionary<uint, uint>>(uid, "difficult.story_raids") ?? [];
-            Dictionary<string, HashSet<uint>> chapterClaims =
-                accountState.Get<Dictionary<string, HashSet<uint>>>(uid, DifficultChapterHandler.ClaimedStateKey) ?? [];
+            Dictionary<uint, DifficultStoryState> stories;
+            Dictionary<uint, uint> chapterRaids;
+            Dictionary<uint, uint> cumulativeChapterRaids;
+            Dictionary<uint, uint> storyRaids;
+            Dictionary<string, HashSet<uint>> chapterClaims;
+            lock (DifficultAccountLocks.For(uid))
+            {
+                stories = accountState.Get<Dictionary<uint, DifficultStoryState>>(uid, "difficult.stories") ?? [];
+                chapterRaids = DifficultChapterHandler.LoadDailyChapterRaids(accountState, uid);
+                cumulativeChapterRaids = DifficultChapterHandler.CumulativeChapterRaids(accountState, uid);
+                storyRaids = accountState.Get<Dictionary<uint, uint>>(uid, "difficult.story_raids") ?? [];
+                chapterClaims = accountState.Get<Dictionary<string, HashSet<uint>>>(uid, DifficultChapterHandler.ClaimedStateKey) ?? [];
+            }
             connection.Send(new SC_DifficultInfo
             {
-                Difficult = BuildState(stories, chapterRaids, storyRaids, chapterClaims),
+                Difficult = BuildState(stories, chapterRaids, storyRaids, chapterClaims, cumulativeChapterRaids),
             });
         }
 
@@ -99,7 +107,8 @@ namespace Griffin.GameServer.Handlers
             Dictionary<uint, DifficultStoryState> stories,
             Dictionary<uint, uint> chapterRaids,
             Dictionary<uint, uint> storyRaids,
-            Dictionary<string, HashSet<uint>>? chapterClaims = null)
+            Dictionary<string, HashSet<uint>>? chapterClaims = null,
+            Dictionary<uint, uint>? cumulativeChapterRaids = null)
         {
             var state = new SimCombatDifficult();
             var storyRows = DifficultyStories().ToDictionary(row => TableFields.U(row, 1));
@@ -133,7 +142,7 @@ namespace Griffin.GameServer.Handlers
                     state.HCHEDDOPGLL[chapterId] = chapterCount;
             }
 
-            state.TotalRaid = chapterRaids.Values.Concat(storyRaids.Values)
+            state.TotalRaid = (cumulativeChapterRaids ?? chapterRaids).Values.Concat(storyRaids.Values)
                 .Aggregate(0u, (sum, count) => checked(sum + count));
             return state;
         }

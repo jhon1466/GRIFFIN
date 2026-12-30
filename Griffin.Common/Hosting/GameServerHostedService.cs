@@ -58,11 +58,23 @@ namespace Griffin.Common.Hosting
         {
             var connectionLogger = loggerFactory.CreateLogger<Connection>();
 
-            try
+            while (!_stopping)
             {
-                while (!_stopping)
+                TcpClient? client = null;
+                try
                 {
-                    TcpClient client = _listener!.AcceptTcpClient();
+                    client = _listener!.AcceptTcpClient();
+                    try
+                    {
+                        client.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, true);
+                        client.Client.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveTime, 30);
+                        client.Client.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveInterval, 10);
+                        client.Client.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveRetryCount, 3);
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogDebug(ex, "Could not configure TCP KeepAlive options on accepted client");
+                    }
 
                     var connection = new Connection(
                         client, dispatcher, connections, connectionLogger);
@@ -70,10 +82,19 @@ namespace Griffin.Common.Hosting
                     var thread = new Thread(connection.Run) { IsBackground = true };
                     thread.Start();
                 }
-            }
-            catch (SocketException) when (_stopping)
-            {
-                // listener stopped during shutdown
+                catch (SocketException) when (_stopping)
+                {
+                    break;
+                }
+                catch (ObjectDisposedException) when (_stopping)
+                {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Transient error accepting TCP client; continuing accept loop");
+                    try { client?.Close(); } catch { }
+                }
             }
         }
 

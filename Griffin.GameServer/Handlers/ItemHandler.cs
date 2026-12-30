@@ -10,7 +10,7 @@ namespace Griffin.GameServer.Handlers
 {
     public sealed class ItemHandler(IInventoryService inventoryService, IItemUseService itemUse, IEventTicketService eventTickets, ILoveBackfillService loveBackfill) : ItemHandlerBase
     {
-        private const int ItemsPerResponse = 7000;
+        private const int MaxFrameBytes = 48_000;
 
         public override void HandleItems(CS_Items request, Connection connection)
         {
@@ -32,18 +32,22 @@ namespace Griffin.GameServer.Handlers
                 return;
             }
 
-            int offset = 0;
-            while (offset < items.Length)
+            SC_Items response = new();
+            int approxBytes = 0;
+            foreach (ItemEntity item in items)
             {
-                SC_Items response = new SC_Items();
-                int end = Math.Min(offset + ItemsPerResponse, items.Length);
-
-                for (int i = offset; i < end; i++)
-                    response.Items[items[i].ItemId] = items[i].Count;
-
-                connection.SendAutoEncrypted(response);
-                offset += ItemsPerResponse;
+                response.Items[item.ItemId] = item.Count;
+                approxBytes += 16;
+                if (approxBytes >= MaxFrameBytes && response.CalculateSize() >= MaxFrameBytes)
+                {
+                    connection.SendAutoEncrypted(response);
+                    response = new SC_Items();
+                    approxBytes = 0;
+                }
             }
+
+            if (response.Items.Count > 0)
+                connection.SendAutoEncrypted(response);
         }
 
         public override void HandleItemDismantle(CS_ItemDismantle request, Connection connection)

@@ -18,6 +18,8 @@ namespace Griffin.GameServer.Services
     {
         internal static ITableService? Tables { get; set; }
 
+        private static readonly object Gate = new();
+        private static int cacheGen = -1;
         private static Dictionary<ulong, uint>? index;
 
         private static Dictionary<uint, uint>? treeOfGun;
@@ -26,23 +28,43 @@ namespace Griffin.GameServer.Services
 
         private static void Build()
         {
-            if (treeOfGun is not null || Tables is null)
+            if (Tables is null)
+                return;
+            int gen = TableService.Generation;
+            if (treeOfGun is not null && cacheGen == gen)
                 return;
 
-            // SquadTalentGunData: column 8 = the tree of the character, column 13 = the public key item it gives once the tree is complete
-            treeOfGun = Tables.GetTable<SquadTalentGunData>().ToDictionary(g => TableFields.U(g, 1), g => TableFields.U(g, 8));
-            pointsOfTree = [];
-            foreach (SquadTalentTreeData row in Tables.GetTable<SquadTalentTreeData>())
+            lock (Gate)
             {
-                uint tree = TableFields.U(row, 2);
-                if (!pointsOfTree.TryGetValue(tree, out List<ulong>? list))
-                    pointsOfTree[tree] = list = [];
-                list.AddRange(TableFields.U64List(row, 8));
-            }
+                if (treeOfGun is not null && cacheGen == gen)
+                    return;
 
-            pointType = [];
-            foreach (SquadTalentGroupData point in Tables.GetTable<SquadTalentGroupData>())
-                pointType[TableFields.U64(point, 1)] = TableFields.U(point, 6);
+                // SquadTalentGunData: column 8 = the tree of the character, column 13 = the public key item it gives once the tree is complete
+                var nextTreeOfGun = Tables.GetTable<SquadTalentGunData>().ToDictionary(g => TableFields.U(g, 1), g => TableFields.U(g, 8));
+                var nextPointsOfTree = new Dictionary<uint, List<ulong>>();
+                foreach (SquadTalentTreeData row in Tables.GetTable<SquadTalentTreeData>())
+                {
+                    uint tree = TableFields.U(row, 2);
+                    if (!nextPointsOfTree.TryGetValue(tree, out List<ulong>? list))
+                        nextPointsOfTree[tree] = list = [];
+                    list.AddRange(TableFields.U64List(row, 8));
+                }
+
+                var nextPointType = new Dictionary<ulong, uint>();
+                var nextIndex = new Dictionary<ulong, uint>();
+                foreach (SquadTalentGroupData point in Tables.GetTable<SquadTalentGroupData>())
+                {
+                    ulong id = TableFields.U64(point, 1);
+                    nextPointType[id] = TableFields.U(point, 6);
+                    nextIndex[id] = TableFields.U(point, 3);
+                }
+
+                pointsOfTree = nextPointsOfTree;
+                pointType = nextPointType;
+                index = nextIndex;
+                treeOfGun = nextTreeOfGun;
+                cacheGen = gen;
+            }
         }
 
         /// <summary>The tree of the character (SquadTalentGunData column 8); 0 when unknown.</summary>
@@ -112,11 +134,14 @@ namespace Griffin.GameServer.Services
             if (Tables is null)
                 return [];
 
-            index ??= Tables.GetTable<SquadTalentGroupData>().ToDictionary(p => TableFields.U64(p, 1), p => TableFields.U(p, 3));
+            Build();
+            Dictionary<ulong, uint>? map = index;
+            if (map is null)
+                return [];
             List<uint> words = [];
             foreach (ulong point in points)
             {
-                if (!index.TryGetValue(point, out uint bit))
+                if (!map.TryGetValue(point, out uint bit))
                     continue;
 
                 while (words.Count <= bit / 32)

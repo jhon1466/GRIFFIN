@@ -75,7 +75,6 @@ namespace Griffin.GameServer.Handlers
             connection.Send(new SC_ThemeMiniGameClaimUltimateRewards { ThemeId = request.ThemeId, FNEFKKLJMDN = request.FNEFKKLJMDN });
         }
 
-        [PacketHandler(MsgId.MsgCsThemeMiniGameRecordRedPoint, MsgId.MsgScThemeMiniGameRecordRedPoint)]
         public void HandleThemeMiniGameRecordRedPoint(CS_ThemeMiniGameRecordRedPoint request, Connection connection)
         {
             if (connection.Account is null)
@@ -178,7 +177,6 @@ namespace Griffin.GameServer.Handlers
             connection.Send(response);
         }
 
-        [PacketHandler(MsgId.MsgCsThemeMiniGameRank, MsgId.MsgScThemeMiniGameRank)]
         public void HandleThemeMiniGameRank(CS_ThemeMiniGameRank request, Connection connection)
         {
             // There is no real friend/guild population for a single-player local server.
@@ -237,7 +235,6 @@ namespace Griffin.GameServer.Handlers
             });
         }
 
-        [PacketHandler(MsgId.MsgCsThemeMiniGameFinish, MsgId.MsgScThemeMiniGameFinish)]
         public void HandleThemeMiniGameFinish(CS_ThemeMiniGameFinish request, Connection connection)
         {
             if (connection.Account is null)

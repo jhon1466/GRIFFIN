@@ -38,7 +38,6 @@ namespace Griffin.GameServer.Handlers
         /// <summary>The daily activity points (DailyQuestData rewards 8000:20/8000:10): the client fills the chest bar from this balance.</summary>
         internal const uint DailyPointsItem = 8000;
         private const string StateKey = "quest.daily.claims";
-        private static readonly System.Collections.Concurrent.ConcurrentDictionary<uint, object> AccountLocks = new();
 
         public override void HandleCommonQuestTakeReward(CS_CommonQuestTakeReward request, Connection connection)
         {
@@ -258,7 +257,7 @@ namespace Griffin.GameServer.Handlers
             }
 
             uint uid = connection.Account.Uid;
-            lock (AccountLocks.GetOrAdd(uid, static _ => new object()))
+            lock (AccountLock.For(uid))
             {
                 DailyQuestClaimState state = GetState(uid);
                 HashSet<uint> knownIds = tableService.GetTable<DailyQuestData>().Select(q => q.Id).ToHashSet();
@@ -413,7 +412,7 @@ namespace Griffin.GameServer.Handlers
             }
 
             uint uid = connection.Account.Uid;
-            lock (AccountLocks.GetOrAdd(uid, static _ => new object()))
+            lock (AccountLock.For(uid))
             {
                 DailyQuestClaimState state = GetState(uid);
                 Dictionary<uint, uint> configuredPhases = tableService.GetTable<DailyRewardGroupData>()
@@ -422,9 +421,10 @@ namespace Griffin.GameServer.Handlers
                     .Select(id => tableService.GetTable<DailyRewardData>().FirstOrDefault(row => row.Id == id))
                     .Where(row => row is not null)
                     .ToDictionary(row => row!.Id, row => row!.Value);
+                uint dailyPoints = Math.Max(questProgress.GetPoints(uid), (uint)Math.Max(0, itemService.GetBalance(uid, DailyPointsItem)));
                 List<uint> accepted = request.PhaseId
                     .Where(id => configuredPhases.TryGetValue(id, out uint threshold)
-                        && Math.Max(questProgress.GetPoints(uid), itemService.GetPlayerItems(uid).FirstOrDefault(i => i.ItemId == DailyPointsItem)?.Count ?? 0) >= threshold
+                        && dailyPoints >= threshold
                         && !state.ClaimedPhases.Contains(id))
                     .Distinct()
                     .ToList();

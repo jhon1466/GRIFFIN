@@ -170,7 +170,7 @@ namespace Griffin.GameServer.Services
 
                 // what the game gives with the outfit: its avatar, portrait frame and couple story (R-127)
                 foreach (uint gift in OutfitGifts(tableService).GetValueOrDefault(itemId) ?? [])
-                    if (!account.Items.Any(i => i.ItemId == gift && i.Count > 0) && !ownedParts.Contains(gift))
+                    if (itemService.GetBalance(accountUid, gift) <= 0 && !ownedParts.Contains(gift))
                         GrantCore(accountUid, gift, 1, messages);
                 return new GrantResult(true, Relate: itemId);
             }
@@ -282,9 +282,9 @@ namespace Griffin.GameServer.Services
             else
             {
                 itemService.Grant(accountUid, itemId, data.Type, count);
-                ItemEntity? item = account.Items.FirstOrDefault(i => i.ItemId == itemId);
-                if (item is not null)
-                    messages.Add(new SC_Items { Items = { [itemId] = item.Count } });
+                int total = itemService.GetBalance(accountUid, itemId);
+                if (total > 0)
+                    messages.Add(new SC_Items { Items = { [itemId] = total } });
             }
 
             // Avatars, titles, portrait frames, badges, name cards, wallpapers...: the client unlocks them from the collection index of their
@@ -319,20 +319,51 @@ namespace Griffin.GameServer.Services
 
         public const int CostumeItemType = 13;
 
+        private static readonly object StaticCacheGate = new();
+        private static int includedPartsGen = -1;
+        private static Dictionary<uint, IReadOnlyList<uint>>? includedPartsCache;
+        private static int outfitGiftsGen = -1;
+        private static Dictionary<uint, List<uint>>? outfitGiftsCache;
+
         /// <summary>
         /// The parts an outfit includes: the parts of its groups (PartsGroupData column 5 = outfit, column 3 = parts) whose PartsListData row has
         /// column 4 = 1 (the others are sold apart, column 5 = store good). Returns the part item ids (PartsListData column 6).
         /// </summary>
         public static IReadOnlyList<uint> IncludedParts(ITableService tables, uint costumeId)
         {
-            Dictionary<uint, Google.Protobuf.IMessage> parts = tables.GetTable<PartsListData>().Cast<Google.Protobuf.IMessage>()
-                .GroupBy(row => TableFields.U(row, 1)).ToDictionary(group => group.Key, group => group.First());
-            List<uint> included = [];
-            foreach (Google.Protobuf.IMessage group in tables.GetTable<PartsGroupData>().Cast<Google.Protobuf.IMessage>().Where(row => TableFields.U(row, 5) == costumeId))
-                foreach (uint partId in TableFields.List(group, 3))
-                    if (parts.TryGetValue(partId, out Google.Protobuf.IMessage? part) && TableFields.U(part, 4) == 1)
-                        included.Add(TableFields.U(part, 6) is var item and > 0 ? item : partId);
-            return included;
+            int gen = TableService.Generation;
+            Dictionary<uint, IReadOnlyList<uint>>? map = includedPartsCache;
+            if (map is null || includedPartsGen != gen)
+            {
+                lock (StaticCacheGate)
+                {
+                    if (includedPartsCache is null || includedPartsGen != gen)
+                    {
+                        Dictionary<uint, Google.Protobuf.IMessage> parts = tables.GetTable<PartsListData>().Cast<Google.Protobuf.IMessage>()
+                            .GroupBy(row => TableFields.U(row, 1)).ToDictionary(group => group.Key, group => group.First());
+                        Dictionary<uint, List<uint>> built = [];
+                        foreach (Google.Protobuf.IMessage group in tables.GetTable<PartsGroupData>().Cast<Google.Protobuf.IMessage>())
+                        {
+                            uint cid = TableFields.U(group, 5);
+                            if (cid == 0)
+                                continue;
+                            foreach (uint partId in TableFields.List(group, 3))
+                            {
+                                if (parts.TryGetValue(partId, out Google.Protobuf.IMessage? part) && TableFields.U(part, 4) == 1)
+                                {
+                                    if (!built.TryGetValue(cid, out List<uint>? list))
+                                        built[cid] = list = [];
+                                    list.Add(TableFields.U(part, 6) is var item and > 0 ? item : partId);
+                                }
+                            }
+                        }
+                        includedPartsCache = built.ToDictionary(kv => kv.Key, kv => (IReadOnlyList<uint>)kv.Value);
+                        includedPartsGen = gen;
+                    }
+                    map = includedPartsCache;
+                }
+            }
+            return map.TryGetValue(costumeId, out IReadOnlyList<uint>? included) ? included : [];
         }
 
         public const int CostumePartItemType = 14;
@@ -344,27 +375,39 @@ namespace Griffin.GameServer.Services
         /// </summary>
         public static Dictionary<uint, List<uint>> OutfitGifts(ITableService tables)
         {
-            Dictionary<uint, uint> outfits = [];
-            foreach (ItemData item in tables.GetTable<ItemData>().Where(i => i.Type == CostumeItemType))
-                if (CostumeOfItem(tables, item) is { } costume)
-                    outfits[item.Id] = costume;
+            int gen = TableService.Generation;
+            Dictionary<uint, List<uint>>? cached = outfitGiftsCache;
+            if (cached is not null && outfitGiftsGen == gen)
+                return cached;
 
-            Dictionary<uint, List<uint>> gifts = [];
-            foreach (StoreGoodData good in tables.GetTable<StoreGoodData>())
+            lock (StaticCacheGate)
             {
-                string[] reward = good.Reward.TrimEnd(';').Split(':');
-                if (reward.Length != 2 || reward[1] != "1" || !uint.TryParse(reward[0], out uint item) || !outfits.TryGetValue(item, out uint costume))
-                    continue;
-                foreach (uint gift in TableFields.List(good, 20))
-                {
-                    if (!gifts.TryGetValue(costume, out List<uint>? list))
-                        gifts[costume] = list = [];
-                    if (gift != 0 && !list.Contains(gift))
-                        list.Add(gift);
-                }
-            }
+                if (outfitGiftsCache is not null && outfitGiftsGen == gen)
+                    return outfitGiftsCache;
 
-            return gifts;
+                Dictionary<uint, uint> outfits = [];
+                foreach (ItemData item in tables.GetTable<ItemData>().Where(i => i.Type == CostumeItemType))
+                    if (CostumeOfItem(tables, item) is { } costume)
+                        outfits[item.Id] = costume;
+
+                Dictionary<uint, List<uint>> gifts = [];
+                foreach (StoreGoodData good in tables.GetTable<StoreGoodData>())
+                {
+                    string[] reward = good.Reward.TrimEnd(';').Split(':');
+                    if (reward.Length != 2 || reward[1] != "1" || !uint.TryParse(reward[0], out uint item) || !outfits.TryGetValue(item, out uint costume))
+                        continue;
+                    foreach (uint gift in TableFields.List(good, 20))
+                    {
+                        if (!gifts.TryGetValue(costume, out List<uint>? list))
+                            gifts[costume] = list = [];
+                        if (gift != 0 && !list.Contains(gift))
+                            list.Add(gift);
+                    }
+                }
+
+                outfitGiftsGen = gen;
+                return outfitGiftsCache = gifts;
+            }
         }
 
         public bool OwnsAppearance(uint accountUid, uint itemId)

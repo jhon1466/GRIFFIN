@@ -54,24 +54,24 @@ namespace Griffin.Common.Packets
 
         public void Dispatch(Connection connection, BasePacket packet)
         {
+            // Single per-packet scope reused across raw handlers and typed handler (cuts scope & DbContext allocations in half).
+            using var scope = rootProvider.CreateScope();
+
             // raw handlers first: they read the wire bytes themselves
+            foreach (IRawPacketHandler raw in scope.ServiceProvider.GetServices<IRawPacketHandler>())
             {
-                using IServiceScope rawScope = rootProvider.CreateScope();
-                foreach (IRawPacketHandler raw in rawScope.ServiceProvider.GetServices<IRawPacketHandler>())
+                try
                 {
-                    try
+                    if (raw.TryHandle(connection, (ushort)packet.RawMsgId, packet.RawIMessageData))
                     {
-                        if (raw.TryHandle(connection, (ushort)packet.RawMsgId, packet.RawIMessageData))
-                        {
-                            connection.SendKept();
-                            return;
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        logger.LogError(ex, "{Handler} failed for raw id {RawMsgId}", raw.GetType().Name, packet.RawMsgId);
+                        connection.SendKept();
                         return;
                     }
+                }
+                catch (Exception ex)
+                {
+                    logger.LogError(ex, "{Handler} failed for raw id {RawMsgId}", raw.GetType().Name, packet.RawMsgId);
+                    return;
                 }
             }
 
@@ -109,7 +109,6 @@ namespace Griffin.Common.Packets
                 return;
             }
 
-            using var scope = rootProvider.CreateScope();
             var handler = scope.ServiceProvider.GetRequiredService(entry.Type);
 
             int sentBefore = connection.SentMessageCount;
