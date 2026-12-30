@@ -44,6 +44,12 @@ namespace Griffin.GameServer.Services.Darkov
             connection.SendRawPacketsWith(DarkovWire.LobbyPackets(profile));
         }
 
+        // Dual-channel dispatch contract:
+        //   - Lobby requests (26000, DarkovHub.Handled, 26002 March) arrive on the authenticated main connection;
+        //     multi-packet answers MUST be batched into a single SendRawPacketsWith(...) call so same-seq frames are not dropped.
+        //   - Room requests (26006 Start, 26008 Loaded, 26010 HeartBeat, 26012 Op, 26004 Exit, 26114 RoomEnd) arrive on the
+        //     unauthenticated Darkov room socket bound via DarkovRooms.ByConnection; settlement Commit() writes under
+        //     AccountLock.For(room.Uid) and pushes SC_DarkovFinished (26014) + lobby refresh back onto the main connection.
         public bool TryHandle(Connection connection, ushort rawMsgId, byte[] payload)
         {
             if (rawMsgId == GetInfo)

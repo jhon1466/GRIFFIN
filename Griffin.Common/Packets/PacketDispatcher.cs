@@ -9,6 +9,14 @@ using Griffin.Common.Protocol;
 
 namespace Griffin.Common.Packets
 {
+    /// <summary>
+    /// Central packet dispatch pipeline for each incoming <see cref="BasePacket"/>:
+    /// <list type="number">
+    ///   <item><see cref="IRawPacketHandler"/> implementations (raw wire-byte handlers for modes with stale/partial <c>.proto</c>) run first and short-circuit on <c>true</c>.</item>
+    ///   <item>Typed <c>[PacketHandler(MsgId.*)]</c> methods execute inside a single per-packet DI scope wrapped by <see cref="AccountScope"/> and <see cref="RequestScope"/>.</item>
+    ///   <item><see cref="TryAutoReply"/> synthesizes empty replies ONLY for unhandled read-only queries; state-changing actions must never receive fabricated successes and instead return an explicit error.</item>
+    /// </list>
+    /// </summary>
     public sealed class PacketDispatcher(
             IServiceProvider rootProvider,
             PacketHandlerRegistry registry,

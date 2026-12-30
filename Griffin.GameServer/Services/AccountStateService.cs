@@ -7,6 +7,10 @@ namespace Griffin.GameServer.Services
     /// <summary>
     /// Typed JSON values per account on top of Codex's <c>AccountStates</c> table (pity, purchase history, mail, claimed
     /// rewards...). One key holds one JSON document; <see cref="Set{T}"/> replaces it.
+    /// Concurrency contract: callers performing read-modify-write MUST hold <c>lock (AccountLock.For(accountUid))</c>
+    /// around <see cref="Get{T}"/> and <see cref="Set{T}"/>. Internally, <see cref="Set{T}"/> persists to Postgres BEFORE
+    /// updating the 15 s static cache so concurrent readers cannot repopulate stale state, and absent keys are cached via
+    /// a missing sentinel to eliminate N+1 login queries.
     /// </summary>
     public interface IAccountStateService : IGameService
     {

@@ -1098,11 +1098,16 @@ namespace Griffin.GameServer.Services
                     default:
                     {
                         // Undocumented official op tag 14: special-tile Interact ({1: squadId, 2: nodeId}; Key Point 140, Sentry Tower 120, Trap 100, etc.; Capture #10 [0436]/[0542])
-                        PbMsg rawOp = PbMsg.Parse(op.ToByteArray());
+                        byte[] rawBytes = op.ToByteArray();
+                        PbMsg rawOp = PbMsg.Parse(rawBytes);
                         if (rawOp.Msg(14) is { } interactMsg)
                             replies = Interact(s, (uint)interactMsg.U(1), (uint)interactMsg.U(2));
                         else
+                        {
+                            Log.Warning("GuildWarExplore: unhandled op case {Case} fields=[{Fields}] hex={Hex} for uid={Uid} season={Season} area={Area}.",
+                                op.APAEOEIBGGECase, string.Join(",", rawOp.Numbers), Griffin.Common.Utils.ProtocolDebug.HexSnippet(rawBytes), uid, season, s.Area);
                             replies = [Fail(season, HBDFMLJCDCE.Types.LJPDGAGOLOB.ArgsError)];
+                        }
                         break;
                     }
                 }

@@ -1265,6 +1265,11 @@ namespace Griffin.GameServer.Services
                     });
                     break;
                 }
+
+                default:
+                    Log.Warning("Rouge2 ApplyEffect: unhandled effectType={EffectType} effId={EffId} buffId={BuffId} (f3={F3}, f4={F4}, f5={F5}).",
+                        effType, effId, buffId, f3, f4, f5);
+                    break;
             }
         }
 
@@ -2028,6 +2033,11 @@ namespace Griffin.GameServer.Services
 
                     case CS_RougeGameOption.EANNMDMFKHDOneofCase.GiveUp:
                         EnqueueFrontAndActivate(uid, state, batch);
+                        break;
+
+                    default:
+                        Log.Warning("Rouge2 Option: unhandled oneof case {Case} for uid={Uid} plan={Plan} hex={Hex}.",
+                            request.EANNMDMFKHDCase, uid, request.PlanId, Griffin.Common.Utils.ProtocolDebug.HexSnippet(request.ToByteArray()));
                         break;
                 }
 

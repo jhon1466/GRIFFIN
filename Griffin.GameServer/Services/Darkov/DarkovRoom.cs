@@ -626,6 +626,13 @@ namespace Griffin.GameServer.Services.Darkov
             return packets;
         }
 
+        // In-match CS_DarkovOp (26012) wire contract (official client oneof enum DFNIMJHPOCE):
+        //   2=SetLeader, 3=UseItem(also via f10.1.3.13), 4=Interact, 5=ExchangeItem, 6=DropItem, 7=ReceiveQuest,
+        //   8=FinishQuest, 9=UpdateQuest, 10=TpsSyncFrame, 11=SetBagLock, 12=SortBag, 13=FillBullet, 14=FinishPoiEvent,
+        //   15=MultiExchangeItem, 16=ChangeFillBullet, 22=FinishStage, 23=Aim(visual no-op), 24/25=Start/StopTimeFreeze.
+        //   Room update components (KCJGHLEEEAM): Comp(2)=PlayerUpdate full snapshot (oneof 1:Bag, 2:LockBag, 3:Hotbar),
+        //   Comp(3)=PlayerBag per-slot deltas (f1=bag, f2=safebox, f3=currency), Comp(4)=Equip, Comp(15)=WeaponMods, Comp(16)=Bullet.
+        //   Invariant: every SC_DarkovRoomUpdate (26015) emitted here MUST precede SC_DarkovOp (26013) ack in Ops().
         private void Apply(PbMsg op, uint frame, List<(ushort, byte[])> packets)
         {
             foreach (int field in op.Numbers.Where(n => n != 1).ToList())
@@ -690,6 +697,12 @@ namespace Griffin.GameServer.Services.Darkov
                         foreach (PbMsg step in op.Msg(15)!.Msgs(1))
                             TakeItem(step, frame, packets);
                         break;
+                    case 11 when op.Msg(11) is { } lockOp:
+                        SetBagLockInRoom(lockOp, frame, packets);
+                        break;
+                    case 12:
+                        SortBagInRoom(frame, packets);
+                        break;
                     case 13:
                         Reload(op.Msg(13)!, frame, packets);
                         break;
@@ -698,6 +711,9 @@ namespace Griffin.GameServer.Services.Darkov
                         break;
                     case 6:
                         DropItem(op.Msg(6)!, frame, packets);
+                        break;
+                    case 23:
+                        // Aim toggle (DFNIMJHPOCE.Aim): client-side visual state only, no server update needed
                         break;
                     case 24 when op.Msg(24) is { } pauseOp:
                     {
@@ -727,7 +743,14 @@ namespace Griffin.GameServer.Services.Darkov
                         // the second tutorial ends with this operation (the scripted exit)
                         Finish(true, frame, packets);
                         break;
+                    default:
+                        Log.Warning("Darkov room {Room}: unhandled op field {Field} at frame {Frame} hex={Hex}",
+                            RoomId, field, frame, Griffin.Common.Utils.ProtocolDebug.HexSnippet(op.Raw(field) ?? []));
+                        break;
                 }
+                if (field is not (10 or 23) && Griffin.Common.Utils.ProtocolDebug.IsModuleEnabled("Darkov"))
+                    Log.Information("Darkov room {Room}: applied op field {Field} at frame {Frame} hex={Hex}",
+                        RoomId, field, frame, Griffin.Common.Utils.ProtocolDebug.HexSnippet(op.Raw(field) ?? []));
             }
         }
 
@@ -814,16 +837,9 @@ namespace Griffin.GameServer.Services.Darkov
             DItem item = container[slot]!;
             uint usedCfg = item.Cfg;
             item.Count--;
-            var slotUpdate = new PbW();
-            if (slot != 0)
-                slotUpdate.V(1, (ulong)slot);
             if (item.Count == 0)
-            {
                 container[slot] = null;
-                slotUpdate.M(2, new PbW());
-            }
-            else
-                slotUpdate.M(2, new PbW().M(1, item.Write()));
+            PbW slotUpdate = fromSafeBox ? SafeBoxSlotUpdate(slot, container[slot]) : BagSlotUpdate(slot, container[slot]);
             var comps = new List<PbW> { Comp(3, fromSafeBox ? new PbW().M(2, slotUpdate) : new PbW().M(1, slotUpdate)) };
 
             if (usedCfg / 100 == 31301)
@@ -1827,16 +1843,9 @@ namespace Griffin.GameServer.Services.Darkov
                         uint take = Math.Min(need, stack.Count);
                         stack.Count -= take;
                         need -= take;
-                        var su = new PbW();
-                        if (s != 0) su.V(1, (ulong)s);
                         if (stack.Count == 0)
-                        {
                             list[s] = null;
-                            su.M(2, new PbW());
-                        }
-                        else
-                            su.M(2, new PbW().M(1, stack.Write()));
-                        bagChanges.M(fieldTag, su);
+                        bagChanges.M(fieldTag, fieldTag == 1 ? BagSlotUpdate(s, list[s]) : SafeBoxSlotUpdate(s, list[s]));
                         any = true;
                     }
                 }
@@ -1923,6 +1932,7 @@ namespace Griffin.GameServer.Services.Darkov
             uint sourceCfg = 0;
             bool modChanged = false;
             DHero? modHero = null;
+            int bagCapBefore = Profile.Bag.Count;
             if (sourceType == 4 && from is not null)
             {
                 uint cid = (uint)from.U(2);
@@ -1940,11 +1950,7 @@ namespace Griffin.GameServer.Services.Darkov
                 if (destinationType != 0 || sourceSlot != destination)
                 {
                     Profile.Bag[sourceSlot] = fromAfter;
-                    var srcUpdate = new PbW();
-                    if (sourceSlot != 0)
-                        srcUpdate.V(1, (ulong)sourceSlot);
-                    srcUpdate.M(2, fromAfter is null ? new PbW() : new PbW().M(1, fromAfter.Write()));
-                    packets.Add(Update(frame, Comp(3, new PbW().M(1, srcUpdate))));
+                    packets.Add(Update(frame, Comp(3, new PbW().M(1, BagSlotUpdate(sourceSlot, fromAfter)))));
                 }
             }
             else if (sourceType == 1 && from is not null && sourceSlot >= 0 && destinationType != 2)
@@ -1953,10 +1959,7 @@ namespace Griffin.GameServer.Services.Darkov
                 if (destinationType != 1 || sourceSlot != destination)
                 {
                     Profile.SafeBox[sourceSlot] = fromAfter;
-                    var srcUpdate = new PbW();
-                    if (sourceSlot != 0) srcUpdate.V(1, (ulong)sourceSlot);
-                    srcUpdate.M(2, fromAfter is null ? new PbW() : new PbW().M(1, fromAfter.Write()));
-                    packets.Add(Update(frame, Comp(3, new PbW().M(2, srcUpdate))));
+                    packets.Add(Update(frame, Comp(3, new PbW().M(2, SafeBoxSlotUpdate(sourceSlot, fromAfter)))));
                 }
             }
             else if (sourceType == 5 && sourceSlot >= 0 && sourceSlot < Profile.Equip.Count && (destinationType != 5 || sourceSlot != destination))
@@ -1990,11 +1993,7 @@ namespace Griffin.GameServer.Services.Darkov
                         Profile.Bag.Add(null);
                     Profile.Bag[destination] = stack;
                     Profile.RecordGallery(stack.Cfg);
-                    var slotUpdate = new PbW();
-                    if (destination != 0)
-                        slotUpdate.V(1, (ulong)destination);
-                    slotUpdate.M(2, new PbW().M(1, stack.Write()));
-                    packets.Add(Update(frame, Comp(3, new PbW().M(1, slotUpdate))));
+                    packets.Add(Update(frame, Comp(3, new PbW().M(1, BagSlotUpdate(destination, stack)))));
                     OnItemObtained(stack.Cfg, sourceCfg, frame, packets);
                     break;
                 }
@@ -2004,10 +2003,7 @@ namespace Griffin.GameServer.Services.Darkov
                         Profile.SafeBox.Add(null);
                     Profile.SafeBox[destination] = stack;
                     Profile.RecordGallery(stack.Cfg);
-                    var slotUpdate = new PbW();
-                    if (destination != 0) slotUpdate.V(1, (ulong)destination);
-                    slotUpdate.M(2, new PbW().M(1, stack.Write()));
-                    packets.Add(Update(frame, Comp(3, new PbW().M(2, slotUpdate))));
+                    packets.Add(Update(frame, Comp(3, new PbW().M(2, SafeBoxSlotUpdate(destination, stack)))));
                     OnItemObtained(stack.Cfg, sourceCfg, frame, packets);
                     break;
                 }
@@ -2054,13 +2050,74 @@ namespace Griffin.GameServer.Services.Darkov
             {
                 var postComps = new List<PbW>();
                 if (sourceType == 5 || destinationType == 5)
+                {
+                    Profile.Normalize();
+                    if (Profile.Bag.Count != bagCapBefore)
+                        postComps.Add(Comp(2, new PbW().M(1, DarkovWire.Grid(Profile.Bag, Profile.Bag.Count, Profile.BagLockedSlots))));
                     RefreshEquipAttributes(postComps);
+                }
                 if (modChanged && modHero is not null)
                     postComps.Add(Comp(12, BuildHeroAttrsComp(modHero)));
                 UpdateWeightState(frame, postComps);
                 if (postComps.Count > 0)
                     packets.Add(Update(frame, postComps.ToArray()));
             }
+        }
+
+        /// <summary>Encodes one backpack slot delta (<c>EGDNBKAIPNG</c>) for <c>Comp(3).f1</c>, preserving its <c>BagLockedSlots</c> flag.</summary>
+        private PbW BagSlotUpdate(int slot, DItem? item)
+        {
+            var su = new PbW();
+            if (slot != 0)
+                su.V(1, (ulong)slot);
+            var cell = new PbW();
+            if (item is not null)
+                cell.M(1, item.Write());
+            if (Profile.BagLockedSlots.Contains(slot))
+                cell.V(2, 1);
+            return su.M(2, cell);
+        }
+
+        private static PbW SafeBoxSlotUpdate(int slot, DItem? item)
+        {
+            var su = new PbW();
+            if (slot != 0)
+                su.V(1, (ulong)slot);
+            return su.M(2, item is null ? new PbW() : new PbW().M(1, item.Write()));
+        }
+
+        /// <summary>Handles in-match <c>Op 11</c> (<c>SetBagLock</c>: <c>{1: repeated slotIdx, 2: bool locked}</c>) and pushes affected slots via <c>Comp(3).f1</c>.</summary>
+        private void SetBagLockInRoom(PbMsg lockOp, uint frame, List<(ushort, byte[])> packets)
+        {
+            bool locked = lockOp.U(2) != 0;
+            var bagUpdates = new PbW();
+            bool any = false;
+            foreach (ulong rawIdx in lockOp.Nums(1))
+            {
+                int idx = (int)rawIdx;
+                if (idx < 0 || idx >= Profile.Bag.Count)
+                    continue;
+                if (locked)
+                {
+                    if (!Profile.BagLockedSlots.Contains(idx))
+                        Profile.BagLockedSlots.Add(idx);
+                }
+                else
+                {
+                    Profile.BagLockedSlots.Remove(idx);
+                }
+                bagUpdates.M(1, BagSlotUpdate(idx, Profile.Bag[idx]));
+                any = true;
+            }
+            if (any)
+                packets.Add(Update(frame, Comp(3, bagUpdates)));
+        }
+
+        /// <summary>Handles in-match <c>Op 12</c> (<c>SortBag</c>): merges/sorts <see cref="DarkovProfile.Bag"/> honoring locked slots and sends full bag snapshot via <c>Comp(2).f1</c> (<c>PlayerUpdate.Bag</c>).</summary>
+        private void SortBagInRoom(uint frame, List<(ushort, byte[])> packets)
+        {
+            DarkovHub.SortContainer(Profile, Profile.Bag, Profile.BagLockedSlots);
+            packets.Add(Update(frame, Comp(2, new PbW().M(1, DarkovWire.Grid(Profile.Bag, Profile.Bag.Count, Profile.BagLockedSlots)))));
         }
 
         /// <summary>The weapon is reloaded: <c>Op 13</c> carries packed <c>[heroId, ammoCfg, count]</c>. Returns leftover rounds of previous ammo type to bag and draws across multiple stacks!</summary>
@@ -2091,10 +2148,7 @@ namespace Griffin.GameServer.Services.Darkov
                         uint add = Math.Min(leftReturn, lim - st.Count);
                         st.Count += add;
                         leftReturn -= add;
-                        var su = new PbW();
-                        if (i != 0) su.V(1, (ulong)i);
-                        su.M(2, new PbW().M(1, st.Write()));
-                        bagUpdates.M(1, su);
+                        bagUpdates.M(1, BagSlotUpdate(i, st));
                         anyBagChanged = true;
                     }
                     for (int i = 0; i < Profile.Bag.Count && leftReturn > 0; i++)
@@ -2104,10 +2158,7 @@ namespace Griffin.GameServer.Services.Darkov
                         var returned = new DItem { Uid = Profile.NewUid(), Cfg = oldCfg, Count = add };
                         Profile.Bag[i] = returned;
                         leftReturn -= add;
-                        var su = new PbW();
-                        if (i != 0) su.V(1, (ulong)i);
-                        su.M(2, new PbW().M(1, returned.Write()));
-                        bagUpdates.M(1, su);
+                        bagUpdates.M(1, BagSlotUpdate(i, returned));
                         anyBagChanged = true;
                     }
                 }
@@ -2132,17 +2183,9 @@ namespace Griffin.GameServer.Services.Darkov
                 hero.Magazine.Count += taken;
                 totalTaken += taken;
                 need -= taken;
-                var slotUpdate = new PbW();
-                if (slot != 0)
-                    slotUpdate.V(1, (ulong)slot);
                 if (stack.Count == 0)
-                {
                     Profile.Bag[slot] = null;
-                    slotUpdate.M(2, new PbW());
-                }
-                else
-                    slotUpdate.M(2, new PbW().M(1, stack.Write()));
-                bagUpdates.M(1, slotUpdate);
+                bagUpdates.M(1, BagSlotUpdate(slot, Profile.Bag[slot]));
                 anyBagChanged = true;
             }
             if (totalTaken == 0 && !anyBagChanged)
@@ -2424,18 +2467,18 @@ namespace Griffin.GameServer.Services.Darkov
             var dropComps = new List<PbW>();
             if (bagSlot >= 0)
             {
-                var slotUpdate = new PbW();
-                if (bagSlot != 0)
-                    slotUpdate.V(1, (ulong)bagSlot);
-                slotUpdate.M(2, partial ? new PbW().M(1, sourceItem.Write()) : new PbW());
-                dropComps.Add(Comp(3, new PbW().M(1, slotUpdate)));
+                dropComps.Add(Comp(3, new PbW().M(1, BagSlotUpdate(bagSlot, partial ? sourceItem : null))));
             }
             else
             {
+                int bagCapBefore = Profile.Bag.Count;
+                Profile.Normalize();
                 var eqEntry = new PbW();
                 if (eqSlot != 0)
                     eqEntry.V(1, (ulong)eqSlot);
                 dropComps.Add(Comp(4, new PbW().M(1, eqEntry)));
+                if (Profile.Bag.Count != bagCapBefore)
+                    dropComps.Add(Comp(2, new PbW().M(1, DarkovWire.Grid(Profile.Bag, Profile.Bag.Count, Profile.BagLockedSlots))));
                 RefreshEquipAttributes(dropComps);
             }
             UpdateWeightState(frame, dropComps);
@@ -3029,6 +3072,7 @@ namespace Griffin.GameServer.Services.Darkov
             else if (Win)
             {
                 account.Bag = Profile.Bag;
+                account.BagLockedSlots = Profile.BagLockedSlots;
                 account.SafeBox = Profile.SafeBox;
                 account.Equip = Profile.Equip;
                 account.QuickSlots = Profile.QuickSlots;
@@ -3090,6 +3134,7 @@ namespace Griffin.GameServer.Services.Darkov
                 // Death drops backpack items + equipped gear + equipped weapon mods + chambered magazine ammo into LastDeathLoot,
                 // while preserving hero base weapons, SafeBox, and warehouse items!
                 account.SafeBox = Profile.SafeBox;
+                account.BagLockedSlots = Profile.BagLockedSlots;
                 foreach (uint cfg in Profile.GalleryItems)
                     account.RecordGallery(cfg);
                 var dropped = new List<DItem?>();

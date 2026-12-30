@@ -50,8 +50,26 @@ namespace Griffin.GameServer.Services.Darkov
             profile.Normalize();
             bool stockChanged = (id is StoreInfo or StoreBuy) && RefreshStock(profile);
             var (packets, changed) = Dispatch(id, request, profile, grantMain, spendMain);
-            if (packets.Count == 1 && packets[0].Item1 == ReportError && PbMsg.Parse(packets[0].Item2).U(1) == 0)
-                packets[0] = (ReportError, new PbW().V(1, id).S(2, InvalidInput).ToArray());
+            if (packets.Count == 1 && packets[0].Item1 == ReportError)
+            {
+                PbMsg err = PbMsg.Parse(packets[0].Item2);
+                if (err.U(1) == 0)
+                    packets[0] = (ReportError, new PbW().V(1, id).S(2, InvalidInput).ToArray());
+                Serilog.Log.Warning("DarkovHub: refusing rawMsgId={MsgId} errCode={Code} reqHex={Hex}",
+                    id, err.U(1) == 0 ? InvalidInput : (int)err.I(2), Griffin.Common.Utils.ProtocolDebug.HexSnippet(request.Original));
+            }
+            else if (packets.Count == 0)
+            {
+                Serilog.Log.Warning("DarkovHub: rawMsgId={MsgId} produced 0 reply packets (reqHex={Hex})",
+                    id, Griffin.Common.Utils.ProtocolDebug.HexSnippet(request.Original));
+            }
+            else if (Griffin.Common.Utils.ProtocolDebug.IsModuleEnabled("Darkov"))
+            {
+                Serilog.Log.Information("DarkovHub: rawMsgId={MsgId} changed={Changed} replies=[{Replies}] reqHex={Hex}",
+                    id, changed || stockChanged,
+                    string.Join(",", packets.Select(p => $"{p.Item1}:{p.Item2.Length}B")),
+                    Griffin.Common.Utils.ProtocolDebug.HexSnippet(request.Original));
+            }
             return (packets, changed || stockChanged);
         }
 
@@ -179,13 +197,15 @@ namespace Griffin.GameServer.Services.Darkov
             _ => null,
         };
 
-        public static PbW Slot(uint type, int slot, DItem? item, uint ownerId = 0)
+        public static PbW Slot(uint type, int slot, DItem? item, uint ownerId = 0, ulong uid = 0)
         {
             var w = new PbW();
             if (type != 0)
                 w.V(1, type);
             if (ownerId != 0)
                 w.V(2, ownerId);
+            if (uid != 0)
+                w.V(3, uid);
             if (slot != 0)
                 w.V(4, (ulong)slot);
             if (item is not null)

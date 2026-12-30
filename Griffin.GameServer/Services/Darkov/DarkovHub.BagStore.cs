@@ -22,25 +22,46 @@ namespace Griffin.GameServer.Services.Darkov
 
         private const uint Money = 3041001;
         // ---- moving items ----------------------------------------------------------------------------------------------------------------------------
+        // Wire contract for CS_DarkovItemExchange (10373) -> SC_DarkovItemUpdate (10377) + SC_DarkovItemExchange (10374):
+        //   Container enum (CMFPCCNCMDF): 0=PlayerBag, 1=PlayerLockBag(SafeBox), 2=PlayerHotbar(QuickSlots),
+        //   3=PlayerStorage(Stash), 4=InteractBag(raid), 5=EquipBag, 6=ModBag(heroId), 8=BulletBag(heroId), 11=AttachmentStorage.
+        //   Invariants:
+        //     1. Proto3 omits an all-zero side (e.g. empty Bag[0]), so entry.f1 or entry.f2 may be absent.
+        //     2. Every touched side (including type=8 BulletBag and type=6 ModBag) MUST emit a matching Slot(...) entry in
+        //        SC_DarkovItemUpdate (10377); omitting the destination causes items to vanish on the client UI.
+        //     3. Client sends Uid == 0 on newly split stacks (verified Capture #11 seq=28628); allocate profile.NewUid() for
+        //        every real container (type != 2). Only Hotbar (type == 2) stores Uid == 0 item references and may omit to.f6.
+        //     4. Equipping/unequipping a backpack (type == 5) changes EffectiveBagSlots() and must push SC 10388 capacity sync.
 
         private static (List<(ushort, byte[])>, bool) Exchange(PbMsg request, DarkovProfile profile)
         {
-            // Official 10373 wraps transfers as repeated field 1 ({1: from, 2: to}); support legacy top-level {1: from, 2: to} too
+            // Official 10373 wraps transfers as repeated field 1 ({1: from, 2: to}); support legacy top-level {1: from, 2: to} too.
+            // Note: proto3 omits an all-default side (e.g. empty Bag[0]), so either side of a wrapped entry may be absent.
             var steps = new List<(PbMsg From, PbMsg To)>();
             var wrapped = request.Msgs(1).ToList();
-            if (wrapped.Count > 0 && wrapped[0].Has(2))
+            if (wrapped.Count > 0 && !request.Has(2) && (wrapped[0].Has(1) || wrapped[0].Has(2)))
             {
                 foreach (PbMsg entry in wrapped)
-                    if (entry.Msg(1) is { } f && entry.Msg(2) is { } t)
-                        steps.Add((f, t));
+                    if (entry.Has(1) || entry.Has(2))
+                        steps.Add((entry.Msg(1) ?? new PbMsg(), entry.Msg(2) ?? new PbMsg()));
             }
-            else if (request.Msg(1) is { } from && request.Msg(2) is { } to)
+            else if (request.Has(1) || request.Has(2))
             {
-                steps.Add((from, to));
+                steps.Add((request.Msg(1) ?? new PbMsg(), request.Msg(2) ?? new PbMsg()));
             }
 
             if (steps.Count == 0)
+            {
+                if (request.Original.Length > 0)
+                    Serilog.Log.Warning("Darkov Exchange: parsed 0 steps from non-empty CS_DarkovItemExchange ({Len}B hex={Hex}).",
+                        request.Original.Length, Griffin.Common.Utils.ProtocolDebug.HexSnippet(request.Original));
                 return ([(ItemExchangeReply, [])], false);
+            }
+
+            bool traceDarkov = Griffin.Common.Utils.ProtocolDebug.IsModuleEnabled("Darkov");
+            if (traceDarkov)
+                Serilog.Log.Information("Darkov Exchange: steps={Count} raw={Hex}",
+                    steps.Count, Griffin.Common.Utils.ProtocolDebug.HexSnippet(request.Original));
 
             var changed = new List<PbW>();
             bool equipChanged = false;
@@ -49,19 +70,42 @@ namespace Griffin.GameServer.Services.Darkov
             {
                 uint fromType = (uint)from.U(1), toType = (uint)to.U(1);
                 uint fromOwner = (uint)from.U(2), toOwner = (uint)to.U(2);
+                ulong fromUid = from.U(3), toUid = to.U(3);
                 int fromSlot = (int)from.U(4), toSlot = (int)to.U(4);
                 DItem? fromAfter = DItem.Read(from.Msg(6));
                 DItem? toAfter = DItem.Read(to.Msg(6));
                 if (fromAfter is not null) profile.RecordGallery(fromAfter.Cfg);
                 if (toAfter is not null) profile.RecordGallery(toAfter.Cfg);
 
-                void ApplySide(uint type, uint owner, int slot, DItem? after)
+                // Split stacks arrive with Uid == 0 on the newly created stack (verified Capture #11 seq=28628);
+                // assign a fresh non-zero Uid for every real container (only Hotbar type == 2 uses Uid == 0).
+                if (fromType != 2 && fromAfter is not null && fromAfter.Uid == 0)
+                    fromAfter.Uid = profile.NewUid();
+                if (toType != 2 && toAfter is not null && toAfter.Uid == 0)
+                    toAfter.Uid = profile.NewUid();
+
+                // Binding an item from Bag/Stash into Hotbar (type == 2): if the client omits to.f6, derive cfg from toOwner or fromAfter.
+                if (toType == 2 && fromType != 2 && toAfter is null)
+                {
+                    uint cfg = toOwner >= 3000000 ? toOwner : (fromAfter?.Cfg ?? 0u);
+                    if (cfg != 0)
+                        toAfter = new DItem { Cfg = cfg, Count = 1 };
+                }
+
+                if (traceDarkov)
+                    Serilog.Log.Information("Darkov Exchange step: ({FromType}[{FromSlot}] owner={FromOwner} -> cfg={FromCfg}x{FromCnt} uid={FromUid}) => ({ToType}[{ToSlot}] owner={ToOwner} -> cfg={ToCfg}x{ToCnt} uid={ToUid})",
+                        fromType, fromSlot, fromOwner, fromAfter?.Cfg ?? 0, fromAfter?.Count ?? 0, fromAfter?.Uid ?? 0,
+                        toType, toSlot, toOwner, toAfter?.Cfg ?? 0, toAfter?.Count ?? 0, toAfter?.Uid ?? 0);
+
+                void ApplySide(uint type, uint owner, ulong uid, int slot, DItem? after)
                 {
                     if (type == 8)
                     {
                         DHero h = profile.EnsureHero(owner != 0 ? owner : profile.Hero);
                         h.Magazine = after;
                         if (after is not null) h.AmmoCfg = after.Cfg;
+                        // Official Capture #11 seq=28628: SC_DarkovItemUpdate must echo the BulletBag slot (type=8, owner=heroId).
+                        changed.Add(Slot(8, slot, after, h.HeroId, uid));
                         return;
                     }
                     if (type == 6)
@@ -73,18 +117,23 @@ namespace Griffin.GameServer.Services.Darkov
                             if (after is not null) after.IsModDur = true;
                             h.Attachments[slot] = after;
                         }
-                        changed.Add(Slot(6, slot, after, h.HeroId));
+                        changed.Add(Slot(6, slot, after, h.HeroId, uid));
                         return;
                     }
                     if (type == 2)
                     {
                         if (slot >= 0 && slot < profile.QuickSlots.Length)
                             profile.QuickSlots[slot] = after?.Cfg ?? 0u;
-                        changed.Add(Slot(2, slot, after));
+                        changed.Add(Slot(2, slot, after, owner, uid));
                         return;
                     }
                     var list = Container(profile, type);
-                    if (list is not null && slot >= 0)
+                    if (list is null)
+                    {
+                        Serilog.Log.Warning("Darkov Exchange: unhandled container type={Type} slot={Slot} owner={Owner} cfg={Cfg}.",
+                            type, slot, owner, after?.Cfg ?? 0);
+                    }
+                    else if (slot >= 0)
                     {
                         if (slot >= list.Count && slot < 200)
                             while (list.Count <= slot) list.Add(null);
@@ -93,11 +142,11 @@ namespace Griffin.GameServer.Services.Darkov
                         if (type == 5)
                             equipChanged = true;
                     }
-                    changed.Add(Slot(type, slot, after));
+                    changed.Add(Slot(type, slot, after, owner, uid));
                 }
 
-                ApplySide(fromType, fromOwner, fromSlot, fromAfter);
-                ApplySide(toType, toOwner, toSlot, toAfter);
+                ApplySide(fromType, fromOwner, fromUid, fromSlot, fromAfter);
+                ApplySide(toType, toOwner, toUid, toSlot, toAfter);
             }
 
             if (equipChanged)
@@ -109,13 +158,10 @@ namespace Griffin.GameServer.Services.Darkov
             return (packets, true);
         }
 
-        private static (List<(ushort, byte[])>, bool) Sort(PbMsg request, DarkovProfile profile)
+        internal static void SortContainer(DarkovProfile profile, List<DItem?> container, List<int>? lockedSet)
         {
-            uint type = (uint)request.U(1);
-            var container = Container(profile, type) ?? profile.Bag;
-            var lockedSet = type == 0 ? profile.BagLockedSlots : type == 3 ? profile.StashLockedSlots : null;
             var pinned = new Dictionary<int, DItem?>();
-            var merged = new List<DItem>();
+            var rawItems = new List<DItem>();
             for (int idx = 0; idx < container.Count; idx++)
             {
                 DItem? item = container[idx];
@@ -124,14 +170,22 @@ namespace Griffin.GameServer.Services.Darkov
                     pinned[idx] = item;
                     continue;
                 }
-                if (item is null || item.Count == 0)
-                    continue;
+                if (item is not null && item.Count > 0)
+                    rawItems.Add(item);
+            }
+
+            int unlockedSlots = container.Count - pinned.Count;
+            int extraSlots = Math.Max(0, unlockedSlots - rawItems.Count);
+            var merged = new List<DItem>(rawItems.Count);
+            foreach (DItem item in rawItems)
+            {
                 uint lim = StackLimitOf(item.Cfg);
                 if (item.HasDur || lim <= 1)
                 {
                     merged.Add(item);
                     continue;
                 }
+
                 uint left = item.Count;
                 foreach (DItem existing in merged)
                 {
@@ -143,22 +197,47 @@ namespace Griffin.GameServer.Services.Darkov
                     if (left == 0)
                         break;
                 }
+
+                if (left == 0)
+                {
+                    // Completely merged into existing stack(s); frees one unlocked slot for potential splits.
+                    extraSlots++;
+                    continue;
+                }
+
                 bool reusedOriginal = false;
                 while (left > 0)
                 {
-                    uint take = Math.Min(left, lim);
+                    uint take;
                     if (!reusedOriginal)
                     {
+                        take = (left > lim && extraSlots > 0) ? lim : left;
                         item.Count = take;
                         merged.Add(item);
                         reusedOriginal = true;
                     }
                     else
+                    {
+                        extraSlots--;
+                        take = (left > lim && extraSlots > 0) ? lim : left;
                         merged.Add(new DItem { Uid = profile.NewUid(), Cfg = item.Cfg, Count = take });
+                    }
                     left -= take;
                 }
             }
-            var sorted = merged.OrderBy(i => i.Cfg).ThenByDescending(i => i.Count).ToList();
+
+            // Official CN sort order (verified across all SC_DarkovSortBag captures):
+            // ItemData.f9 (Rank) DESC -> ItemData.f6 (ItemType) DESC -> Cfg DESC -> Count DESC -> DurCur DESC -> Uid ASC.
+            var itemTbl = RawTables.ById("ItemData");
+            var sorted = merged
+                .OrderByDescending(i => itemTbl.GetValueOrDefault(i.Cfg)?.U(9) ?? 0UL)
+                .ThenByDescending(i => itemTbl.GetValueOrDefault(i.Cfg)?.U(6) ?? 0UL)
+                .ThenByDescending(i => i.Cfg)
+                .ThenByDescending(i => i.Count)
+                .ThenByDescending(i => i.DurCur)
+                .ThenBy(i => i.Uid)
+                .ToList();
+
             int cursor = 0;
             for (int i = 0; i < container.Count; i++)
             {
@@ -167,16 +246,19 @@ namespace Griffin.GameServer.Services.Darkov
                 else
                     container[i] = cursor < sorted.Count ? sorted[cursor++] : null;
             }
-            var body = new PbW().V(1, (ulong)container.Count);
-            for (int i = 0; i < container.Count; i++)
-            {
-                DItem? item = container[i];
-                var slotW = new PbW();
-                if (item is not null) slotW.M(1, item.Write());
-                if (lockedSet is not null && lockedSet.Contains(i)) slotW.V(2, 1);
-                body.M(2, slotW);
-            }
-            return ([(SortBagReply, new PbW().V(1, type).M(2, body).ToArray())], true);
+        }
+
+        private static (List<(ushort, byte[])>, bool) Sort(PbMsg request, DarkovProfile profile)
+        {
+            uint type = (uint)request.U(1);
+            var container = Container(profile, type) ?? profile.Bag;
+            var lockedSet = type == 0 ? profile.BagLockedSlots : type == 3 ? profile.StashLockedSlots : null;
+            SortContainer(profile, container, lockedSet);
+            var reply = new PbW();
+            if (type != 0)
+                reply.V(1, type);
+            reply.M(2, DarkovWire.Grid(container, container.Count, lockedSet));
+            return ([(SortBagReply, reply.ToArray())], true);
         }
 
         /// <summary>Everything in the backpack (except quest items 302255xxx and locked slots, matching official 26047) goes to the storage, merging into existing legal stacks first.</summary>

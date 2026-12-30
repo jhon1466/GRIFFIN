@@ -17,7 +17,13 @@ namespace Griffin.GameServer.Services.Darkov
 
         public PbW Write()
         {
-            var w = new PbW().V(1, Uid).V(2, Cfg).V(3, Count);
+            var w = new PbW();
+            if (Uid != 0)
+                w.V(1, Uid);
+            if (Cfg != 0)
+                w.V(2, Cfg);
+            if (Count != 0)
+                w.V(3, Count);
             if (HasDur)
             {
                 if (IsModDur || Cfg / 1000000 == 306)
@@ -394,8 +400,18 @@ namespace Griffin.GameServer.Services.Darkov
                 h.WeaponDurCur = Math.Clamp(HeroHp, 1u, h.WeaponDurMax);
             }
             foreach (DHero h in Heroes)
+            {
                 while (h.Attachments.Count < 4)
                     h.Attachments.Add(null);
+                if (h.Magazine is { Uid: 0 })
+                    h.Magazine.Uid = NewUid();
+                foreach (DItem? att in h.Attachments)
+                    if (att is { Uid: 0 })
+                        att.Uid = NewUid();
+            }
+            foreach (DItem? item in Bag.Concat(SafeBox).Concat(Stash).Concat(AttachmentStorage).Concat(Equip))
+                if (item is { Uid: 0 })
+                    item.Uid = NewUid();
             if (Formation.All(f => f == 0))
                 Formation[0] = Heroes[0].HeroId;
             Hero = Formation.FirstOrDefault(f => f != 0, Heroes[0].HeroId);

@@ -10,9 +10,6 @@ namespace Griffin.Common.Utils
 {
     public static class PacketUtils
     {
-        private static readonly bool LogVerbosePayloads = string.Equals(
-            Environment.GetEnvironmentVariable("GRIFFIN_LOG_HEX"), "1", StringComparison.Ordinal);
-
         public static void LogBasePackets(
             string packetVerb,
             string mainMessageVerb,
@@ -23,7 +20,8 @@ namespace Griffin.Common.Utils
             ILogger logger)
         {
             string sendMode = sequenceId == 0 ? "unsequenced" : "sequenced";
-            bool verbose = LogVerbosePayloads || logger.IsEnabled(LogLevel.Debug);
+            bool debugEnabled = logger.IsEnabled(LogLevel.Debug);
+            bool anyTargeted = false;
 
             foreach (BasePacket packet in packets)
             {
@@ -45,10 +43,14 @@ namespace Griffin.Common.Utils
                     resolvedProtoName,
                     packet.RawIMessageData.Length
                 );
-                if (!verbose)
+
+                bool targeted = ProtocolDebug.ShouldTraceMsgId(packet.RawMsgId);
+                if (targeted)
+                    anyTargeted = true;
+                if (!targeted && !debugEnabled)
                     continue;
 
-                LogLevel verboseLevel = LogVerbosePayloads ? LogLevel.Information : LogLevel.Debug;
+                LogLevel verboseLevel = targeted ? LogLevel.Information : LogLevel.Debug;
                 if (authenticationPacket)
                 {
                     logger.Log(verboseLevel, "{PacketVerb} authentication packet payload redacted", packetVerb);
@@ -60,10 +62,10 @@ namespace Griffin.Common.Utils
                 }
             }
 
-            if (!verbose)
+            if (!anyTargeted && !debugEnabled)
                 return;
 
-            LogLevel mainVerboseLevel = LogVerbosePayloads ? LogLevel.Information : LogLevel.Debug;
+            LogLevel mainVerboseLevel = anyTargeted ? LogLevel.Information : LogLevel.Debug;
             logger.Log(
                 mainVerboseLevel,
                 "{MainMessageVerb} {SendMode} main message seq {SequenceId} with {PacketCount} packet(s), isEncrypted {IsEncrypted}, encryptedByte {EncryptedByte}, total bytes {TotalBytes}",
