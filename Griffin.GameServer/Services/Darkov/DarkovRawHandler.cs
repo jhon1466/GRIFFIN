@@ -23,7 +23,7 @@ namespace Griffin.GameServer.Services.Darkov
     /// The client plays the room on a second connection of its own (the "DarKov channel", opened at the address the march answer gives), where no login happens: the room
     /// is found by its id (start, loaded, heartbeat) and then by the connection.
     /// </summary>
-    public sealed class DarkovRawHandler(IAccountStateService accountState, ConnectionManager connections, IRewardService? rewardService = null, IDarkovSeasonService? darkovSeason = null) : IRawPacketHandler
+    public sealed class DarkovRawHandler(IAccountStateService accountState, ConnectionManager connections, IRewardService? rewardService = null, IDarkovSeasonService? darkovSeason = null, IItemUseService? itemUseService = null) : IRawPacketHandler
     {
         private const ushort GetInfo = 26000, GetInfoReply = 26001;
         private const ushort March = 26002, Exit = 26004, Start = 26006, Loaded = 26008, Heartbeat = 26010, Op = 26012, RoomEnd = 26114;
@@ -67,7 +67,10 @@ namespace Griffin.GameServer.Services.Darkov
                             if (cfg > 0 && cnt > 0)
                                 rewardService.Grant(accountUid, cfg, (int)Math.Min(cnt, int.MaxValue), mainRewards);
                         };
-                    (answer, changed) = DarkovHub.Handle(rawMsgId, PbMsg.Parse(payload), profile, grantMain);
+                    Func<uint, uint, bool>? spendMain = itemUseService is null
+                        ? null
+                        : (cfg, cnt) => cfg > 0 && cnt > 0 && itemUseService.Spend(accountUid, new Dictionary<uint, int> { [cfg] = (int)Math.Min(cnt, int.MaxValue) }, mainRewards);
+                    (answer, changed) = DarkovHub.Handle(rawMsgId, PbMsg.Parse(payload), profile, grantMain, spendMain);
                     if (changed)
                         DarkovProfiles.Save(accountState, accountUid, profile);
                 }

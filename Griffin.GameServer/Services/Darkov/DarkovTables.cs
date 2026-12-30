@@ -239,5 +239,59 @@ namespace Griffin.GameServer.Services.Darkov
                     discount += -val;
             return Math.Clamp(discount, 0, 800);
         }
+
+        private static uint TechEffectBase(uint effectId, uint fallback) =>
+            RawTables.ById("EsTechEffectData").TryGetValue(effectId, out PbMsg? row) && row.U(5) > 0
+                ? (uint)row.U(5)
+                : fallback;
+
+        /// <summary>
+        /// Current Trade Level (<c>EsTechEffectData</c> eff=7, base 1 + Trade Station Lv 2/4/7/10 each +1 => 1..5).
+        /// Gates <c>EsGoodsData</c> rows with <c>f14 = 4 (store_limit)</c>.
+        /// </summary>
+        public static uint TechTradeLevel(DarkovProfile profile)
+        {
+            long level = TechEffectBase(7, 1);
+            foreach (var (eff, _, val) in ActiveTechUpgrades(profile))
+                if (eff == 7 && val > 0)
+                    level += val;
+            return (uint)Math.Clamp(level, 1, 99);
+        }
+
+        /// <summary>
+        /// Current Black Market Level (<c>EsTechEffectData</c> eff=8, base 1 + Trade Station Lv 6/9/12 each +1 => 1..4).
+        /// Gates <c>EsGoodsData</c> rows with <c>f14 = 5 (blackstore_limit)</c>.
+        /// </summary>
+        public static uint TechBlackStoreLevel(DarkovProfile profile)
+        {
+            long level = TechEffectBase(8, 1);
+            foreach (var (eff, _, val) in ActiveTechUpgrades(profile))
+                if (eff == 8 && val > 0)
+                    level += val;
+            return (uint)Math.Clamp(level, 1, 99);
+        }
+
+        /// <summary>
+        /// Evaluates <c>EsGoodsData</c> unlock gate (<c>f14</c> = <c>EsGoodsShowDescData</c> id, <c>f15</c> = required threshold):
+        /// 1=level_limit (阅历等级), 2=item_limit (图鉴获得), 3=quest_limit (任务完成),
+        /// 4=store_limit (交易等级), 5=blackstore_limit (暗商等级), 6=difficult_limit (探遗深度).
+        /// </summary>
+        public static bool IsStoreGoodUnlocked(DarkovProfile profile, PbMsg good)
+        {
+            uint unlockType = (uint)good.U(14);
+            uint unlockParam = (uint)good.U(15);
+            if (unlockType == 0 || unlockParam == 0)
+                return true;
+            return unlockType switch
+            {
+                1 => Math.Max(1u, profile.Level) >= unlockParam,
+                2 => profile.GalleryItems.Contains(unlockParam),
+                3 => profile.Quests.TryGetValue(unlockParam, out DQuest? q) && q.Claimed,
+                4 => TechTradeLevel(profile) >= unlockParam,
+                5 => TechBlackStoreLevel(profile) >= unlockParam,
+                6 => Math.Max(1u, profile.WorldLevel) >= unlockParam,
+                _ => true,
+            };
+        }
     }
 }

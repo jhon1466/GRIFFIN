@@ -45,17 +45,17 @@ namespace Griffin.GameServer.Services.Darkov
         /// <summary>The goods offered in store 1 (official EsGoods ids plus table-loaded store 1 goods).</summary>
 
         /// <returns>the packets to send, and whether the profile changed.</returns>
-        public static (List<(ushort, byte[])> Packets, bool Changed) Handle(ushort id, PbMsg request, DarkovProfile profile, Action<uint, uint>? grantMain = null)
+        public static (List<(ushort, byte[])> Packets, bool Changed) Handle(ushort id, PbMsg request, DarkovProfile profile, Action<uint, uint>? grantMain = null, Func<uint, uint, bool>? spendMain = null)
         {
             profile.Normalize();
             bool stockChanged = (id is StoreInfo or StoreBuy) && RefreshStock(profile);
-            var (packets, changed) = Dispatch(id, request, profile, grantMain);
+            var (packets, changed) = Dispatch(id, request, profile, grantMain, spendMain);
             if (packets.Count == 1 && packets[0].Item1 == ReportError && PbMsg.Parse(packets[0].Item2).U(1) == 0)
                 packets[0] = (ReportError, new PbW().V(1, id).S(2, InvalidInput).ToArray());
             return (packets, changed || stockChanged);
         }
 
-        private static (List<(ushort, byte[])> Packets, bool Changed) Dispatch(ushort id, PbMsg request, DarkovProfile profile, Action<uint, uint>? grantMain)
+        private static (List<(ushort, byte[])> Packets, bool Changed) Dispatch(ushort id, PbMsg request, DarkovProfile profile, Action<uint, uint>? grantMain, Func<uint, uint, bool>? spendMain)
         {
             byte[] payloadOf(PbMsg m) => m.Original;
             switch (id)
@@ -67,9 +67,9 @@ namespace Griffin.GameServer.Services.Darkov
                 case AutoFill:
                     return Fill(profile);
                 case StoreInfo:
-                    return ([(StoreInfoReply, StoreList(profile, (uint)request.U(1)).ToArray())], false);
+                    return ([(StoreInfoReply, StoreList(profile, (uint)Math.Max(1, request.U(1))).ToArray())], false);
                 case StoreBuy:
-                    return Buy(request, profile);
+                    return Buy(request, profile, spendMain);
                 case StoreSell:
                     return Sell(request, profile);
                 case UnlockRepoSlot:

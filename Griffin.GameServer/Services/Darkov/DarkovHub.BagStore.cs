@@ -7,19 +7,17 @@ namespace Griffin.GameServer.Services.Darkov
     {
         private static readonly uint[] FallbackStoreGoods = [1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009, 1010, 1011, 1088, 1090, 1091, 1100, 1101, 1106, 1201, 1202, 1203, 1204];
 
-        private static uint[]? store1Goods;
-        private static uint[] StoreGoodsFor(uint store)
+        private static uint[] UnlockedStoreGoods(DarkovProfile profile, uint store)
         {
-            if (store == 1 && store1Goods is not null)
-                return store1Goods;
-            var ids = RawTables.Rows("EsGoodsData")
-                .Where(r => r.U(11) == store || (store == 1 && FallbackStoreGoods.Contains((uint)r.U(1))))
-                .Select(r => (uint)r.U(1)).Distinct().OrderBy(id => id).ToArray();
-            if (ids.Length == 0)
-                ids = FallbackStoreGoods;
-            if (store == 1)
-                store1Goods = ids;
-            return ids;
+            var rows = RawTables.Rows("EsGoodsData");
+            if (rows.Count == 0)
+                return store == 1 ? FallbackStoreGoods : [];
+            return rows
+                .Where(r => r.U(11) == store && DarkovTables.IsStoreGoodUnlocked(profile, r))
+                .Select(r => (uint)r.U(1))
+                .Distinct()
+                .OrderBy(id => id)
+                .ToArray();
         }
 
         private const uint Money = 3041001;
@@ -277,12 +275,13 @@ namespace Griffin.GameServer.Services.Darkov
             return true;
         }
 
-        private static PbW StoreList(DarkovProfile profile, uint store)
+        internal static PbW StoreList(DarkovProfile profile, uint store)
         {
             var w = new PbW().V(1, store);
             long refresh = StockDayStart().AddDays(1).ToUnixTimeSeconds();
             var goods = RawTables.ById("EsGoodsData");
-            foreach (uint good in StoreGoodsFor(store))
+            // Official SC 26017 omits locked goods; client PIEEKKGFPDD.FLPBLDAGHCP renders missing f16=1 entries as locked with EsGoodsShowDescData text.
+            foreach (uint good in UnlockedStoreGoods(profile, store))
             {
                 var state = new PbW();
                 uint bought = profile.Bought.GetValueOrDefault(good);
@@ -296,20 +295,26 @@ namespace Griffin.GameServer.Services.Darkov
             return w;
         }
 
-        private static (List<(ushort, byte[])>, bool) Buy(PbMsg request, DarkovProfile profile)
+        private static (List<(ushort, byte[])>, bool) Buy(PbMsg request, DarkovProfile profile, Func<uint, uint, bool>? spendMain = null)
         {
             uint store = (uint)Math.Max(1, request.U(1));
             PbMsg? order = request.Msg(3);
             uint goodId = order is null ? 0 : (uint)order.U(1);
             uint times = order is null ? 0 : (uint)Math.Max(1, order.U(2));
-            if (!RawTables.ById("EsGoodsData").TryGetValue(goodId, out PbMsg? good) || !StoreGoodsFor(store).Contains(goodId))
+            if (!RawTables.ById("EsGoodsData").TryGetValue(goodId, out PbMsg? good)
+                || good.U(11) != store
+                || !DarkovTables.IsStoreGoodUnlocked(profile, good))
                 return Refuse();
             PbMsg? item = good.Msg(2);
-            PbMsg? price = good.Msg(5);
+            // Client EDOILPNKKHO.GFJPPCHDOGO uses discount price f6 (CBNLBHHEGJK) when non-empty, otherwise f5 (JIBBHBFNFNE).
+            PbMsg? discountPrice = good.Msg(6);
+            PbMsg? price = discountPrice is not null && discountPrice.U(1) != 0 && discountPrice.U(2) > 0
+                ? discountPrice
+                : good.Msg(5);
             if (item is null)
                 return Refuse();
             uint cfg = (uint)item.U(1), amount = (uint)item.U(2) * times;
-            uint currency = price is null ? Money : (uint)price.U(1);
+            uint costId = price is null ? Money : (uint)price.U(1);
             long cost = price is null ? 0 : (long)price.U(2) * times;
             uint limit = (uint)good.U(8);
             uint bought = profile.Bought.GetValueOrDefault(goodId);
@@ -318,24 +323,173 @@ namespace Griffin.GameServer.Services.Darkov
                 var error = new PbW().V(1, StoreBuy).S(2, (int)HNINDAOJCKP.StoreCanBuyLimit);
                 return ([(ReportError, error.ToArray())], false);
             }
-            if (cost > profile.Ammo.GetValueOrDefault(currency))
-                return Refuse();
+
+            bool isBarter = good.U(3) == 2 || (costId >= 3000000 && costId / 10000 != 304);
+            bool isMainCurrency = !isBarter && costId < 3000000;
+            bool isDarkovCurrency = !isBarter && !isMainCurrency;
+
+            if (cost > 0)
+            {
+                if (isBarter)
+                {
+                    if (cost > uint.MaxValue || !HasItem(profile, costId, (uint)cost))
+                        return Refuse();
+                }
+                else if (isDarkovCurrency)
+                {
+                    if (cost > profile.Ammo.GetValueOrDefault(costId))
+                        return Refuse();
+                }
+                else if (spendMain is null && cost > profile.Ammo.GetValueOrDefault(costId))
+                {
+                    return Refuse();
+                }
+            }
 
             var changedSlots = new List<PbW>();
-            if (!GiveBagThenStash(profile, cfg, amount, changedSlots))
+            var changedMoney = new HashSet<uint>();
+            int stashBefore = profile.EffectiveStashSlots();
+            int bagBefore = profile.EffectiveBagSlots();
+            int safeBefore = profile.SafeBoxSlots;
+
+            // For barter (以物换物), consume materials first so freed slots can hold the traded item; roll back if placement still fails.
+            if (cost > 0 && isBarter)
+            {
+                if (!Take(profile, costId, (uint)cost, changedSlots))
+                    return Refuse();
+            }
+
+            bool placed = GrantPurchasedItem(profile, cfg, amount, changedSlots, changedMoney);
+            if (!placed)
+            {
+                if (cost > 0 && isBarter)
+                    GiveBagThenStash(profile, costId, (uint)cost, changedSlots);
                 return Refuse();
-            profile.Ammo[currency] = (uint)(profile.Ammo.GetValueOrDefault(currency) - cost);
+            }
+
+            if (cost > 0)
+            {
+                if (isDarkovCurrency)
+                {
+                    profile.Ammo[costId] = (uint)(profile.Ammo.GetValueOrDefault(costId) - cost);
+                    changedMoney.Add(costId);
+                }
+                else if (isMainCurrency)
+                {
+                    if (spendMain is not null)
+                    {
+                        if (cost > uint.MaxValue || !spendMain(costId, (uint)cost))
+                        {
+                            // Undo placed item if main-account balance (e.g. Item 1 坍塌晶条) was insufficient.
+                            UndoPurchasedItem(profile, cfg, amount, changedSlots, changedMoney);
+                            return Refuse();
+                        }
+                    }
+                    else
+                    {
+                        profile.Ammo[costId] = (uint)(profile.Ammo.GetValueOrDefault(costId) - cost);
+                        changedMoney.Add(costId);
+                    }
+                }
+            }
+
             profile.Bought[goodId] = bought + times;
             profile.TotalStoreBuys += times;
             var packets = new List<(ushort, byte[])>
             {
                 // Apply refreshed store stock before inventory update triggers a UI redraw (PR #21).
                 (StoreBuyReply, StoreList(profile, store).ToArray()),
-                (ItemUpdate, Update(changedSlots, profile, cost > 0 ? [currency] : [])),
+                (ItemUpdate, Update(changedSlots, profile, changedMoney)),
             };
+            if (profile.EffectiveBagSlots() != bagBefore)
+                packets.Add(ContainerCapSync(0, profile));
+            if (profile.SafeBoxSlots != safeBefore)
+                packets.Add(ContainerCapSync(1, profile));
+            if (profile.EffectiveStashSlots() != stashBefore)
+                packets.Add(ContainerCapSync(3, profile));
             foreach (uint qid in DarkovQuests.SyncLobbyProgress(profile, boughtCount: times))
                 packets.Add((DarkovQuests.UpdateReply, new PbW().M(1, DarkovQuests.Write(qid, profile.Quests[qid])).ToArray()));
             return (packets, true);
+        }
+
+        private static bool GrantPurchasedItem(DarkovProfile profile, uint cfg, uint amount, List<PbW> changedSlots, HashSet<uint> changedMoney)
+        {
+            if (cfg == 33800001)
+            {
+                profile.ExtraBagSlots = Math.Min(40, profile.ExtraBagSlots + (int)amount);
+                profile.Normalize();
+                return true;
+            }
+            if (cfg == 33800002)
+            {
+                profile.StashSlots = Math.Min(350, profile.StashSlots + (int)amount);
+                profile.Normalize();
+                return true;
+            }
+            if (cfg == 33800003)
+            {
+                profile.SafeBoxSlots = Math.Min(9, profile.SafeBoxSlots + (int)amount);
+                profile.Normalize();
+                return true;
+            }
+            if (cfg / 10000 == 304)
+            {
+                profile.Ammo[cfg] = profile.Ammo.GetValueOrDefault(cfg) + amount;
+                changedMoney.Add(cfg);
+                return true;
+            }
+            if (cfg / 1000000 == 306)
+            {
+                int freeSlots = profile.AttachmentStorage.Count(s => s is null);
+                if (freeSlots < amount)
+                    return false;
+                profile.RecordGallery(cfg);
+                var info = RawTables.ById("EsItemData").GetValueOrDefault(cfg);
+                for (uint n = 0; n < amount; n++)
+                {
+                    int free = profile.AttachmentStorage.FindIndex(s => s is null);
+                    var mod = new DItem { Uid = profile.NewUid(), Cfg = cfg, Count = 1, IsModDur = true };
+                    if (info is not null && info.U(13) > 0)
+                        mod.DurCur = mod.DurMax = (uint)info.U(13);
+                    profile.AttachmentStorage[free] = mod;
+                    changedSlots.Add(Slot(11, free, mod));
+                }
+                return true;
+            }
+            return GiveBagThenStash(profile, cfg, amount, changedSlots);
+        }
+
+        private static void UndoPurchasedItem(DarkovProfile profile, uint cfg, uint amount, List<PbW> changedSlots, HashSet<uint> changedMoney)
+        {
+            if (cfg == 33800001)
+            {
+                profile.ExtraBagSlots = Math.Max(0, profile.ExtraBagSlots - (int)amount);
+                profile.Normalize();
+            }
+            else if (cfg == 33800002)
+            {
+                profile.StashSlots = Math.Max(DarkovProfile.BaseStashSlots, profile.StashSlots - (int)amount);
+                profile.Normalize();
+            }
+            else if (cfg == 33800003)
+            {
+                profile.SafeBoxSlots = Math.Max(1, profile.SafeBoxSlots - (int)amount);
+                profile.Normalize();
+            }
+            else if (cfg / 10000 == 304)
+            {
+                uint cur = profile.Ammo.GetValueOrDefault(cfg);
+                profile.Ammo[cfg] = cur >= amount ? cur - amount : 0;
+                changedMoney.Remove(cfg);
+            }
+            else if (cfg / 1000000 == 306)
+            {
+                TakeForQuest(profile, cfg, amount, changedSlots);
+            }
+            else
+            {
+                Take(profile, cfg, amount, changedSlots);
+            }
         }
 
         private static (List<(ushort, byte[])>, bool) Sell(PbMsg request, DarkovProfile profile)
