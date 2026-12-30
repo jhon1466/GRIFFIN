@@ -1,47 +1,25 @@
 ﻿using Griffin.Common.Networking;
 using Griffin.Common.Proto;
-using Griffin.Common.Table;
 using Griffin.GameServer.Services;
 
 namespace Griffin.GameServer.Handlers
 {
     public sealed class QuestCountHandler(
-        ITableService tableService,
-        IAccountStateService accountState,
         IDailyQuestProgressService questProgress,
+        IDailyQuestRewardService dailyRewards,
         IAchievementService achievements,
         ISimCombatWeekService week,
         ILobbyMiniGameService miniGames,
-        IResourceService resourceService,
         IBattlepassService battlepass,
         IEventTaskService eventTasks,
         ILobbyCookingService cooking,
-        IItemService itemService, TreasureHandler treasure, Services.Darkov.IDarkovSeasonService? darkovSeason = null, IControlRoomExamineService? gunExamine = null) : QuestCountHandlerBase
+        TreasureHandler treasure, Services.Darkov.IDarkovSeasonService? darkovSeason = null, IControlRoomExamineService? gunExamine = null) : QuestCountHandlerBase
     {
-        private const string PointsDayKey = "quest.daily.points-day";
-
-        /// <summary>The daily activity points start again at 0 every game day, as in the official game (A-206).</summary>
-        // 8000 is an item, not a resource (type 1): read through the resources it was always 0, so it was never reset and the chest bar kept
-        // yesterday's points (R-114)
-        private SC_Items? ResetDailyPoints(uint uid)
-        {
-            string today = GameDay.Key();
-            if (accountState.Get<string>(uid, PointsDayKey) == today)
-                return null;
-            int balance = itemService.GetBalance(uid, CommonQuestHandler.DailyPointsItem);
-            SC_Items? update = null;
-            if (balance > 0 && itemService.TrySpend(uid, new Dictionary<uint, int> { [CommonQuestHandler.DailyPointsItem] = balance }, out SC_Items spent))
-                update = spent;
-            accountState.Set(uid, PointsDayKey, today);
-            return update;
-        }
-
         public override void HandleQuestCount(CS_QuestCount request, Connection connection)
         {
             var quest = new Quest
             {
-                DailyRewardsGroup = tableService.GetTable<DailyRewardGroupData>()
-                    .FirstOrDefault(group => group.Id == 1)?.Id ?? 1,
+                DailyRewardsGroup = DailyQuestRewardService.RewardGroup,
                 AlreadyReadQuests = { 7, 5, 10, 12, 11, 6 },
                 QuestSeqId = 0,
                 KEOFPBKDLEK = 1732339616,
@@ -49,28 +27,9 @@ namespace Griffin.GameServer.Handlers
 
             if (connection.Account is not null)
             {
-                if (ResetDailyPoints(connection.Account.Uid) is { } pointsReset)
-                    connection.SendAutoEncrypted(pointsReset);
-                DailyQuestClaimState state = accountState.Get<DailyQuestClaimState>(connection.Account.Uid, "quest.daily.claims")
-                    ?? new DailyQuestClaimState();
-                if (!string.Equals(state.Day, CommonQuestHandler.ChinaDateKey(), StringComparison.Ordinal))
-                    state = new DailyQuestClaimState { Day = CommonQuestHandler.ChinaDateKey() };
-
-                CommonQuestCounters daily = new() { Type = CommonQuestCounters.Types.Type.Daily };
-                foreach (DailyQuestData data in tableService.GetTable<DailyQuestData>())
-                {
-                    daily.Rewards[data.Id] = state.ClaimedQuests.Contains(data.Id);
-                    daily.JGOJBNHMJJH[data.Id] = questProgress.GetProgress(connection.Account.Uid, data.Id);
-                }
-
-                DailyRewardGroupData? rewardGroup = tableService.GetTable<DailyRewardGroupData>()
-                    .FirstOrDefault(group => group.Id == quest.DailyRewardsGroup);
-                if (rewardGroup is not null)
-                {
-                    foreach (uint phaseId in rewardGroup.RewardList)
-                        daily.PhaseRewards[phaseId] = state.ClaimedPhases.Contains(phaseId);
-                }
-
+                var daily = dailyRewards.Counters(connection.Account.Uid, out var reset);
+                if (reset is not null)
+                    connection.SendAutoEncrypted(reset);
                 quest.Counters.Add(daily);
                 var cafe = cooking.CafeTasks(connection.Account.Uid, connection.GameClockSeconds());
                 if (cafe.JGOJBNHMJJH.Count > 0)

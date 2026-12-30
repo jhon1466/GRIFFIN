@@ -12,7 +12,7 @@ namespace Griffin.GameServer.Services
     /// from its own table by <c>dummy_id</c>). The battle itself waits for a capture of the official server: the defence of a real opponent
     /// travels as client battle data the tables do not describe.
     /// </summary>
-    public sealed class NrtPvpService(ITableService tables, IAccountStateService accountState, IGuildService guilds, IServerStateStore store, IServiceProvider? services = null) : INrtPvpService
+    public sealed class NrtPvpService(ITableService tables, IAccountStateService accountState, IGuildService guilds, IServerStateStore store) : INrtPvpService
     {
         private const string Key = "pvp.nrt.v1";
         private static readonly object Gate = new();
@@ -205,16 +205,13 @@ namespace Griffin.GameServer.Services
         /// player{slot}_add on a win, _cost on a loss; a real defender gets defender_cost/defender_add the other way), the reward of the level
         /// (atk_win_reward / atk_lose_reward), the season counters and a history line on both sides. Returns the new rank and the old points.
         /// </summary>
-        public (NrtPvpRank Rank, int OldPoints, List<(uint Item, int Count)> Rewards) Resolve(uint uid, long opponentId, bool won)
+        public (NrtPvpRank Rank, int OldPoints, List<(uint Item, int Count)> Rewards, bool Resolved) Resolve(uint uid, long opponentId, bool won)
         {
-            // R-103: an arena fight is condition class 301 link 3014 (实兵演习 tasks of the battle pass and events), like the official counter [301]
-            if (services is not null)
-                DeferredConditions.Add(services, uid, 301, "3014");
             State state = Load(uid);
             int old = state.Points;
             List<(uint Item, int Count)> rewards = [];
             if (!Opponents(state).TryGetValue(opponentId, out NrtPvpOpponent? opponent))
-                return (Rank(uid, state), old, rewards);
+                return (Rank(uid, state), old, rewards, false);
             NrtpvpLevelData? level = Level(state.Points);
             NrtpvpPointsData? points = tables.GetTable<NrtpvpPointsData>().FirstOrDefault(p => p.Id == (level?.LevelId ?? 1));
             int slot = (int)Math.Min(opponent.Idx, 4);
@@ -251,7 +248,7 @@ namespace Griffin.GameServer.Services
                 AddHistory(theirs, new NrtPvpHistory { BattleId = theirs.NextBattleId++, Positive = false, Result = !won, BattleTime = now, Opponent = attacker, ChangePoint = defChange });
                 Save(defender, theirs);
             }
-            return (Rank(uid, state), old, rewards);
+            return (Rank(uid, state), old, rewards, true);
         }
 
         private static void AddHistory(State state, NrtPvpHistory line)
@@ -316,7 +313,7 @@ namespace Griffin.GameServer.Services
         IEnumerable<PvpDefend> Defends(NrtPvpService.State state);
         Dictionary<long, NrtPvpOpponent> Refresh(uint uid, NrtPvpService.State state);
         Dictionary<long, NrtPvpOpponent> Opponents(NrtPvpService.State state);
-        (NrtPvpRank Rank, int OldPoints, List<(uint Item, int Count)> Rewards) Resolve(uint uid, long opponentId, bool won);
+        (NrtPvpRank Rank, int OldPoints, List<(uint Item, int Count)> Rewards, bool Resolved) Resolve(uint uid, long opponentId, bool won);
         IEnumerable<NrtPvpHistory> History(NrtPvpService.State state);
         List<uint> ClaimDaily(uint uid, IEnumerable<uint> phases, List<(uint Item, int Count)> rewards);
     }

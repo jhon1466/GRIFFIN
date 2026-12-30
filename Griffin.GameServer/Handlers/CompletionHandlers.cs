@@ -103,10 +103,8 @@ namespace Griffin.GameServer.Handlers
     /// Claim completed dailies, daily point rewards and supported bedroom drink milestones.
     /// </summary>
     public sealed class MultiQuestTypeHandler(
-        ITableService tableService,
-        IAccountStateService accountState,
         IDailyQuestProgressService questProgress,
-        IRewardService rewardService,
+        IDailyQuestRewardService dailyRewards,
         ILobbyCookingService cooking,
         IControlRoomExamineService? gunExamine = null) : MultiQuestTypeHandlerBase
     {
@@ -117,43 +115,9 @@ namespace Griffin.GameServer.Handlers
 
             uint uid = connection.Account.Uid;
             List<IMessage> messages = [];
+            DailyClaim? daily = null;
             if (request.Types_.Contains(CommonQuestCounters.Types.Type.Daily))
-            {
-                lock (AccountLock.For(uid))
-                {
-                    DailyQuestClaimState state = accountState.Get<DailyQuestClaimState>(uid, "quest.daily.claims") ?? new DailyQuestClaimState();
-                    if (state.Day != CommonQuestHandler.ChinaDateKey())
-                        state = new DailyQuestClaimState { Day = CommonQuestHandler.ChinaDateKey() };
-
-                    foreach (DailyQuestData quest in tableService.GetTable<DailyQuestData>())
-                    {
-                        if (state.ClaimedQuests.Contains(quest.Id) || !questProgress.IsComplete(uid, quest.Id))
-                            continue;
-                        int before = messages.Count;
-                        foreach ((uint item, uint count) in quest.RewardList)
-                            if (count > 0 && count <= int.MaxValue)
-                                rewardService.Grant(uid, item, (int)count, messages);
-                        if (messages.Count > before || quest.RewardList.Count == 0)
-                            state.ClaimedQuests.Add(quest.Id);
-                    }
-
-                    uint points = questProgress.GetPoints(uid);
-                    foreach (uint phaseId in tableService.GetTable<DailyRewardGroupData>().Where(g => g.Id == 1).SelectMany(g => g.RewardList))
-                    {
-                        DailyRewardData? phase = tableService.GetTable<DailyRewardData>().FirstOrDefault(r => r.Id == phaseId);
-                        if (phase is null || state.ClaimedPhases.Contains(phaseId) || points < phase.Value)
-                            continue;
-                        int before = messages.Count;
-                        foreach ((uint item, uint count) in phase.RewardList)
-                            if (count > 0 && count <= int.MaxValue)
-                                rewardService.Grant(uid, item, (int)count, messages);
-                        if (messages.Count > before)
-                            state.ClaimedPhases.Add(phaseId);
-                    }
-
-                    accountState.Set(uid, "quest.daily.claims", state);
-                }
-            }
+                daily = dailyRewards.Claim(uid, messages, questIds: null, phaseIds: null);
 
             if (request.Types_.Contains(CommonQuestCounters.Types.Type.LobbyBedRoom))
             {
@@ -190,6 +154,7 @@ namespace Griffin.GameServer.Handlers
 
             messages.Add(new SC_MultiQuestTypeTakeReward { Types_ = { request.Types_ } });
             connection.SendAutoEncrypted(messages.ToArray());
+            daily?.Notify(uid, questProgress);
         }
     }
 
@@ -242,6 +207,7 @@ namespace Griffin.GameServer.Handlers
         IAccountStateService accountState,
         IRewardService rewardService,
         IItemUseService itemUse,
+        IDailyQuestProgressService questProgress,
         IStaminaService staminaService,
         ILobbyCookingService cooking) : RaidHandlerBase
     {
@@ -284,6 +250,7 @@ namespace Griffin.GameServer.Handlers
                     }
 
                     connection.SendRawPacket((ushort)MsgId.MsgScStaminaTypeResourceUpdate, StaminaService.BuildUpdatePayload(101, balance));
+                    questProgress.AddCondition(uid, conditionClass: 2, link: "1000", amount: (uint)cost);
                 }
                 else if (!itemUse.Spend(uid, new Dictionary<uint, int> { [costItem] = (int)cost }, messages))
                 {
@@ -341,6 +308,7 @@ namespace Griffin.GameServer.Handlers
                 ModWish.CurrentEffect = 0;
             }
 
+            questProgress.CountSupplyWins(uid, stage, request.RaidTimes);
             if (costItem == 101 && cost > 0)
                 cache.Cache.AddRange(cooking.GrantCafeDrops(uid, connection.GameClockSeconds(), (uint)cost, messages));
             reply.Drops.Drop.DropCache.Add(cache);

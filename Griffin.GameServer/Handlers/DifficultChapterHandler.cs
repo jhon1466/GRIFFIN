@@ -13,6 +13,7 @@ public sealed class DifficultChapterHandler(
     ITableService tableService,
     IAccountStateService accountState,
     IResourceService resources,
+    IDailyQuestProgressService questProgress,
     IStaminaService staminaService,
     IRewardService rewardService,
     ILobbyCookingService cooking) : DifficultChapterHandlerBase
@@ -147,8 +148,11 @@ public sealed class DifficultChapterHandler(
             if (resourceCost.Count > 0)
                 connection.Send(update!);
             if (staminaCost > 0 && staminaBalance is not null)
+            {
                 connection.SendRawPacket((ushort)MsgId.MsgScStaminaTypeResourceUpdate,
                     StaminaService.BuildUpdatePayload(101, staminaBalance));
+                questProgress.AddCondition(uid, conditionClass: 2, link: "1000", amount: (uint)staminaCost);
+            }
             connection.Send(new SC_DifficultChapterRaid
             {
                 Chapter = chapter.Id,

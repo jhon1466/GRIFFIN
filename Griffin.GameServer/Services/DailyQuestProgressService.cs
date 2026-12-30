@@ -6,13 +6,11 @@ namespace Griffin.GameServer.Services;
 
 public interface IDailyQuestProgressService : IGameService
 {
-    uint GetProgress(uint accountUid, uint questId);
+    IReadOnlyDictionary<uint, uint> Snapshot(uint uid, string day);
 
-    bool IsComplete(uint accountUid, uint questId);
+    void CountSupplyWins(uint uid, StageData stage, uint times = 1);
 
-    uint GetPoints(uint accountUid);
-
-    void AddCondition(uint accountUid, uint conditionClass, string? link = null, uint amount = 1);
+    void AddCondition(uint accountUid, uint conditionClass, string? link = null, uint amount = 1, bool countDaily = true);
 
     /// <summary>The daily quest progress as the client reads it: player counters of system 3 (one sync per value).</summary>
     IReadOnlyList<SC_PlayerStatusCounterSync> CounterSyncs(uint accountUid);
@@ -37,8 +35,18 @@ public sealed class DailyQuestProgressService(
     /// </summary>
     public const uint DailyCounterSystem = 3;
 
-    public IReadOnlyList<SC_PlayerStatusCounterSync> CounterSyncs(uint accountUid) =>
-        Syncs(tableService.GetTable<DailyQuestData>().Where(row => row.Id != 0).Select(row => (row.Id, GetProgress(accountUid, row.Id))));
+    public IReadOnlyDictionary<uint, uint> Snapshot(uint uid, string day)
+    {
+        lock (AccountLock.For(uid))
+        {
+            var state = GetState(uid, day);
+            return tableService.GetTable<DailyQuestData>().Where(row => row.Id != 0)
+                .ToDictionary(row => row.Id, row => Progress(state, row));
+        }
+    }
+
+    public IReadOnlyList<SC_PlayerStatusCounterSync> CounterSyncs(uint uid) =>
+        Syncs(Snapshot(uid, GameDay.Key()).Select(pair => (pair.Key, pair.Value)));
 
     private static List<SC_PlayerStatusCounterSync> Syncs(IEnumerable<(uint QuestId, uint Value)> values) =>
         values.GroupBy(pair => pair.Value)
@@ -67,23 +75,18 @@ public sealed class DailyQuestProgressService(
     /// <summary>
     /// Condition classes (<c>DailyQuestData</c> col 10, meaning read from the quest texts 6252-6279) the server counts: 400 login, 750 lounge,
     /// 2/1000 stamina spent, 201/3800 directed research wins (stage type 41), 201/21001 daily duty wins (type 42), 209/1098 supply battle wins
-    /// (type 14; ASSUMPTION: "supply" = StageData type 14), 1303/4015 gifts given, 1504/41001 control room dispatches, 3621/32007 dishes
-    /// cooked and 4110/32017 plant waterings. ASSUMPTION: the rest (301 live-troop exercise = PvP, 407 puzzle exchange, 1118 Darkov front) belong
-    /// to modes or requests the server does not run, so they count as DONE (before this a "claim all" answered "claimed" and paid nothing).
+    /// (SimCombatResourceData), 1303/4015 gifts given, 1504/41001 control room dispatches, 3621/32007 dishes
+    /// cooked, 4110/32017 plant waterings, 301/3014 arena wins, 407/2 gem stamina refills and 1118/21001 settled guild battles (尘烟前线).
+    /// Untracked conditions still use the fallback below.
     /// </summary>
     private static bool IsCounted(DailyQuestData row) =>
         row.Reward is 400 or 750 || (row.Reward == 2 && row.Link == "1000") || (row.Reward == 201 && row.Link is "3800" or "21001")
         || (row.Reward == 209 && row.Link == "1098") || (row.Reward == 1303 && row.Link == "4015") || (row.Reward == 1504 && row.Link == "41001")
-        || (row.Reward == 3621 && row.Link == "32007") || (row.Reward == 4110 && row.Link == "32017");
-    private const uint PointsPerCompletedMission = 20;
-    private static readonly TimeSpan ChinaOffset = TimeSpan.FromHours(8);
+        || (row.Reward == 3621 && row.Link == "32007") || (row.Reward == 4110 && row.Link == "32017")
+        || (row.Reward == 301 && row.Link == "3014") || (row.Reward == 407 && row.Link == "2") || (row.Reward == 1118 && row.Link == "21001");
 
-    public uint GetProgress(uint accountUid, uint questId)
+    private static uint Progress(DailyQuestProgressState state, DailyQuestData row)
     {
-        DailyQuestData? row = Find(questId);
-        if (row is null)
-            return 0;
-
         if (!IsCounted(row))
         {
             if (FreshStartOptions.IsEnabled && TableFields.U(row, 12) is 14000u or 99103u)
@@ -91,64 +94,59 @@ public sealed class DailyQuestProgressService(
             return row.MFGPFKBGFKF;
         }
 
-        DailyQuestProgressState state = GetState(accountUid);
-        return Math.Min(state.Progress.GetValueOrDefault(questId), row.MFGPFKBGFKF);
+        return Math.Min(state.Progress.GetValueOrDefault(row.Id), row.MFGPFKBGFKF);
     }
 
-    public bool IsComplete(uint accountUid, uint questId)
+    // Both battles and sweeps use the resource-stage list. Directed Research counts for both tasks.
+    public void CountSupplyWins(uint uid, StageData stage, uint times = 1)
     {
-        DailyQuestData? row = Find(questId);
-        return row is not null && row.MFGPFKBGFKF > 0 && GetProgress(accountUid, questId) >= row.MFGPFKBGFKF;
+        if (!tableService.GetTable<SimCombatResourceData>().Any(row => row.Id == stage.Id))
+            return;
+        AddCondition(uid, conditionClass: 209, link: "1098", amount: times);
+        if (TableFields.U(stage, 20) == 41)
+            AddCondition(uid, conditionClass: 201, link: "3800", amount: times);
     }
 
-    public uint GetPoints(uint accountUid)
-    {
-        var completed = tableService.GetTable<DailyQuestData>()
-            .Count(row => row.MFGPFKBGFKF > 0 && GetProgress(accountUid, row.Id) >= row.MFGPFKBGFKF);
-        return checked((uint)completed * PointsPerCompletedMission);
-    }
-
-    public void AddCondition(uint accountUid, uint conditionClass, string? link = null, uint amount = 1)
+    public void AddCondition(uint accountUid, uint conditionClass, string? link = null, uint amount = 1, bool countDaily = true)
     {
         if (conditionClass == 0 || amount == 0)
             return;
 
         battlepass?.OnCondition(accountUid, conditionClass, link, amount);
         eventTasks?.OnCondition(accountUid, conditionClass, link, amount);
+        if (!countDaily)
+            return;
+
         List<SC_PlayerStatusCounterSync> toPush;
         lock (AccountLock.For(accountUid))
         {
-            DailyQuestProgressState state = GetState(accountUid);
-            List<uint> changed = [];
-            foreach (DailyQuestData row in tableService.GetTable<DailyQuestData>()
-                         .Where(candidate => candidate.Reward == conditionClass
-                             && (link is null || candidate.Link == link)))
+            var rows = tableService.GetTable<DailyQuestData>().Where(row => row.Reward == conditionClass
+                && (link is null || row.Link == link) && row.MFGPFKBGFKF > 0 && IsCounted(row));
+            DailyQuestProgressState? state = null;
+            List<(uint QuestId, uint Value)> changed = [];
+            foreach (var row in rows)
             {
-                if (row.MFGPFKBGFKF == 0)
-                    continue;
-
+                state ??= GetState(accountUid, GameDay.Key());
                 uint current = state.Progress.GetValueOrDefault(row.Id);
-                state.Progress[row.Id] = (uint)Math.Min((ulong)row.MFGPFKBGFKF, (ulong)current + amount);
-                changed.Add(row.Id);
+                if (current >= row.MFGPFKBGFKF)
+                    continue;
+                uint value = current + Math.Min(amount, row.MFGPFKBGFKF - current);
+                state.Progress[row.Id] = value;
+                changed.Add((row.Id, value));
             }
-
+            if (state is null || changed.Count == 0)
+                return;
             accountState.Set(accountUid, StateKey, state);
-            toPush = changed.Count > 0 ? Syncs(changed.Distinct().Select(id => (id, GetProgress(accountUid, id)))) : [];
+            toPush = Syncs(changed);
         }
 
         Push(accountUid, toPush);
     }
 
-    private DailyQuestData? Find(uint questId) =>
-        tableService.GetTable<DailyQuestData>().FirstOrDefault(row => row.Id == questId);
-
-    private DailyQuestProgressState GetState(uint accountUid)
+    private DailyQuestProgressState GetState(uint accountUid, string today)
     {
-        DailyQuestProgressState? state = accountState.Get<DailyQuestProgressState>(accountUid, StateKey);
-        string today = GameDay.Key();
-        if (state is null || state.Day != today)
-            state = new DailyQuestProgressState { Day = today };
-        return state;
+        var state = accountState.Get<DailyQuestProgressState>(accountUid, StateKey);
+        return state?.Day == today ? state : new DailyQuestProgressState { Day = today };
     }
 }
 
