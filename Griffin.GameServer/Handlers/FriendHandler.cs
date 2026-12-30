@@ -13,13 +13,13 @@ namespace Griffin.GameServer.Handlers
     public sealed class FriendHandler(
         IAccountStateService accountState,
         IAccountService accounts,
-        IProfileService profiles,
         IGuildService guilds) : FriendHandlerBase
     {
         private const string FriendsKey = "social.friends.v1";
         private const string ApplicationsKey = "social.friend-applications.v1";
         private const string MarksKey = "social.friend-marks.v1";
         private const string SubscriptionsKey = "social.friend-subscriptions.v1";
+        private const int MaxRecommendations = 20;
 
         public override void HandleFriends(CS_Friends request, Connection connection)
         {
@@ -62,8 +62,41 @@ namespace Griffin.GameServer.Handlers
             connection.Send(new SC_FriendSearch { Friend = friend?.User ?? new BinaryUser() });
         }
 
-        public override void HandleFriendRecommend(CS_FriendRecommend request, Connection connection) =>
-            connection.Send(new SC_FriendRecommend());
+        public override void HandleFriendRecommend(CS_FriendRecommend request, Connection connection)
+        {
+            SC_FriendRecommend response = new();
+            if (connection.Account is null)
+            {
+                connection.Send(response);
+                return;
+            }
+
+            uint selfUid = connection.Account.Uid;
+            HashSet<ulong> excluded = Load<List<ulong>>(selfUid, FriendsKey).ToHashSet();
+            excluded.Add(selfUid);
+            excluded.Add(1UL); // built-in local contact (Nikketa) is always in every friend list
+
+            List<(uint Uid, bool Online, DateTime LastLogin)> candidates = [];
+            foreach (uint uid in accounts.AllUids())
+            {
+                if (excluded.Contains(uid))
+                    continue;
+                AccountEntity? account = accounts.GetByUid(uid);
+                if (account is null)
+                    continue;
+                candidates.Add((uid, guilds.Online(uid), account.TimeLastLogin));
+            }
+
+            foreach (var candidate in candidates
+                .OrderByDescending(c => c.Online)
+                .ThenByDescending(c => c.LastLogin)
+                .Take(MaxRecommendations))
+            {
+                response.Friends.Add(guilds.Binary(candidate.Uid));
+            }
+
+            connection.SendAutoEncrypted(response);
+        }
 
         public override void HandleFriendSetMark(CS_FriendSetMark request, Connection connection)
         {
@@ -256,30 +289,10 @@ namespace Griffin.GameServer.Handlers
             if (account is null)
                 return null;
 
-            ProfileState profile = profiles.Get(account.Uid);
-            User user = new()
-            {
-                Uid = account.Uid,
-                Name = string.IsNullOrWhiteSpace(profile.Name) ? "griffin" : profile.Name,
-                Level = 60,
-                Sex = Sex.Female,
-                Birthday = 101,
-                Portrait = 21089,
-                PortraitFrame = 24164,
-                GunNum = (uint)account.Guns.Count,
-                GuildId = guilds.Of(account.Uid)?.Id ?? 0,
-                GuildName = guilds.Of(account.Uid)?.Name ?? string.Empty,
-            };
-            profiles.ApplyTo(account.Uid, user);
             return new Friend
             {
                 Id = uid,
-                User = new BinaryUser
-                {
-                    Data = user.ToByteString(),
-                    IHNCKKDOJLL = new MNCIHOEMEMP { IKDMNOBMIFE = 1 },
-                    KAEDHCMMJKP = new MPHCOCKNKGA(),
-                },
+                User = guilds.Binary(account.Uid),
             };
         }
 

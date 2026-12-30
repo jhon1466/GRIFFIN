@@ -5,6 +5,9 @@ public sealed class ArgumentAttribute : Attribute
 {
     public string Name { get; }
     public string Description { get; }
+    public string? DescriptionEn { get; set; }
+    public string? DescriptionZh { get; set; }
+    public string? DescriptionJa { get; set; }
 
     /// <summary>
     /// Regex pattern the argument value must match. Defaults to <c>".*"</c> (accept anything).

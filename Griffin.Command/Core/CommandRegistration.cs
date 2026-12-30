@@ -9,7 +9,10 @@ public sealed record CommandRegistration(
     string Usage,
     CommandSource AllowedSources,
     Type CommandType,
-    IReadOnlyList<ArgumentRegistration> Arguments);
+    IReadOnlyList<ArgumentRegistration> Arguments,
+    string? DescriptionEn = null,
+    string? DescriptionZh = null,
+    string? DescriptionJa = null);
 
 public sealed record ArgumentRegistration(
     string Name,
@@ -17,4 +20,7 @@ public sealed record ArgumentRegistration(
     bool Required,
     ArgumentFlags Flags,
     Regex Pattern,
-    PropertyInfo Property);
+    PropertyInfo Property,
+    string? DescriptionEn = null,
+    string? DescriptionZh = null,
+    string? DescriptionJa = null);

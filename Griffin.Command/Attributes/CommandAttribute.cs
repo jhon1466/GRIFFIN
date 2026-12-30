@@ -5,6 +5,9 @@ public sealed class CommandAttribute : Attribute
 {
     public string Name { get; }
     public string Description { get; }
+    public string? DescriptionEn { get; set; }
+    public string? DescriptionZh { get; set; }
+    public string? DescriptionJa { get; set; }
     public string Usage { get; }
     public CommandSource AllowedSources { get; }
 

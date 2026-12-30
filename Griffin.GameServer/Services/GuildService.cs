@@ -13,7 +13,7 @@ namespace Griffin.GameServer.Services
     /// players act on the same guild from different connections. Limits come from <c>GuildLevelData</c> (column 4 members, column 5 managers) (R-78).
     /// </summary>
     public sealed class GuildService(IServerStateStore store, IAccountService accounts, IProfileService profiles, ITableService tables,
-        ConnectionManager connections) : IGuildService
+        ConnectionManager connections, IAccountStateService accountState, IPlayerLevelService playerLevel) : IGuildService
     {
         private const string Key = "guilds.v1";
         private static readonly object Gate = new();
@@ -257,25 +257,29 @@ namespace Griffin.GameServer.Services
             AccountEntity? account = accounts.GetByUid(uid);
             ProfileState profile = profiles.Get(uid);
             Guild? guild = Of(uid);
+            bool fresh = accountState.Get<bool?>(uid, FreshStartOptions.StateKey) ?? FreshStartOptions.IsFresh(uid);
+            uint level = playerLevel.GetLevel(uid);
             User user = new()
             {
                 Uid = uid,
-                Name = string.IsNullOrWhiteSpace(profile.Name) ? "griffin" : profile.Name,
-                Level = 60,
-                Sex = Sex.Female,
+                Name = string.IsNullOrWhiteSpace(profile.Name)
+                    ? (fresh ? FreshStartOptions.InitialName : "griffin")
+                    : profile.Name,
+                Level = level,
+                Sex = fresh ? FreshStartOptions.InitialSex : Sex.Female,
                 Birthday = profile.Birthday ?? 101,
-                Portrait = profile.Portrait ?? 21089,
-                PortraitFrame = profile.PortraitFrame ?? 24164,
+                Portrait = profile.Portrait ?? (fresh ? 21999u : 21089u),
+                PortraitFrame = profile.PortraitFrame ?? (fresh ? 0u : 24164u),
                 Motto = profile.Motto ?? string.Empty,
                 GunNum = (uint)(account?.Guns.Count ?? 0),
                 GuildId = guild?.Id ?? 0,
                 GuildName = guild?.Name ?? string.Empty,
                 // the card of another player (profile, guild members, friends) needs the same fields as the player's own login: without title,
                 // medal, stage, achievement level and creation time the client did not open it (official capture of 2026-12-17, R-91)
-                Title = 25000,
-                Medal = 22010,
-                MaxStage = 10106,
-                AchievementLevel = 16843009,
+                Title = fresh ? 25001u : 25000u,
+                Medal = fresh ? 22001u : 22010u,
+                MaxStage = fresh ? 10106u : 31065u,
+                AchievementLevel = fresh ? 1u : 16843009u,
                 CreatTime = account is null ? 0 : new DateTimeOffset(DateTime.SpecifyKind(account.TimeCreated, DateTimeKind.Utc)).ToUnixTimeSeconds(),
                 NewMedal = { 22081, 22082, 22083, 22084 },
                 AchievementNum = { 73, 95, 120, 108, 78 },
