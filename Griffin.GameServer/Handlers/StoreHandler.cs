@@ -15,7 +15,8 @@ namespace Griffin.GameServer.Handlers
         IRewardService rewardService,
         IItemUseService itemUse,
         IItemService itemService,
-        IAccountStateService accountState) : StoreHandlerBase
+        IAccountStateService accountState,
+        IDailyQuestProgressService questProgress) : StoreHandlerBase
     {
         private const string PurchasesKey = "store.purchases";
         private const string ManualRefreshKey = "store.manual-refresh.v1";
@@ -378,6 +379,10 @@ namespace Griffin.GameServer.Handlers
             messages.Add(new SC_StoreHistoryUp { Id = good.Id, History = new StoreHistory { Count = bought + quantity, Total = LimitOf(good) } });
             obtained.AddRange(rewards.Select(reward => (reward.ItemId, (int)Math.Min(int.MaxValue, (long)reward.Count * quantity))));
             SavePurchases(uid, purchases, good);
+
+            // Daily quest 8 requires the gem refill. Other items and free recovery also add stamina.
+            if (good.Id == 3006 && priceType == 1 && totalPrice > 0 && rewards.Any(r => r.ItemId == 101))
+                questProgress.AddCondition(uid, conditionClass: 407, link: "2", amount: quantity);
 
             messages.AddRange(granted);
             messages.Add(spent);

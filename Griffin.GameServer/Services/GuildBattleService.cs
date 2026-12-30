@@ -6,8 +6,8 @@ using static Griffin.GameServer.Services.GuildService;
 namespace Griffin.GameServer.Services
 {
     /// <summary>
-    /// The guild battle (尘烟前线, R-80). Seasons come from <c>GuildBattleBaseData</c> (column 2 start, 3 end); between two seasons the latest one
-    /// stays open, so the mode can be played on a private server all year (a new season replaces it when it starts). Missions are
+    /// The guild battle (尘烟前线, R-80). Tickets are available during the active window in
+    /// <c>GuildBattleBaseData</c> (columns 2 and 4). Outside the window, the last season can still be viewed.
     /// <c>GuildBattleMissionData</c> (column 2 stage, 5 score grades, 7 best score, 8..12 the reward of each grade). Every battle of a member adds
     /// its score to the member and to the guild; <c>GuildIndividualrewardCData</c> / <c>GuildGuildrewardCData</c> (column 3 score, 4 reward) are
     /// claimed once a season. When the season changes the guild gets the rank supply (804001..804005 by <c>GuildBattleRankData</c>, the top
@@ -15,7 +15,7 @@ namespace Griffin.GameServer.Services
     /// bought for the price of column 21.
     /// </summary>
     public sealed class GuildBattleService(IGuildService guilds, ITableService tables, IAccountStateService accountState, IItemUseService items,
-        IResourceService resources, IRewardService rewards) : IGuildBattleService
+        IItemService inventory, IRewardService rewards) : IGuildBattleService
     {
         public const uint TicketItem = 800002;
         private const string TicketDayKey = "guild.battle.ticket-day";
@@ -106,14 +106,17 @@ namespace Griffin.GameServer.Services
         /// <summary>Two battle chances a day (GuildSettingData column 20), given the first time the player looks at the mode that day.</summary>
         public void DailyTickets(uint uid, List<IMessage> push)
         {
-            string today = Today();
-            if (accountState.Get<string>(uid, TicketDayKey) == today)
-                return;
-            accountState.Set(uid, TicketDayKey, today);
-            int daily = (int)Math.Max(1, Setting(20));
-            long have = resources.GetBalance(uid, TicketItem);
-            if (have < daily)
-                rewards.Grant(uid, TicketItem, (int)(daily - have), push);
+            lock (AccountLock.For(uid))
+            {
+                string today = Today();
+                if (accountState.Get<string>(uid, TicketDayKey) == today)
+                    return;
+
+                int daily = (int)Math.Max(1, Setting(20));
+                int have = inventory.GetBalance(uid, TicketItem);
+                if (have >= daily || rewards.Grant(uid, TicketItem, daily - have, push).Granted)
+                    accountState.Set(uid, TicketDayKey, today);
+            }
         }
 
         private uint Setting(int column) => tables.GetTable<GuildSettingData>().FirstOrDefault() is { } row ? TableFields.U(row, column) : 0;
@@ -141,17 +144,23 @@ namespace Griffin.GameServer.Services
             return reply;
         }
 
-        /// <summary>Starting a mission battle: in a guild, the stage of a mission, and one battle chance.</summary>
-        public HNINDAOJCKP? Begin(uint uid, uint stage, List<IMessage> push)
+        private HNINDAOJCKP? TicketError(uint uid)
         {
-            if (MissionOfStage(stage) is null)
-                return null;
             if (guilds.Of(uid) is null)
                 return HNINDAOJCKP.GuildNotJoin;
-            DailyTickets(uid, push);
-            if (!items.Spend(uid, new Dictionary<uint, int> { [TicketItem] = 1 }, push))
-                return HNINDAOJCKP.GuildWarTicketNotEnough;
-            return null;
+            return ActiveSeasonId() == 0 ? HNINDAOJCKP.GuildBattleSeasonEnd : null;
+        }
+
+        public HNINDAOJCKP? BeginMission(uint uid, List<IMessage> push)
+        {
+            if (TicketError(uid) is { } error)
+                return error;
+            lock (AccountLock.For(uid))
+            {
+                DailyTickets(uid, push);
+                return items.Spend(uid, new Dictionary<uint, int> { [TicketItem] = 1 }, push)
+                    ? null : HNINDAOJCKP.GuildWarTicketNotEnough;
+            }
         }
 
         /// <summary>The end of a mission battle: the score (capped to the mission's best, column 7), its grade and reward, the member's and the guild's score.</summary>
@@ -250,16 +259,31 @@ namespace Griffin.GameServer.Services
         }
 
         /// <summary>One more battle chance for the price of GuildSettingData column 21.</summary>
-        public bool BuyTicket(uint uid, List<IMessage> push)
+        public HNINDAOJCKP? BuyTicket(uint uid, List<IMessage> push)
         {
+            if (TicketError(uid) is { } error)
+                return error;
+
             Dictionary<uint, int> price = [];
             if (tables.GetTable<GuildSettingData>().FirstOrDefault() is { } row)
                 foreach ((uint item, uint count) in TableFields.Map(row, 21))
+                {
+                    if (item == 0 || count is 0 or > int.MaxValue)
+                        return HNINDAOJCKP.ClientInputInvalid;
                     price[item] = (int)count;
-            if (!items.Spend(uid, price, push))
-                return false;
-            rewards.Grant(uid, TicketItem, 1, push);
-            return true;
+                }
+            if (price.Count == 0 || !tables.GetTable<ItemData>().Any(item => item.Id == TicketItem))
+                return HNINDAOJCKP.ClientInputInvalid;
+
+            lock (AccountLock.For(uid))
+            {
+                if (!items.Spend(uid, price, push))
+                    return HNINDAOJCKP.ItemNotEnough;
+                // A purchase made before the panel opens must add to the daily allowance.
+                DailyTickets(uid, push);
+                rewards.Grant(uid, TicketItem, 1, push);
+                return null;
+            }
         }
 
         public IReadOnlyList<Record> Records(uint uid)
@@ -284,10 +308,10 @@ namespace Griffin.GameServer.Services
         GuildBattleMissionData? MissionOfStage(uint stage);
         void DailyTickets(uint uid, List<IMessage> push);
         SC_GetGuildBattleMissionInfo Info(uint uid);
-        HNINDAOJCKP? Begin(uint uid, uint stage, List<IMessage> push);
+        HNINDAOJCKP? BeginMission(uint uid, List<IMessage> push);
         Loot? End(uint uid, uint stage, uint missionHint, uint buff, uint score, IEnumerable<uint> guns, List<IMessage> push);
         List<uint> Claim(uint uid, uint id, bool all, bool guildReward, List<IMessage> push);
-        bool BuyTicket(uint uid, List<IMessage> push);
+        HNINDAOJCKP? BuyTicket(uint uid, List<IMessage> push);
         IReadOnlyList<GuildBattleService.Record> Records(uint uid);
         IReadOnlyList<(uint Uid, ulong Score)> MemberScores(uint uid);
     }

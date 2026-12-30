@@ -288,7 +288,8 @@ namespace Griffin.GameServer.Handlers
             // a mission of the guild battle (尘烟前线, R-80): in a guild, with a battle chance
             // (the spent battle chance goes AFTER SC_StageStart: the first message of the request's sequence is its answer, R-87)
             List<Google.Protobuf.IMessage> guildPush = [];
-            if (guildBattle.Begin(connection.Account.Uid, stage.Id, guildPush) is { } guildError)
+            bool guildMission = guildBattle.MissionOfStage(stage.Id) is not null;
+            if (guildMission && guildBattle.BeginMission(connection.Account.Uid, guildPush) is { } guildError)
             {
                 connection.Refuse(MsgId.MsgCsStageStart, guildError);
                 return;
@@ -299,8 +300,11 @@ namespace Griffin.GameServer.Handlers
             // Test switch of the campaign sweep (scripts/campaign-sweep-list.py): thousands of stages in one run cannot be paid with the stamina of one account.
             if (Environment.GetEnvironmentVariable("GRIFFIN_FREE_STAGES") == "1")
                 costItem = costAmount = 0;
+            // GuildBattleService.BeginMission tops up daily tickets and
+            // spends one. Other stages can use the same item without being guild missions.
+            bool guildTicket = guildMission && costItem == GuildBattleService.TicketItem;
             SC_ResourceUpdate? resourceUpdate = null;
-            if (costItem != 0 && costAmount != 0)
+            if (!guildTicket && costItem != 0 && costAmount != 0)
             {
                 bool spent;
                 if (costItem == 101)

@@ -13,6 +13,7 @@ namespace Griffin.GameServer.Handlers
         ITableService tableService,
         IAccountStateService accountState,
         IResourceService resources,
+        IDailyQuestProgressService questProgress,
         IStaminaService staminaService,
         IRewardService rewardService,
         ILobbyCookingService cooking) : DifficultStoryRaidHandlerBase
@@ -136,8 +137,11 @@ namespace Griffin.GameServer.Handlers
                 if (resourceCost.Count > 0)
                     connection.Send(costUpdate);
                 if (staminaCost > 0 && staminaBalance is not null)
+                {
                     connection.SendRawPacket((ushort)MsgId.MsgScStaminaTypeResourceUpdate,
                         StaminaService.BuildUpdatePayload(101, staminaBalance));
+                    questProgress.AddCondition(uid, conditionClass: 2, link: "1000", amount: (uint)staminaCost);
+                }
                 connection.Send(new SC_DifficultStoryRaid
                 {
                     StageId = stage.Id,

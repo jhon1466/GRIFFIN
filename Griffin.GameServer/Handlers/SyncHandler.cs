@@ -12,8 +12,7 @@ namespace Griffin.GameServer.Handlers
             connection.Send(new SC_Sync { Timestamp = now, ActiveTime = 0 });
 
             // The PC menu can stay open across 05:00 without requesting a new panel.
-            if (connection.Account is { } account && CafeSession.ExpireDrink(connection, now))
-                connection.Send(cooking.CafeInfo(account.Uid, now));
+            CookingSession.RefreshExpired(connection, cooking, now);
         }
     }
 }

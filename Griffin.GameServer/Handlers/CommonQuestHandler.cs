@@ -3,7 +3,6 @@ using Griffin.Common.Networking;
 using Griffin.Common.Proto;
 using Griffin.Common.Protocol;
 using Griffin.GameServer.Extensions;
-using Griffin.Common.Table;
 using Griffin.GameServer.Services;
 using Serilog;
 
@@ -15,14 +14,12 @@ namespace Griffin.GameServer.Handlers
     /// Claims are persisted per account and China-local calendar day to prevent repeat grants.
     /// </summary>
     public sealed class CommonQuestHandler(
-        ITableService tableService,
-        IAccountStateService accountState,
         IDailyQuestProgressService questProgress,
+        IDailyQuestRewardService dailyRewards,
         IRewardService rewardService,
         IAchievementService achievements,
         ISimCombatWeekService week,
         ILobbyMiniGameService miniGames,
-        IResourceService resourceService,
         IBattlepassService battlepass,
         IActivityLotteryService lottery,
         IEventTaskService eventTasks,
@@ -30,15 +27,11 @@ namespace Griffin.GameServer.Handlers
         ICommanderLevelService commanderLevel,
         INewbeeQuestService newbee,
         IGuideQuestService guideQuests,
-        IGuildService guilds,
         INrtPvpService nrtPvp,
+        ILobbyGardenService garden,
         ILobbyCookingService cooking,
-        IItemService itemService, TreasureHandler treasure, Services.Darkov.IDarkovSeasonService? darkovSeason = null, IControlRoomExamineService? gunExamine = null) : CommonQuestHandlerBase
+        TreasureHandler treasure, Services.Darkov.IDarkovSeasonService? darkovSeason = null, IControlRoomExamineService? gunExamine = null) : CommonQuestHandlerBase
     {
-        /// <summary>The daily activity points (DailyQuestData rewards 8000:20/8000:10): the client fills the chest bar from this balance.</summary>
-        internal const uint DailyPointsItem = 8000;
-        private const string StateKey = "quest.daily.claims";
-
         public override void HandleCommonQuestTakeReward(CS_CommonQuestTakeReward request, Connection connection)
         {
             if (connection.Account is null)
@@ -47,12 +40,15 @@ namespace Griffin.GameServer.Handlers
             // every claim shows the client's "obtained" window and pushes the new counts live (A-206)
             using RewardDrops drops = RewardDrops.Begin();
 
-            if (request.Type is CommonQuestCounters.Types.Type.LobbyBedRoom or CommonQuestCounters.Types.Type.AchievementChallenge)
+            if (request.Type is CommonQuestCounters.Types.Type.LobbyBedRoom or CommonQuestCounters.Types.Type.AchievementChallenge or CommonQuestCounters.Types.Type.LobbyPlant)
             {
                 List<IMessage> updates = [];
-                var ids = request.Type == CommonQuestCounters.Types.Type.AchievementChallenge
-                    ? cooking.ClaimCafeChallenges(connection.Account.Uid, request.QuestId, updates)
-                    : cooking.ClaimCafeTasks(connection.Account.Uid, connection.GameClockSeconds(), request.QuestId, updates);
+                var ids = request.Type switch
+                {
+                    CommonQuestCounters.Types.Type.LobbyPlant => garden.ClaimTasks(connection.Account.Uid, request.QuestId, updates),
+                    CommonQuestCounters.Types.Type.AchievementChallenge => cooking.ClaimCafeChallenges(connection.Account.Uid, request.QuestId, updates),
+                    _ => cooking.ClaimCafeTasks(connection.Account.Uid, connection.GameClockSeconds(), request.QuestId, updates)
+                };
                 if (ids.Count == 0)
                 {
                     connection.Refuse(MsgId.MsgCsCommonQuestTakeReward, HNINDAOJCKP.QuestCondNotMatch);
@@ -276,58 +272,12 @@ namespace Griffin.GameServer.Handlers
             }
 
             uint uid = connection.Account.Uid;
-            lock (AccountLock.For(uid))
-            {
-                DailyQuestClaimState state = GetState(uid);
-                HashSet<uint> knownIds = tableService.GetTable<DailyQuestData>().Select(q => q.Id).ToHashSet();
-                List<uint> accepted = request.QuestId
-                    .Where(id => knownIds.Contains(id)
-                        && !state.ClaimedQuests.Contains(id)
-                        && questProgress.IsComplete(uid, id))
-                    .Distinct()
-                    .ToList();
-                List<IMessage> messages = [];
-                List<uint> granted = [];
-
-                foreach (uint questId in accepted)
-                {
-                    DailyQuestData quest = tableService.GetTable<DailyQuestData>().First(q => q.Id == questId);
-                    int before = messages.Count;
-                    foreach ((uint itemId, uint count) in quest.RewardList)
-                    {
-                        if (count == 0 || count > int.MaxValue)
-                            continue;
-                        rewardService.Grant(uid, itemId, (int)count, messages);
-                    }
-
-                    // RewardService sends a delta for every table-backed resource/item/character/weapon it accepts.
-                    // Never mark the quest claimed if none of its configured rewards was recognized.
-                    if (messages.Count > before || quest.RewardList.Count == 0)
-                        granted.Add(questId);
-                }
-
-                foreach (uint id in granted)
-                    state.ClaimedQuests.Add(id);
-                SaveState(uid, state);
-                drops.Finish(messages);
-                messages.Add(new SC_CommonQuestTakeReward
-                {
-                    Type = request.Type,
-                    QuestId = { granted },
-                });
-                connection.SendAutoEncrypted(OfficialOrder(messages, request.Type));
-
-                // R-101: like the official counters, claiming daily quests counts for class 1002 (orders claimed) and 1115 (daily points
-                // gained), link 7001, which the battle pass daily and season tasks ask for; sent after the reply
-                if (granted.Count > 0)
-                {
-                    questProgress.AddCondition(uid, conditionClass: 1002, link: "7001", amount: (uint)granted.Count);
-                    uint points = (uint)granted.Sum(id => tableService.GetTable<DailyQuestData>().First(q => q.Id == id).RewardList
-                        .Where(r => r.Key == DailyPointsItem).Sum(r => (long)r.Value));
-                    if (points > 0)
-                        questProgress.AddCondition(uid, conditionClass: 1115, link: "7001", amount: points);
-                }
-            }
+            List<IMessage> messages = [];
+            var claim = dailyRewards.Claim(uid, messages, request.QuestId, []);
+            drops.Finish(messages);
+            messages.Add(new SC_CommonQuestTakeReward { Type = request.Type, QuestId = { claim.Quests } });
+            connection.SendAutoEncrypted(OfficialOrder(messages, request.Type));
+            claim.Notify(uid, questProgress);
         }
 
         /// <summary>
@@ -454,77 +404,11 @@ namespace Griffin.GameServer.Handlers
             }
 
             uint uid = connection.Account.Uid;
-            lock (AccountLock.For(uid))
-            {
-                DailyQuestClaimState state = GetState(uid);
-                Dictionary<uint, uint> configuredPhases = tableService.GetTable<DailyRewardGroupData>()
-                    .Where(group => group.Id == 1)
-                    .SelectMany(group => group.RewardList)
-                    .Select(id => tableService.GetTable<DailyRewardData>().FirstOrDefault(row => row.Id == id))
-                    .Where(row => row is not null)
-                    .ToDictionary(row => row!.Id, row => row!.Value);
-                uint dailyPoints = Math.Max(questProgress.GetPoints(uid), (uint)Math.Max(0, itemService.GetBalance(uid, DailyPointsItem)));
-                List<uint> accepted = request.PhaseId
-                    .Where(id => configuredPhases.TryGetValue(id, out uint threshold)
-                        && dailyPoints >= threshold
-                        && !state.ClaimedPhases.Contains(id))
-                    .Distinct()
-                    .ToList();
-                List<IMessage> messages = [];
-                List<uint> granted = [];
-
-                foreach (uint phaseId in accepted)
-                {
-                    DailyRewardData? reward = tableService.GetTable<DailyRewardData>().FirstOrDefault(r => r.Id == phaseId);
-                    if (reward is null || reward.RewardList.Count == 0)
-                        continue;
-
-                    int before = messages.Count;
-                    foreach ((uint itemId, uint amount) in reward.RewardList)
-                    {
-                        if (amount == 0 || amount > int.MaxValue)
-                            continue;
-                        rewardService.Grant(uid, itemId, (int)amount, messages);
-                    }
-
-                    if (messages.Count > before)
-                        granted.Add(phaseId);
-                }
-
-                foreach (uint id in granted)
-                    state.ClaimedPhases.Add(id);
-                SaveState(uid, state);
-                // the last chest of the daily tasks (要务) done: the member's guild gets its task supply (GuildSupplyCData 802xxx, R-79)
-                if (configuredPhases.Count > 0 && granted.Contains(configuredPhases.MaxBy(p => p.Value).Key))
-                    guilds.TaskSupply(uid);
-                drops.Finish(messages);
-                messages.Add(new SC_CommonQuestTakePhaseReward
-                {
-                    Type = request.Type,
-                    PhaseId = { granted },
-                });
-                connection.SendAutoEncrypted(OfficialOrder(messages, request.Type));
-            }
+            List<IMessage> messages = [];
+            var claim = dailyRewards.Claim(uid, messages, [], request.PhaseId);
+            drops.Finish(messages);
+            messages.Add(new SC_CommonQuestTakePhaseReward { Type = request.Type, PhaseId = { claim.Phases } });
+            connection.SendAutoEncrypted(OfficialOrder(messages, request.Type));
         }
-
-        internal DailyQuestClaimState GetState(uint uid)
-        {
-            DailyQuestClaimState? state = accountState.Get<DailyQuestClaimState>(uid, StateKey);
-            string today = ChinaDateKey();
-            if (state is null || !string.Equals(state.Day, today, StringComparison.Ordinal))
-                state = new DailyQuestClaimState { Day = today };
-            return state;
-        }
-
-        internal void SaveState(uint uid, DailyQuestClaimState state) => accountState.Set(uid, StateKey, state);
-
-        internal static string ChinaDateKey() => GameDay.Key();
-    }
-
-    public sealed class DailyQuestClaimState
-    {
-        public string Day { get; set; } = string.Empty;
-        public HashSet<uint> ClaimedQuests { get; set; } = [];
-        public HashSet<uint> ClaimedPhases { get; set; } = [];
     }
 }

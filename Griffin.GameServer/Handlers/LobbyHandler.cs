@@ -12,24 +12,38 @@ using System.Runtime.CompilerServices;
 
 namespace Griffin.GameServer.Handlers
 {
-    // Only clients that use the cafe need session state. Heartbeats must not create it.
-    internal sealed class CafeSession
+    // Only clients that use the kitchen or café need session state. Heartbeats must not create it.
+    internal sealed class CookingSession
     {
-        private static readonly ConditionalWeakTable<Connection, CafeSession> Sessions = new();
-        internal static CafeSession For(Connection connection) => Sessions.GetOrCreateValue(connection);
+        private static readonly ConditionalWeakTable<Connection, CookingSession> Sessions = new();
+        internal static CookingSession For(Connection connection) => Sessions.GetOrCreateValue(connection);
 
         internal Plan? LastShift { get; set; }
         private long? drinkDay;
 
         internal void NoteDrink(uint buff, long now) => drinkDay = buff == 0 ? null : GameDay.Number(now);
 
-        internal static bool ExpireDrink(Connection connection, long now)
-        {
-            if (!Sessions.TryGetValue(connection, out var cafe) || cafe.drinkDay is not long day || day >= GameDay.Number(now))
-                return false;
+        internal long? DishDay { get; set; }
 
-            cafe.drinkDay = null;
-            return true;
+        internal static void SendBag(Connection connection, Activities bag, long now)
+        {
+            For(connection).DishDay = bag.DABKAEIBBGA.Count == 0 ? null : GameDay.Number(now);
+            connection.Send(new SC_DishBagInfo { Info = bag });
+        }
+
+        internal static void RefreshExpired(Connection connection, ILobbyCookingService cooking, long now)
+        {
+            if (connection.Account is not { } account || !Sessions.TryGetValue(connection, out var session))
+                return;
+
+            long today = GameDay.Number(now);
+            if (session.drinkDay < today)
+            {
+                session.drinkDay = null;
+                connection.Send(cooking.CafeInfo(account.Uid, now));
+            }
+            if (session.DishDay < today)
+                SendBag(connection, cooking.Bag(account.Uid, now), now);
         }
     }
 
@@ -604,7 +618,7 @@ namespace Griffin.GameServer.Handlers
                 };
             if (connection.Account != null)
             {
-                var cafe = CafeSession.For(connection);
+                var cafe = CookingSession.For(connection);
                 cafe.NoteDrink(info.FMICMDLIOJD, now);
                 // Keep the last displayed guest if this week's assets are missing.
                 cafe.LastShift = CafeSchedule.Current(tableService, now) ?? cafe.LastShift;
@@ -619,7 +633,7 @@ namespace Griffin.GameServer.Handlers
 
             long now = connection.GameClockSeconds();
             List<IMessage> updates = [];
-            var cafe = CafeSession.For(connection);
+            var cafe = CookingSession.For(connection);
             HNINDAOJCKP error = cooking.RecordCoffeeTopic(connection.Account.Uid,
                 request.GunId, request.IAOJDFGPGKA, now, updates, cafe.LastShift);
             if (error != HNINDAOJCKP.None)
@@ -646,14 +660,14 @@ namespace Griffin.GameServer.Handlers
 
         public override void HandleLobbyBuffInfo(CS_LobbyBuffInfo request, Connection connection)
         {
-            (uint dinnerGroup, uint dinnerLevel, bool dinnerUsed) = connection.Account is null ? (0u, 0u, false) : cooking.DinnerForClient(connection.Account.Uid);
+            (uint buffRow, uint condiment, bool dinnerUsed) = connection.Account is null ? (0u, 0u, false) : cooking.DinnerForClient(connection.Account.Uid, connection.GameClockSeconds());
                     connection.Send(1, new SC_LobbyBuffInfo
                     {
-                        KFNCPJPPGEF = dinnerGroup,
+                        KFNCPJPPGEF = buffRow,
                         KGHAGBOFCMD = { ILobbyCookingService.Condiments.ToDictionary(pair => pair.Key, pair => pair.Value) },
                         AJLCMPKKNAA = { (connection.Account is null ? [] : cooking.DinnerLevels(connection.Account.Uid).ToDictionary(p => p.Key, p => p.Value)) },
                         AEPCLIFECCC = 0,
-                        MGIKONEONBF = dinnerLevel,
+                        MGIKONEONBF = condiment,
                         LHGLNJNFIPM = dinnerUsed,
                     });
         }
@@ -670,7 +684,7 @@ namespace Griffin.GameServer.Handlers
         }
 
         /// <summary>Counts a lobby activity as heat and tells the client (also pays the first-interaction reward of the day).</summary>
-        private void AddHeat(Connection connection, uint source, Action? sendReply = null, bool brewed = false)
+        private void AddHeat(Connection connection, uint source, Action? sendReply = null, bool refreshBedroom = false)
         {
             if (connection.Account is null)
                 return;
@@ -689,8 +703,8 @@ namespace Griffin.GameServer.Handlers
                 connection.SendAutoEncrypted(messages.ToArray());
             }
 
-            // Brewing still advances the drink counter when today's heat is already capped.
-            if (brewed || messages.Any(m => m is SC_LobbyQuestHeatUpdate))
+            // Making a drink or dish still advances bedroom tasks when today's heat is already capped.
+            if (refreshBedroom || messages.Any(m => m is SC_LobbyQuestHeatUpdate))
             {
                 var syncs = cooking.CafeSyncs(uid, now, notify: true).ToArray();
                 if (syncs.Length > 0)
@@ -1317,7 +1331,7 @@ namespace Griffin.GameServer.Handlers
             if (connection.Account is null)
                 return;
 
-            connection.Send(new SC_LobbyPlantInfo { Info = garden.Info(connection.Account.Uid) });
+            connection.Send(new SC_LobbyPlantInfo { Info = garden.Info(connection.Account.Uid, connection.GameClockSeconds()) });
         }
 
         public override void HandleLobbyPlantNew(CS_LobbyPlantNew request, Connection connection)
@@ -1325,7 +1339,7 @@ namespace Griffin.GameServer.Handlers
             if (connection.Account is null)
                 return;
 
-            if (garden.Plant(connection.Account.Uid, request.JJGNOPPPPIB) is not { } info)
+            if (garden.Plant(connection.Account.Uid, request.JJGNOPPPPIB, connection.GameClockSeconds()) is not { } info)
             {
                 connection.Refuse(MsgId.MsgCsLobbyPlantNew, garden.LastError);
                 return;
@@ -1339,7 +1353,7 @@ namespace Griffin.GameServer.Handlers
             if (connection.Account is null)
                 return;
 
-            if (garden.Water(connection.Account.Uid, request.JJGNOPPPPIB) is not { } result)
+            if (garden.Water(connection.Account.Uid, request.JJGNOPPPPIB, connection.GameClockSeconds()) is not { } result)
             {
                 connection.Refuse(MsgId.MsgCsLobbyPlantWater, garden.LastError);
                 return;
@@ -1348,6 +1362,7 @@ namespace Griffin.GameServer.Handlers
             questProgress.AddCondition(connection.Account.Uid, conditionClass: 4110, link: "32017");
             AddHeat(connection, 99017);
             connection.Send(new SC_LobbyPlantWater { ICJPKOJLLFD = request, NPJLLHJBFBP = result.Vitality, HMPGFCICDPF = result.Time });
+            connection.SendAutoEncrypted(garden.TaskSyncs(connection.Account.Uid, notify: true).ToArray());
         }
 
         public override void HandleLobbyPlantAcce(CS_LobbyPlantAcce request, Connection connection)
@@ -1356,7 +1371,7 @@ namespace Griffin.GameServer.Handlers
                 return;
 
             List<IMessage> messages = [];
-            if (garden.Fertilise(connection.Account.Uid, request.JJGNOPPPPIB, messages) is not { } result)
+            if (garden.Fertilise(connection.Account.Uid, request.JJGNOPPPPIB, messages, connection.GameClockSeconds()) is not { } result)
             {
                 connection.Refuse(MsgId.MsgCsLobbyPlantAcce, garden.LastError);
                 return;
@@ -1373,12 +1388,14 @@ namespace Griffin.GameServer.Handlers
                 return;
 
             List<IMessage> messages = [];
-            if (!garden.Harvest(connection.Account.Uid, request.JJGNOPPPPIB, messages))
+            using var drops = RewardDrops.Begin();
+            if (!garden.Harvest(connection.Account.Uid, request.JJGNOPPPPIB, messages, connection.GameClockSeconds()))
             {
                 connection.Refuse(MsgId.MsgCsLobbyPlantPick, garden.LastError);
                 return;
             }
 
+            drops.Finish(messages);
             messages.Add(new SC_LobbyPlantPick { ICJPKOJLLFD = request });
             connection.SendAutoEncrypted(messages.ToArray());
         }
@@ -1388,7 +1405,7 @@ namespace Griffin.GameServer.Handlers
             if (connection.Account is null)
                 return;
 
-            if (!garden.Dig(connection.Account.Uid, request.JJGNOPPPPIB))
+            if (!garden.Dig(connection.Account.Uid, request.JJGNOPPPPIB, connection.GameClockSeconds()))
             {
                 connection.Refuse(MsgId.MsgCsLobbyPlantDig, garden.LastError);
                 return;
@@ -1403,7 +1420,7 @@ namespace Griffin.GameServer.Handlers
                 return;
 
             List<IMessage> messages = [];
-            if (garden.Rescue(connection.Account.Uid, request.JJGNOPPPPIB, messages) is not { } vitality)
+            if (garden.Rescue(connection.Account.Uid, request.JJGNOPPPPIB, messages, connection.GameClockSeconds()) is not { } vitality)
             {
                 connection.Refuse(MsgId.MsgCsLobbyPlantRescue, garden.LastError);
                 return;
@@ -1418,7 +1435,7 @@ namespace Griffin.GameServer.Handlers
             if (connection.Account is null)
                 return;
 
-            garden.Dress(connection.Account.Uid, request.CCOCGNFFIGD);
+            garden.Dress(connection.Account.Uid, request.CCOCGNFFIGD, connection.GameClockSeconds());
             connection.Send(new SC_LobbyPlantDress { ICJPKOJLLFD = request });
         }
 
@@ -1427,7 +1444,7 @@ namespace Griffin.GameServer.Handlers
             if (connection.Account is null)
                 return;
 
-            connection.Send(new SC_LobbyPlantSetPoint { ICJPKOJLLFD = request, JKKJHINFLOE = garden.SetPoint(connection.Account.Uid, request.RoomId) ?? 0 });
+            connection.Send(new SC_LobbyPlantSetPoint { ICJPKOJLLFD = request, JKKJHINFLOE = garden.SetPoint(connection.Account.Uid, request.RoomId, connection.GameClockSeconds()) ?? 0 });
         }
 
         /// <summary>Inviting a character to help has no effect on this server (acknowledged only).</summary>
@@ -1442,18 +1459,21 @@ namespace Griffin.GameServer.Handlers
                 return;
 
             List<IMessage> messages = [];
-            HNINDAOJCKP error = cooking.StartCook(connection.Account.Uid, request.Type, request.GunId, messages);
+            long now = connection.GameClockSeconds();
+            HNINDAOJCKP error = cooking.StartCook(connection.Account.Uid, request.Type, request.GunId, messages, now);
             if (error != HNINDAOJCKP.None)
             {
                 connection.Refuse(MsgId.MsgCsLobbyStartCook, error);
                 return;
             }
 
-            (uint group, uint level, bool used) = cooking.DinnerForClient(connection.Account.Uid);
+            (uint buffRow, uint condiment, bool used) = cooking.DinnerForClient(connection.Account.Uid, now);
             // Result (field 4) is read by the client as `quality = result - 1` (0 Good, 1 Normal, 2 Bad); left at 0 it becomes -1 and the cooking
             // timeline never ends (the character stays frozen at the stove; real client 2026-10-16 14:19). A dinner always turns out well: 1. ASSUMPTION A-43.
-            messages.Add(new SC_LobbyStartCook { Type = request.Type, GunId = request.GunId, KFNCPJPPGEF = group, Result = 1, MGIKONEONBF = level, LHGLNJNFIPM = used });
+            messages.Add(new SC_LobbyStartCook { Type = request.Type, GunId = request.GunId, KFNCPJPPGEF = buffRow, Result = 1, MGIKONEONBF = condiment, LHGLNJNFIPM = used });
+            questProgress.AddCondition(connection.Account.Uid, conditionClass: 3621, link: "32007");
             connection.SendAutoEncrypted(messages.ToArray());
+            AddHeat(connection, 604, refreshBedroom: true); // Daily limit shared with the client's lobby interaction.
         }
 
         public override void HandleLobbyDishCook(CS_LobbyDishCook request, Connection connection)
@@ -1462,16 +1482,24 @@ namespace Griffin.GameServer.Handlers
                 return;
 
             List<IMessage> messages = [];
-            HNINDAOJCKP error = cooking.Cook(connection.Account.Uid, request.BJIMNEJBOEJ.ToList(), request.GunId, request.PPHNECAAJPA, messages);
+            long now = connection.GameClockSeconds();
+            HNINDAOJCKP error = cooking.Cook(connection.Account.Uid, request.BJIMNEJBOEJ.ToList(), request.GunId, request.PPHNECAAJPA, messages, now);
             if (error != HNINDAOJCKP.None)
             {
                 connection.Refuse(MsgId.MsgCsLobbyDishCook, error);
                 return;
             }
 
-            questProgress.AddCondition(connection.Account.Uid, conditionClass: 3621, link: "32007");
+            // A failed recipe consumes ingredients but produces no dish.
+            bool cooked = messages.Any(m => m is SC_LobbyDishCook { CGFMCGJBBKB: not null });
+            if (cooked)
+                questProgress.AddCondition(connection.Account.Uid, conditionClass: 3621, link: "32007");
             connection.SendAutoEncrypted(messages.ToArray());
-            AddHeat(connection, 99019);
+            if (cooked)
+            {
+                CookingSession.For(connection).DishDay = GameDay.Number(now);
+                AddHeat(connection, 99019, refreshBedroom: true);
+            }
         }
 
         public override void HandleLobbyDishGift(CS_LobbyDishGift request, Connection connection)
@@ -1480,9 +1508,13 @@ namespace Griffin.GameServer.Handlers
                 return;
 
             List<IMessage> messages = [];
-            HNINDAOJCKP error = cooking.Gift(connection.Account.Uid, request, messages);
+            long now = connection.GameClockSeconds();
+            HNINDAOJCKP error = cooking.Gift(connection.Account.Uid, request, messages, now);
             if (error != HNINDAOJCKP.None)
             {
+                // The PC gift panel keeps yesterday's dish list open across the daily reset.
+                if (error == HNINDAOJCKP.ItemNotEnough)
+                    CookingSession.SendBag(connection, cooking.Bag(connection.Account.Uid, now), now);
                 connection.Refuse(MsgId.MsgCsLobbyDishGift, error);
                 return;
             }
@@ -1593,10 +1625,10 @@ namespace Griffin.GameServer.Handlers
                 return;
             }
 
-            CafeSession.For(connection).NoteDrink(buff, now);
+            CookingSession.For(connection).NoteDrink(buff, now);
             void Reply() => connection.Send(new SC_LobbyCafeMakeCoffee { Type = request.Type, FMICMDLIOJD = buff });
             if (made)
-                AddHeat(connection, 605, Reply, brewed: true);
+                AddHeat(connection, 605, Reply, refreshBedroom: true);
             else
                 Reply();
         }
@@ -1651,7 +1683,7 @@ namespace Griffin.GameServer.Handlers
 
             messages.Add(new SC_LobbyCookBuffUpgrade { Type = request.Type, JOMLDNKALNP = level });
             connection.SendAutoEncrypted(messages.ToArray());
-            AddHeat(connection, 99010);
+            AddHeat(connection, level == 1 ? 99009u : 99010u);
         }
 
         private const string RoomsKey = "lobby.rooms";

@@ -39,6 +39,15 @@ namespace Griffin.GameServer.Handlers
                 reply.MDDICHKNEPE = battleSeason != 0;
             }
             connection.Send(reply);
+            // PC reads the balance before requesting mission info. Prime it on the guild screen
+            // so a new guild shows its tickets immediately, keeping SC_GuildInfo first (R-87).
+            if (battleSeason != 0 && guild is not null && connection.Account is not null)
+            {
+                List<Google.Protobuf.IMessage> push = [];
+                battle.DailyTickets(connection.Account.Uid, push);
+                foreach (Google.Protobuf.IMessage message in push)
+                    connection.Send(message);
+            }
             // the guild chat channel lives on the chat node: tell the client where it is (R-85)
             if (guild is not null)
                 ChatNodeRawHandler.Announce(connection, guild.Id);
@@ -736,7 +745,7 @@ namespace Griffin.GameServer.Handlers
 
         public override void HandleGetGuildBattleMissionInfo(CS_GetGuildBattleMissionInfo request, Connection connection)
         {
-            if (connection.Account is null || battle.ActiveSeasonId() == 0)
+            if (connection.Account is null || battle.ActiveSeasonId() == 0 || guilds.Of(connection.Account.Uid) is null)
             {
                 connection.Send(new SC_GetGuildBattleMissionInfo());
                 return;
@@ -785,9 +794,9 @@ namespace Griffin.GameServer.Handlers
             if (connection.Account is null)
                 return;
             List<Google.Protobuf.IMessage> push = [];
-            if (!battle.BuyTicket(connection.Account.Uid, push))
+            if (battle.BuyTicket(connection.Account.Uid, push) is { } error)
             {
-                connection.Refuse(MsgId.MsgCsBuyGuildBattleTicket, HNINDAOJCKP.ItemNotEnough);
+                connection.Refuse(MsgId.MsgCsBuyGuildBattleTicket, error);
                 return;
             }
             connection.Send(new SC_BuyGuildBattleTicket());

@@ -273,20 +273,9 @@ namespace Griffin.GameServer.Handlers
             IReadOnlySet<uint> unlocksBefore = won && FreshStartOptions.IsEnabled ? systemUnlocks.UnlockedSet(uid) : new HashSet<uint>();
             if (won)
             {
-                // StageData field 20 = 41 is Directed Research in the installed tables
-                // (e.g. 27401, "定向·手枪I"). Its daily quest is condition 201/link 3800.
-                switch (TableFields.U(stage, 20))
-                {
-                    case 41:
-                        questProgress.AddCondition(uid, conditionClass: 201, link: "3800");
-                        break;
-                    case 42:
-                        questProgress.AddCondition(uid, conditionClass: 201, link: "21001");
-                        break;
-                    case 14:
-                        questProgress.AddCondition(uid, conditionClass: 209, link: "1098");
-                        break;
-                }
+                questProgress.CountSupplyWins(uid, stage);
+                if (TableFields.U(stage, 20) == 42)
+                    questProgress.AddCondition(uid, conditionClass: 201, link: "21001");
 
                 // the first clear of a hard story stage gives the clue that unlocks the next one (A-208)
                 DifficultStoryClues.OnStageWon(tableService, accountState, rewardService, uid, stage.Id, push);
@@ -521,7 +510,7 @@ namespace Griffin.GameServer.Handlers
         private void ResolveNrtPvp(Connection connection, uint uid, StageHandler.PendingStage pending, StageData stage, BattleResult battleResult)
         {
             bool won = battleResult == BattleResult.Win;
-            var (rank, oldPoints, rewards) = nrtPvp.Resolve(uid, pending.PvpOpponent, won);
+            var (rank, oldPoints, rewards, resolved) = nrtPvp.Resolve(uid, pending.PvpOpponent, won);
             var push = new List<Google.Protobuf.IMessage>();
             var response = new SC_StageResult { StageId = stage.Id, BattleResult = battleResult, StageOther = new StageOther() };
             using (RewardDrops drops = RewardDrops.Begin())
@@ -540,6 +529,10 @@ namespace Griffin.GameServer.Handlers
             foreach (Google.Protobuf.IMessage message in push)
                 connection.Send(message);
             accountState.Set<StageHandler.PendingStage?>(uid, "stage.pending", null);
+            // R-103: notify passes and events of resolved attacks. Quest 6 requires a win.
+            // Count after the battle reply but before the next request can read the panel.
+            if (resolved)
+                questProgress.AddCondition(uid, 301, "3014", countDaily: won);
             Log.Information("NrtPvp: account {Uid} {Result}: points {Old} -> {New}.", uid, battleResult, oldPoints, rank.Points);
         }
 
@@ -611,6 +604,9 @@ namespace Griffin.GameServer.Handlers
             foreach (Google.Protobuf.IMessage message in push)
                 connection.Send(message);
             accountState.Set<StageHandler.PendingStage?>(uid, "stage.pending", null);
+            // Daily quest 14 asks for a completed guild battle, not a victory or a score threshold.
+            if (loot is not null && battleResult is BattleResult.Win or BattleResult.Lose or BattleResult.Over)
+                questProgress.AddCondition(uid, conditionClass: 1118, link: "21001");
             Log.Information("Guild battle: account {Uid} {Result} stage {Stage}: score {Score}.", uid, battleResult, stage.Id, loot?.LINAMHCCBPL ?? 0);
         }
 
