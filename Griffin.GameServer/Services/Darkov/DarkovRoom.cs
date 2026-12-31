@@ -3168,6 +3168,7 @@ namespace Griffin.GameServer.Services.Darkov
             if (RawTables.ById("DarkovGunConfigData").TryGetValue(h.WeaponCfg, out PbMsg? gun))
             {
                 if (gun.U(19) > 0) gunOverrides[3008] = (long)gun.U(19);
+                gunOverrides[7001] = (long)gun.U(12);
                 if (gun.U(14) > 0) gunOverrides[7002] = (long)gun.U(14);
                 if (gun.U(15) > 0) gunOverrides[7003] = (long)gun.U(15);
                 if (gun.U(23) > 0) gunOverrides[7004] = (long)gun.U(23);
@@ -3175,17 +3176,28 @@ namespace Griffin.GameServer.Services.Darkov
                 if (gun.U(13) > 0) gunOverrides[7007] = (long)gun.U(13);
                 if (gun.U(17) > 0) gunOverrides[7008] = (long)gun.U(17);
                 if (gun.U(18) > 0) gunOverrides[7009] = (long)gun.U(18);
+                if (gun.U(21) > 0) gunOverrides[7010] = (long)gun.U(21);
                 if (gun.U(22) > 0) gunOverrides[7011] = (long)gun.U(22);
+                if (gun.U(25) > 0) gunOverrides[7013] = (long)gun.U(25);
+                if (gun.U(28) > 0) gunOverrides[7014] = (long)gun.U(28);
                 if (gun.U(27) > 0) gunOverrides[7015] = (long)gun.U(27);
                 if (gun.U(26) > 0) gunOverrides[7016] = (long)gun.U(26);
+                if (gun.U(29) > 0) gunOverrides[7017] = (long)gun.U(29);
+                if (gun.U(33) > 0) gunOverrides[7019] = (long)gun.U(33);
+                if (gun.U(32) > 0) gunOverrides[7020] = (long)gun.U(32);
+                if (gun.U(31) > 0) gunOverrides[7021] = (long)gun.U(31);
+                if (gun.U(30) > 0) gunOverrides[7022] = (long)gun.U(30);
+                if (gun.U(35) > 0) gunOverrides[7023] = (long)gun.U(35);
                 if (gun.U(37) > 0) gunOverrides[7024] = (long)gun.U(37);
                 if (gun.U(38) > 0) gunOverrides[7025] = (long)gun.U(38);
                 if (gun.U(39) > 0) gunOverrides[7026] = (long)gun.U(39);
                 if (gun.U(40) > 0) gunOverrides[7027] = (long)gun.U(40);
                 if (gun.U(41) > 0) gunOverrides[7028] = (long)gun.U(41);
                 if (gun.U(42) > 0) gunOverrides[7029] = (long)gun.U(42);
+                if (gun.U(43) > 0) gunOverrides[7030] = (long)gun.U(43);
                 if (gun.U(44) > 0) gunOverrides[7031] = (long)gun.U(44);
                 if (gun.U(45) > 0) gunOverrides[7032] = (long)gun.U(45);
+                if (gun.U(46) > 0) gunOverrides[7033] = (long)gun.U(46);
                 if (gun.U(47) > 0) gunOverrides[7034] = (long)gun.U(47);
                 if (gun.U(48) > 0) gunOverrides[7035] = (long)gun.U(48);
                 if (gun.U(55) > 0) gunOverrides[7062] = (long)gun.U(55);
