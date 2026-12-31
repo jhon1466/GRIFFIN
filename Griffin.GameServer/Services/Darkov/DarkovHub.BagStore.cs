@@ -63,6 +63,39 @@ namespace Griffin.GameServer.Services.Darkov
                 Serilog.Log.Information("Darkov Exchange: steps={Count} raw={Hex}",
                     steps.Count, Griffin.Common.Utils.ProtocolDebug.HexSnippet(request.Original));
 
+            // Pre-validate every ModBag (type == 6) and AttachmentStorage (type == 11) target before mutating profile.
+            foreach (var (from, to) in steps)
+            {
+                foreach (PbMsg side in new[] { from, to })
+                {
+                    uint stype = (uint)side.U(1);
+                    DItem? after = DItem.Read(side.Msg(6));
+                    if (after is null)
+                        continue;
+                    if (stype == 6)
+                    {
+                        uint owner = (uint)side.U(2);
+                        int slot = (int)side.U(4);
+                        DHero h = profile.EnsureHero(owner != 0 ? owner : profile.Hero);
+                        if (!DarkovTables.IsWeaponModCompatible(h.WeaponCfg, slot, after.Cfg, out int expectedSlot, out uint gunType))
+                        {
+                            Serilog.Log.Warning(
+                                "Darkov Exchange: rejecting incompatible weapon mod cfg={Cfg} for hero={Hero} weapon={Weapon}(gunType={GunType}) slot={Slot} (expectedSlot={Expected}) raw={Hex}",
+                                after.Cfg, h.HeroId, h.WeaponCfg, gunType, slot, expectedSlot,
+                                Griffin.Common.Utils.ProtocolDebug.HexSnippet(request.Original));
+                            return Refuse();
+                        }
+                    }
+                    else if (stype == 11 && DarkovTables.IsWeaponMod(after.Cfg))
+                    {
+                        Serilog.Log.Warning(
+                            "Darkov Exchange: rejecting weapon mod cfg={Cfg} placement into AttachmentStorage (Container 11 = 协算单元仓库) raw={Hex}",
+                            after.Cfg, Griffin.Common.Utils.ProtocolDebug.HexSnippet(request.Original));
+                        return Refuse();
+                    }
+                }
+            }
+
             var changed = new List<PbW>();
             bool equipChanged = false;
             int bagBefore = profile.EffectiveBagSlots();
@@ -92,12 +125,12 @@ namespace Griffin.GameServer.Services.Darkov
                         toAfter = new DItem { Cfg = cfg, Count = 1 };
                 }
 
-                if (traceDarkov)
+                if (traceDarkov || fromType is 6 or 9 or 11 || toType is 6 or 9 or 11)
                     Serilog.Log.Information("Darkov Exchange step: ({FromType}[{FromSlot}] owner={FromOwner} -> cfg={FromCfg}x{FromCnt} uid={FromUid}) => ({ToType}[{ToSlot}] owner={ToOwner} -> cfg={ToCfg}x{ToCnt} uid={ToUid})",
                         fromType, fromSlot, fromOwner, fromAfter?.Cfg ?? 0, fromAfter?.Count ?? 0, fromAfter?.Uid ?? 0,
                         toType, toSlot, toOwner, toAfter?.Cfg ?? 0, toAfter?.Count ?? 0, toAfter?.Uid ?? 0);
 
-                void ApplySide(uint type, uint owner, ulong uid, int slot, DItem? after)
+                void ApplySide(PbMsg rawSide, uint type, uint owner, ulong uid, int slot, DItem? after)
                 {
                     if (type == 8)
                     {
@@ -118,6 +151,22 @@ namespace Griffin.GameServer.Services.Darkov
                             h.Attachments[slot] = after;
                         }
                         changed.Add(Slot(6, slot, after, h.HeroId, uid));
+                        return;
+                    }
+                    if (type == 9)
+                    {
+                        DHero h = profile.EnsureHero(owner != 0 ? owner : profile.Hero);
+                        if (rawSide.Msg(6)?.Msg(12) is { } meta12)
+                        {
+                            var rawSlots = meta12.RawList(6).Select(b => Convert.ToBase64String(b)).ToList();
+                            if (rawSlots.Count > 0)
+                                h.WeaponAttachmentSlots = rawSlots;
+                        }
+                        var w9 = new PbW().V(1, 9).V(2, h.HeroId);
+                        if (uid != 0) w9.V(3, uid);
+                        if (slot != 0) w9.V(4, (ulong)slot);
+                        w9.M(6, h.WriteWeapon());
+                        changed.Add(w9);
                         return;
                     }
                     if (type == 2)
@@ -145,8 +194,8 @@ namespace Griffin.GameServer.Services.Darkov
                     changed.Add(Slot(type, slot, after, owner, uid));
                 }
 
-                ApplySide(fromType, fromOwner, fromUid, fromSlot, fromAfter);
-                ApplySide(toType, toOwner, toUid, toSlot, toAfter);
+                ApplySide(from, fromType, fromOwner, fromUid, fromSlot, fromAfter);
+                ApplySide(to, toType, toOwner, toUid, toSlot, toAfter);
             }
 
             if (equipChanged)
@@ -261,9 +310,10 @@ namespace Griffin.GameServer.Services.Darkov
             return ([(SortBagReply, reply.ToArray())], true);
         }
 
-        /// <summary>Everything in the backpack (except quest items 302255xxx and locked slots, matching official 26047) goes to the storage, merging into existing legal stacks first.</summary>
+        /// <summary>Everything in the backpack (except quest items 302255xxx and locked slots, matching official 26047) goes to the storage (or AttachmentStorage for 319xxxx co-computing units), merging into existing legal stacks first.</summary>
         private static (List<(ushort, byte[])>, bool) Fill(DarkovProfile profile)
         {
+            bool attStorageChanged = false;
             for (int i = 0; i < profile.Bag.Count; i++)
             {
                 if (profile.BagLockedSlots.Contains(i))
@@ -271,6 +321,17 @@ namespace Griffin.GameServer.Services.Darkov
                 DItem? item = profile.Bag[i];
                 if (item is null || item.Cfg / 1000 == 302255)
                     continue;
+                if (DarkovTables.IsCoComputeUnit(item.Cfg))
+                {
+                    int freeAtt = profile.AttachmentStorage.FindIndex(s => s is null);
+                    if (freeAtt >= 0)
+                    {
+                        profile.AttachmentStorage[freeAtt] = item;
+                        profile.Bag[i] = null;
+                        attStorageChanged = true;
+                    }
+                    continue;
+                }
                 uint lim = StackLimitOf(item.Cfg);
                 if (!item.HasDur && lim > 1)
                 {
@@ -319,6 +380,8 @@ namespace Griffin.GameServer.Services.Darkov
             var reply = new PbW()
                 .M(3, new PbW().M(2, Grid(profile.Bag)))
                 .M(3, new PbW().V(1, 3).M(2, Grid(profile.Stash)));
+            if (attStorageChanged)
+                reply.M(3, new PbW().V(1, 11).M(2, Grid(profile.AttachmentStorage)));
             return ([(AutoFillReply, reply.ToArray())], true);
         }
 
@@ -522,24 +585,9 @@ namespace Griffin.GameServer.Services.Darkov
                 changedMoney.Add(cfg);
                 return true;
             }
-            if (cfg / 1000000 == 306)
-            {
-                int freeSlots = profile.AttachmentStorage.Count(s => s is null);
-                if (freeSlots < amount)
-                    return false;
-                profile.RecordGallery(cfg);
-                var info = RawTables.ById("EsItemData").GetValueOrDefault(cfg);
-                for (uint n = 0; n < amount; n++)
-                {
-                    int free = profile.AttachmentStorage.FindIndex(s => s is null);
-                    var mod = new DItem { Uid = profile.NewUid(), Cfg = cfg, Count = 1, IsModDur = true };
-                    if (info is not null && info.U(13) > 0)
-                        mod.DurCur = mod.DurMax = (uint)info.U(13);
-                    profile.AttachmentStorage[free] = mod;
-                    changedSlots.Add(Slot(11, free, mod));
-                }
-                return true;
-            }
+            // Co-computing units (319xxxx 协算单元) go into AttachmentStorage (Container 11); weapon mods (306xxxxxx) go into Bag/Stash.
+            if (DarkovTables.IsCoComputeUnit(cfg))
+                return GiveAttachmentStorage(profile, cfg, amount, changedSlots);
             return GiveBagThenStash(profile, cfg, amount, changedSlots);
         }
 
@@ -566,7 +614,7 @@ namespace Griffin.GameServer.Services.Darkov
                 profile.Ammo[cfg] = cur >= amount ? cur - amount : 0;
                 changedMoney.Remove(cfg);
             }
-            else if (cfg / 1000000 == 306)
+            else if (DarkovTables.IsCoComputeUnit(cfg))
             {
                 TakeForQuest(profile, cfg, amount, changedSlots);
             }

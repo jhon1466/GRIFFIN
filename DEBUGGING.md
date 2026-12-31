@@ -131,7 +131,7 @@ Each incoming `BasePacket` executes inside a single DI scope in strict order:
 | `8` | `BulletBag` | `DHero.Magazine` | Per-hero magazine (`ownerId = heroId`); **must** emit `Slot(8, slot, after, heroId)` in `SC_DarkovItemUpdate (10377)`. |
 | `9` | `WeaponBag` | `DHero` weapon durability | Used by `26026 Repair`. |
 | `10` | `SeasonRepository` | — | Season transfer repository. |
-| `11` | `PlayerAttachmentStorage` | `profile.AttachmentStorage` | 200-slot dedicated mod warehouse (`26001.f2.f3`). |
+| `11` | `PlayerAttachmentStorage` | `profile.AttachmentStorage` | 200-slot co-computing unit (`319xxxx` 协算单元) warehouse (`26001.f2.f3`); weapon mods (`306xxxxxx`) belong in Bag (`0`) / Stash (`3`). |
 
 ### 7.3 In-Match `CS_DarkovOp (26012)` Oneof Enum (`DFNIMJHPOCE`)
 

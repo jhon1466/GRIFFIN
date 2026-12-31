@@ -115,6 +115,8 @@ namespace Griffin.GameServer.Services.Darkov
         public uint WeaponDurMax { get; set; } = 45000;
         public DItem? Magazine { get; set; }
         public List<DItem?> Attachments { get; set; } = [null, null, null, null];
+        /// <summary>Raw protobuf bytes (base64) of each weapon co-computing unit slot (<c>weapon.f12.f6</c>; empty string = empty slot).</summary>
+        public List<string> WeaponAttachmentSlots { get; set; } = [];
         public uint AmmoCfg { get; set; }
         public uint Exp { get; set; }
 
@@ -125,6 +127,7 @@ namespace Griffin.GameServer.Services.Darkov
             WeaponDurCur = WeaponDurCur, WeaponDurMax = WeaponDurMax,
             Magazine = Magazine?.Clone(),
             Attachments = Attachments.Select(a => a?.Clone()).ToList(),
+            WeaponAttachmentSlots = [.. WeaponAttachmentSlots],
             AmmoCfg = AmmoCfg, Exp = Exp,
         };
 
@@ -133,7 +136,15 @@ namespace Griffin.GameServer.Services.Darkov
             var meta = new PbW().V(1, WeaponDurCur).V(2, WeaponDurMax).V(3, Math.Max(1u, WeaponLevel));
             if (WeaponStar > 0)
                 meta.V(4, WeaponStar);
-            meta.M(6, new PbW()).M(6, new PbW());
+            int slotCount = Math.Max(DarkovTables.WeaponAttachmentSlotCount(WeaponCfg), WeaponAttachmentSlots.Count);
+            for (int i = 0; i < slotCount; i++)
+            {
+                string raw = i < WeaponAttachmentSlots.Count ? WeaponAttachmentSlots[i] : string.Empty;
+                if (!string.IsNullOrEmpty(raw))
+                    meta.B(6, Convert.FromBase64String(raw));
+                else
+                    meta.M(6, new PbW());
+            }
             if (SelectedSkill > 0)
                 meta.V(7, SelectedSkill);
             return new PbW().V(1, WeaponUid).V(2, WeaponCfg).V(3, 1).M(12, meta);
@@ -448,9 +459,70 @@ namespace Griffin.GameServer.Services.Darkov
                     h.Attachments.Add(null);
                 if (h.Magazine is { Uid: 0 })
                     h.Magazine.Uid = NewUid();
-                foreach (DItem? att in h.Attachments)
-                    if (att is { Uid: 0 })
+                for (int ai = 0; ai < h.Attachments.Count; ai++)
+                {
+                    if (h.Attachments[ai] is not { } att)
+                        continue;
+                    if (att.Uid == 0)
                         att.Uid = NewUid();
+                    // Eject any weapon mod that does not match this slot or gun type back to Stash/Bag so corrupted slots self-heal.
+                    if (!DarkovTables.IsWeaponModCompatible(h.WeaponCfg, ai, att.Cfg, out _, out _))
+                    {
+                        int dst = Stash.FindIndex(s => s is null);
+                        if (dst >= 0)
+                        {
+                            Stash[dst] = att;
+                            h.Attachments[ai] = null;
+                        }
+                        else
+                        {
+                            int bagDst = Bag.FindIndex(s => s is null);
+                            if (bagDst >= 0)
+                            {
+                                Bag[bagDst] = att;
+                                h.Attachments[ai] = null;
+                            }
+                        }
+                    }
+                }
+            }
+            // Migrate co-computing units (319xxxx 协算单元) sitting in Stash into AttachmentStorage (Container 11) first to free Stash slots.
+            // Never move out of Bag here because Bag holds active mid-raid loot.
+            for (int si = 0; si < Stash.Count; si++)
+            {
+                if (Stash[si] is not { } unit || !DarkovTables.IsCoComputeUnit(unit.Cfg))
+                    continue;
+                int dst = AttachmentStorage.FindIndex(s => s is null);
+                if (dst >= 0)
+                {
+                    AttachmentStorage[dst] = unit;
+                    Stash[si] = null;
+                }
+            }
+            // Migrate weapon mods (306xxxxxx) erroneously placed in AttachmentStorage (Container 11 = 协算单元仓库) back to Stash/Bag.
+            var esItemsTbl = RawTables.ById("EsItemData");
+            for (int ai = 0; ai < AttachmentStorage.Count; ai++)
+            {
+                if (AttachmentStorage[ai] is not { } trapped || !DarkovTables.IsWeaponMod(trapped.Cfg))
+                    continue;
+                trapped.IsModDur = true;
+                if (!trapped.HasDur && esItemsTbl.TryGetValue(trapped.Cfg, out PbMsg? esInfo) && esInfo.U(13) > 0)
+                    trapped.DurCur = trapped.DurMax = (uint)esInfo.U(13);
+                int dst = Stash.FindIndex(s => s is null);
+                if (dst >= 0)
+                {
+                    Stash[dst] = trapped;
+                    AttachmentStorage[ai] = null;
+                }
+                else
+                {
+                    int bagDst = Bag.FindIndex(s => s is null);
+                    if (bagDst >= 0)
+                    {
+                        Bag[bagDst] = trapped;
+                        AttachmentStorage[ai] = null;
+                    }
+                }
             }
             // Wallet currencies/vouchers (304xxxx: 空白密钥, 制造加急凭证, 新克朗, etc.) belong in the Ammo wallet, never in physical bag/stash slots.
             foreach (List<DItem?> grid in new[] { Bag, SafeBox, Stash })

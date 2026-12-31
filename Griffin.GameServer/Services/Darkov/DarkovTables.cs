@@ -307,5 +307,65 @@ namespace Griffin.GameServer.Services.Darkov
                 _ => true,
             };
         }
+
+        /// <summary>True for Darkov weapon mods (<c>306xxxxxx</c>, <c>EsWeaponModData</c>: muzzle/optic/grip-stock/magazine) stored in Bag/Stash.</summary>
+        public static bool IsWeaponMod(uint cfg) => cfg / 1000000u == 306u;
+
+        /// <summary>True for Darkov weapon co-computing units (<c>319xxxx</c> 协算单元: 生存/火力/机动单元, <c>ItemType=318</c>) stored in <c>Container 11</c>.</summary>
+        public static bool IsCoComputeUnit(uint cfg) => cfg / 10000u == 319u;
+
+        /// <summary>Number of co-computing unit slots (<c>weapon.f12.f6</c>) from <c>EsWeaponAttachmentTypeByWeaponTypeData</c>: 3 for exclusive weapons (<c>ItemType=323</c>), 2 for standard weapons (<c>ItemType=337</c>).</summary>
+        public static int WeaponAttachmentSlotCount(uint weaponCfg)
+        {
+            if (weaponCfg != 0 && RawTables.ById("ItemData").TryGetValue(weaponCfg, out PbMsg? row) && row.U(6) == 323)
+                return 3;
+            return 2;
+        }
+
+        /// <summary>
+        /// Validates whether <paramref name="modCfg"/> can be mounted into 0-based <c>ModBag</c> (<c>Container 6</c>)
+        /// <paramref name="slot"/> (<c>0=Muzzle</c>, <c>1=Optic</c>, <c>2=Grip/Stock</c>, <c>3=Magazine</c>) of <paramref name="weaponCfg"/>
+        /// using <c>EsWeaponModData</c>, <c>EsWeaponModTypeData</c>, and <c>DarkovGunConfigData</c>.
+        /// </summary>
+        public static bool IsWeaponModCompatible(uint weaponCfg, int slot, uint modCfg, out int expectedSlot, out uint gunType)
+        {
+            expectedSlot = -1;
+            gunType = 0;
+            if (slot is < 0 or >= 4 || !IsWeaponMod(modCfg))
+                return false;
+
+            var modTbl = RawTables.ById("EsWeaponModData");
+            var modTypeTbl = RawTables.ById("EsWeaponModTypeData");
+            if (modTbl.Count == 0 || modTypeTbl.Count == 0)
+                return true;
+
+            if (!modTbl.TryGetValue(modCfg, out PbMsg? modRow))
+                return false;
+            ulong modTypeId = modRow.U(2);
+            if (!modTypeTbl.TryGetValue(modTypeId, out PbMsg? typeRow))
+                return false;
+
+            int slot1Based = 0;
+            string slotStr = typeRow.Str(3);
+            if (!int.TryParse(slotStr, out slot1Based))
+                slot1Based = (int)typeRow.U(3);
+            if (slot1Based is < 1 or > 4)
+                return false;
+
+            expectedSlot = slot1Based - 1;
+            if (slot != expectedSlot)
+                return false;
+
+            var gunTbl = RawTables.ById("DarkovGunConfigData");
+            if (weaponCfg != 0 && gunTbl.TryGetValue(weaponCfg, out PbMsg? gunRow))
+            {
+                gunType = (uint)gunRow.U(3);
+                List<ulong> allowedGunTypes = typeRow.Nums(5);
+                if (gunType != 0 && allowedGunTypes.Count > 0 && !allowedGunTypes.Contains(gunType))
+                    return false;
+            }
+
+            return true;
+        }
     }
 }
