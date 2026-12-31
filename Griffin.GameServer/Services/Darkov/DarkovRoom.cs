@@ -1153,7 +1153,12 @@ namespace Griffin.GameServer.Services.Darkov
             for (int ai = 0; ai < hero.Attachments.Count; ai++)
             {
                 if (hero.Attachments[ai] is { HasDur: true } att)
-                    comps.Add(Comp(15, new PbW().M(1, new PbW().V(1, hero.HeroId).V(2, (ulong)ai).M(3, att.Write()))));
+                {
+                    var m15 = new PbW().V(1, hero.HeroId);
+                    if (ai != 0) m15.V(2, (ulong)ai);
+                    m15.M(3, att.Write());
+                    comps.Add(Comp(15, new PbW().M(1, m15)));
+                }
             }
             // Do NOT prematurely overwrite Comp(12) 3010=1 on the exact firing frame of the final round:
             // the bullet is still mid-flight, and zeroing ArmorPiercingLevel before impact turns the last shot into blunt damage (~51 vs ~242).
@@ -2754,6 +2759,30 @@ namespace Griffin.GameServer.Services.Darkov
             int destination = (int)to.U(4);
             uint sourceType = from is null ? 0 : (uint)from.U(1);
             int sourceSlot = from is null ? 0 : (int)from.U(4);
+
+            // Validate ModBag (type == 6) compatibility before mutating either container so bad slots cannot corrupt hero attachments.
+            if (destinationType == 6 && stack is not null)
+            {
+                uint dstHid = (uint)to.U(2);
+                DHero dstHero = roomHeroes.FirstOrDefault(x => x.HeroId == dstHid) ?? ActiveHero;
+                if (!DarkovTables.IsWeaponModCompatible(dstHero.WeaponCfg, destination, stack.Cfg, out int expectedSlot, out uint gunType))
+                {
+                    Serilog.Log.Warning("DarkovRoom TakeItem: rejecting incompatible mod cfg={Cfg} for hero={Hero} weapon={Weapon}(gunType={GunType}) slot={Slot} (expectedSlot={Expected})",
+                        stack.Cfg, dstHero.HeroId, dstHero.WeaponCfg, gunType, destination, expectedSlot);
+                    return;
+                }
+            }
+            if (sourceType == 6 && from is not null && fromAfter is not null)
+            {
+                uint srcHid = (uint)from.U(2);
+                DHero srcHero = roomHeroes.FirstOrDefault(x => x.HeroId == srcHid) ?? ActiveHero;
+                if (!DarkovTables.IsWeaponModCompatible(srcHero.WeaponCfg, sourceSlot, fromAfter.Cfg, out int expectedSlot, out uint gunType))
+                {
+                    Serilog.Log.Warning("DarkovRoom TakeItem: rejecting incompatible swapped mod cfg={Cfg} for hero={Hero} weapon={Weapon}(gunType={GunType}) slot={Slot} (expectedSlot={Expected})",
+                        fromAfter.Cfg, srcHero.HeroId, srcHero.WeaponCfg, gunType, sourceSlot, expectedSlot);
+                    return;
+                }
+            }
 
             // the source loses the stack: a container of the room, backpack, safebox (1), equipment (5), or weapon mod (6)
             uint sourceCfg = 0;

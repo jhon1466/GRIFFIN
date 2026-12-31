@@ -308,30 +308,42 @@ namespace Griffin.GameServer.Services.Darkov
                 grantMain?.Invoke(cfg, amount);
                 return;
             }
-            if (cfg / 1000000 == 306)
+            // Co-computing units (319xxxx 协算单元: 生存/火力/机动单元, ItemType=318) belong in AttachmentStorage (Container 11, 26001.f2.f3).
+            // Weapon mods (306xxxxxx 枪械配件) belong in Bag/Stash via GiveBagThenStash (verified across all official captures).
+            if (DarkovTables.IsCoComputeUnit(cfg))
             {
-                profile.RecordGallery(cfg);
-                var info = RawTables.ById("EsItemData").GetValueOrDefault(cfg);
-                for (uint n = 0; n < amount; n++)
-                {
-                    int free = profile.AttachmentStorage.FindIndex(s => s is null);
-                    if (free < 0) break;
-                    var mod = new DItem { Uid = profile.NewUid(), Cfg = cfg, Count = 1, IsModDur = true };
-                    if (info is not null && info.U(13) > 0)
-                        mod.DurCur = mod.DurMax = (uint)info.U(13);
-                    profile.AttachmentStorage[free] = mod;
-                    changedSlots.Add(Slot(11, free, mod));
-                }
+                GiveAttachmentStorage(profile, cfg, amount, changedSlots);
                 return;
             }
             GiveBagThenStash(profile, cfg, amount, changedSlots);
             profile.RecordGallery(cfg);
         }
 
-        /// <summary>Takes <paramref name="amount"/> of an item from backpack, safe-box, storage, and (for 306xxxx weapon attachments) attachment storage.</summary>
+        /// <summary>Places co-computing units (<c>319xxxx</c> 协算单元) into <see cref="DarkovProfile.AttachmentStorage"/> (<c>Container 11</c>).</summary>
+        public static bool GiveAttachmentStorage(DarkovProfile profile, uint cfg, uint amount, List<PbW> changed)
+        {
+            profile.RecordGallery(cfg);
+            int freeSlots = profile.AttachmentStorage.Count(s => s is null);
+            if (freeSlots < amount)
+                return false;
+            var info = RawTables.ById("EsItemData").GetValueOrDefault(cfg);
+            for (uint n = 0; n < amount; n++)
+            {
+                int free = profile.AttachmentStorage.FindIndex(s => s is null);
+                if (free < 0) return false;
+                var item = new DItem { Uid = profile.NewUid(), Cfg = cfg, Count = 1 };
+                if (info is not null && info.U(13) > 0)
+                    item.DurCur = item.DurMax = (uint)info.U(13);
+                profile.AttachmentStorage[free] = item;
+                changed.Add(Slot(11, free, item));
+            }
+            return true;
+        }
+
+        /// <summary>Takes <paramref name="amount"/> of an item from backpack, safe-box, storage, and (for 319xxxx co-computing units or legacy 306xxxxxx) attachment storage.</summary>
         public static bool TakeForQuest(DarkovProfile profile, uint cfg, uint amount, List<PbW> changed)
         {
-            var containers = cfg / 1000000 == 306
+            var containers = DarkovTables.IsCoComputeUnit(cfg) || DarkovTables.IsWeaponMod(cfg)
                 ? new (uint Type, List<DItem?> List)[] { (0, profile.Bag), (1, profile.SafeBox), (3, profile.Stash), (11, profile.AttachmentStorage) }
                 : new (uint Type, List<DItem?> List)[] { (0, profile.Bag), (1, profile.SafeBox), (3, profile.Stash) };
             uint have = (uint)containers.Sum(c => c.List.Where(i => i is not null && i.Cfg == cfg).Sum(i => (long)i!.Count));

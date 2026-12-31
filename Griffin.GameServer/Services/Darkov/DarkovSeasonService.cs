@@ -579,7 +579,7 @@ namespace Griffin.GameServer.Services.Darkov
             uint CountItems(Func<uint, bool> match)
             {
                 long total = 0;
-                foreach (DItem? it in profile.Bag.Concat(profile.Stash).Concat(profile.SafeBox))
+                foreach (DItem? it in profile.Bag.Concat(profile.Stash).Concat(profile.SafeBox).Concat(profile.AttachmentStorage))
                     if (it is not null && match(it.Cfg)) total += it.Count;
                 // Also count gallery unlocks so already-used/sold units still count at least 1 each
                 uint galleryHits = (uint)profile.GalleryItems.Count(match);
@@ -589,9 +589,9 @@ namespace Griffin.GameServer.Services.Darkov
             {
                 var itemsTbl = RawTables.ById("ItemData");
                 uint owned = 0;
-                foreach (DItem? it in profile.AttachmentStorage.Concat(profile.Heroes.SelectMany(h => h.Attachments)))
+                foreach (DItem? it in profile.Bag.Concat(profile.Stash).Concat(profile.SafeBox).Concat(profile.AttachmentStorage).Concat(profile.Heroes.SelectMany(h => h.Attachments)))
                 {
-                    if (it is null) continue;
+                    if (it is null || !DarkovTables.IsWeaponMod(it.Cfg)) continue;
                     if (itemsTbl.TryGetValue(it.Cfg, out PbMsg? r) && r.U(9) >= minRarity)
                         owned++;
                 }

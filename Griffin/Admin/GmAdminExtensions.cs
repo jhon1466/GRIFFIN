@@ -1329,7 +1329,7 @@ public static class GmAdminExtensions
                     uint stackMax = (uint)Math.Max(1, r.U(5));
                     uint durMax = (uint)r.U(13);
                     bool isCurrency = id / 10000 == 304;
-                    bool isAttachment = id / 1000000 == 306;
+                    bool isAttachment = id / 10000 == 319;
                     return new
                     {
                         id,
@@ -1415,10 +1415,11 @@ public static class GmAdminExtensions
                 return Results.BadRequest(new { error = "Item ID does not exist in EsItemData." });
 
             bool isCurrency = request.ItemId / 10000 == 304;
-            bool isAttachment = request.ItemId / 1000000 == 306;
+            bool isWeaponMod = request.ItemId / 1000000 == 306;
+            bool isCoComputeUnit = request.ItemId / 10000 == 319;
             uint stackLimit = (uint)Math.Max(1, info.U(5));
             uint durMax = (uint)info.U(13);
-            if (!isCurrency && (isAttachment || durMax > 0 || stackLimit <= 1) && request.Count > 50)
+            if (!isCurrency && (isWeaponMod || isCoComputeUnit || durMax > 0 || stackLimit <= 1) && request.Count > 50)
                 return Results.BadRequest(new { error = "Non-stackable / durability items are capped at 50 per operation." });
 
             string target = (request.Target ?? "auto").Trim().ToLowerInvariant();
@@ -1477,10 +1478,10 @@ public static class GmAdminExtensions
                         "safebox" => [(1u, profile.SafeBox)],
                         "stash" => [(3u, profile.Stash)],
                         "attachments" => [(11u, profile.AttachmentStorage)],
-                        _ when isAttachment => [(11u, profile.AttachmentStorage), (3u, profile.Stash)],
+                        _ when isCoComputeUnit => [(11u, profile.AttachmentStorage)],
                         _ => [(3u, profile.Stash), (0u, profile.Bag)],
                     };
-                    addedCount = GrantIntoDarkovContainers(profile, request.ItemId, request.Count, stackLimit, durMax, isAttachment, destinations, changedSlots);
+                    addedCount = GrantIntoDarkovContainers(profile, request.ItemId, request.Count, stackLimit, durMax, isWeaponMod, destinations, changedSlots);
                     if (addedCount == 0)
                         return Results.BadRequest(new { error = "Target Darkov container has no free space." });
                 }
@@ -1686,11 +1687,12 @@ public static class GmAdminExtensions
                     }
                     uint lim = (uint)Math.Max(1, info.U(5));
                     uint dur = (uint)info.U(13);
-                    bool isAtt = cfg / 1000000 == 306;
-                    var dests = isAtt
+                    bool isWeaponMod = cfg / 1000000 == 306;
+                    bool isCoComputeUnit = cfg / 10000 == 319;
+                    var dests = isCoComputeUnit
                         ? new (uint, List<DItem?>)[] { (11u, profile.AttachmentStorage) }
                         : new (uint, List<DItem?>)[] { (3u, profile.Stash), (0u, profile.Bag) };
-                    if (GrantIntoDarkovContainers(profile, cfg, count, lim, dur, isAtt, dests, changedSlots) > 0)
+                    if (GrantIntoDarkovContainers(profile, cfg, count, lim, dur, isWeaponMod, dests, changedSlots) > 0)
                         grantedStacks++;
                 }
 
