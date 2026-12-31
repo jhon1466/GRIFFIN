@@ -259,7 +259,7 @@ namespace Griffin.GameServer.Services.Darkov
 
                     var packets = new List<(ushort, byte[])>();
                     if (drops.Count > 0)
-                        packets.Add(DarkovHub.DropCollectPacket(drops));
+                        packets.Add(DarkovHub.DropCollectPacket(drops, 507));
                     if (row.U(5) == 4)
                         packets.Add((DarkovHub.GetWeekQuestReply, DarkovHub.WeekQuestPayload(profile)));
                     packets.Add((FinishReply, new PbW().V(1, quest).ToArray()));

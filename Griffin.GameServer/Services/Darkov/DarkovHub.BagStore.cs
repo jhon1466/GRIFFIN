@@ -479,6 +479,8 @@ namespace Griffin.GameServer.Services.Darkov
             profile.TotalStoreBuys += times;
             var packets = new List<(ushort, byte[])>
             {
+                // Verified Mobile #15 seq=34294: SC_DropCollect (11216, source=512) precedes 26043 + 10377.
+                DropCollectPacket([(cfg, amount)], 512),
                 // Apply refreshed store stock before inventory update triggers a UI redraw (PR #21).
                 (StoreBuyReply, StoreList(profile, store).ToArray()),
                 (ItemUpdate, Update(changedSlots, profile, changedMoney)),
@@ -585,6 +587,7 @@ namespace Griffin.GameServer.Services.Darkov
             var changedSlots = new List<PbW>();
             var soldEcho = new PbW().V(1, request.U(1));
             int soldAny = 0;
+            uint totalEarned = 0;
 
             foreach (PbMsg sale in sales)
             {
@@ -605,11 +608,18 @@ namespace Griffin.GameServer.Services.Darkov
                 }
 
                 count = Math.Min(count, item.Count);
-                uint unit = (uint)(itemTbl.GetValueOrDefault(item.Cfg)?.U(9) ?? 1);
+                PbMsg? row = itemTbl.GetValueOrDefault(item.Cfg);
+                uint unit = (uint)(row?.U(9) ?? 1);
+                // Verified Mobile #15 seq=34299..34328: worn durable gear sells at basePrice * (0.4 + 0.6 * durCur / baseDurMax)
+                uint baseDur = (uint)(row?.U(13) ?? 0);
+                if (item.HasDur && baseDur > 0 && item.DurCur < baseDur)
+                    unit = (uint)Math.Max(1L, (long)unit * (4000L + 6000L * item.DurCur / baseDur) / 10000L);
                 item.Count -= count;
                 DItem? remaining = item.Count == 0 ? null : item;
                 container[slot] = remaining;
-                profile.Ammo[Money] = profile.Ammo.GetValueOrDefault(Money) + unit * count;
+                uint earned = unit * count;
+                totalEarned += earned;
+                profile.Ammo[Money] = profile.Ammo.GetValueOrDefault(Money) + earned;
                 changedSlots.Add(Slot(type, slot, remaining));
                 soldEcho.M(2, new PbW().V(1, type).V(2, item.Uid).V(3, (ulong)slot).V(4, count));
                 soldAny++;
@@ -620,11 +630,12 @@ namespace Griffin.GameServer.Services.Darkov
 
             foreach ((uint cfg, uint amount) in profile.Ammo.OrderBy(p => p.Key))
                 soldEcho.M(3, new PbW().V(1, cfg).V(2, amount));
-            var packets = new List<(ushort, byte[])>
-            {
-                (ItemUpdate, Update(changedSlots, profile, [Money])),
-                (StoreSellReply, soldEcho.ToArray()),
-            };
+            var packets = new List<(ushort, byte[])>();
+            // Verified Mobile #15 seq=34300..34328: SC_DropCollect (11216, source=500) precedes 26019 + 10377.
+            if (totalEarned > 0)
+                packets.Add(DropCollectPacket([(Money, totalEarned)], 500));
+            packets.Add((StoreSellReply, soldEcho.ToArray()));
+            packets.Add((ItemUpdate, Update(changedSlots, profile, [Money])));
             return (packets, true);
         }
 
@@ -714,9 +725,10 @@ namespace Griffin.GameServer.Services.Darkov
                 return Refuse();
 
             profile.Ammo[Money] = (uint)Math.Max(0L, (long)profile.Ammo.GetValueOrDefault(Money) - totalCost);
-            profile.TotalRepairs += (uint)changedSlots.Count;
+            profile.TotalRepairs += 1;
             var repairPackets = new List<(ushort, byte[])> { (RepairReply, []), (ItemUpdate, Update(changedSlots, profile, [Money])) };
-            foreach (uint qid in DarkovQuests.SyncLobbyProgress(profile, repairedCount: changedSlots.Count))
+            // Verified Mobile #16 L25068->L25071: one batch CS 26026 repairing 6 items advances weekly repair quest 41126 by +1 (per repair action).
+            foreach (uint qid in DarkovQuests.SyncLobbyProgress(profile, repairedCount: 1))
                 repairPackets.Add((DarkovQuests.UpdateReply, new PbW().M(1, DarkovQuests.Write(qid, profile.Quests[qid])).ToArray()));
             return (repairPackets, true);
         }
