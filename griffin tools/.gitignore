@@ -4,3 +4,20 @@ dist/
 src-tauri/target/
 release/
 local-build/
+*.tsbuildinfo
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+!.env.*.example
+GRIFFIN_GM_TOKEN.txt
+
+# Local builds, offline previews and browser test artifacts
+/Griffin*.exe
+/*-离线预览.html
+/coverage/
+/playwright-report/
+/blob-report/
+/test-results/
+/screenshots/

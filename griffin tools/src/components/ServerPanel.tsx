@@ -43,6 +43,36 @@ const text = {
     patched: '补丁已安装', unpatched: '补丁未安装', log: '服务器日志', folder: '打开目录',
     diag: '复制诊断信息', copied: '已复制', ports: '端口被其他程序占用：', saved: '已保存',
   },
+  ko: {
+    title: '로컬 서버',
+    hint: '직접 빌드하지 않고 Griffin을 설치, 실행하고 최신 버전으로 유지합니다.',
+    running: '실행 중',
+    stopped: '중지됨',
+    notInstalled: '설치 안 됨',
+    install: '모두 설치',
+    update: '업데이트 확인',
+    start: '서버 시작',
+    stop: '중지',
+    version: '서버 버전',
+    app: 'GM Tools 버전',
+    db: '데이터베이스',
+    auto: '업데이트 자동 설치',
+    host: '플레이어 접속 주소',
+    hostHint: '127.0.0.1은 이 PC에서만 사용합니다. LAN으로 플레이하려면 이 PC의 IP를 사용하세요.',
+    save: '저장',
+    game: '게임',
+    gameDir: 'GF2 폴더(GF2_Exilium.exe 위치)',
+    patch: '패치 설치',
+    play: '게임 시작',
+    patched: '패치 설치됨',
+    unpatched: '패치 미설치',
+    log: '서버 로그',
+    folder: '폴더 열기',
+    diag: '진단 정보 복사',
+    copied: '진단 정보 복사 완료',
+    ports: '다른 프로그램이 사용 중인 포트',
+    saved: '저장 완료',
+  },
   ja: {
     title: 'ローカルサーバー', hint: 'ビルド不要でGriffinをインストール・起動し、最新の状態に保ちます。',
     running: '稼働中', stopped: '停止中', notInstalled: '未インストール', install: 'すべてインストール', update: '更新を確認',
@@ -55,7 +85,7 @@ const text = {
   },
 };
 
-export default function ServerPanel(props: { language: Language; onStarted: () => void; notify: (m: string, error?: boolean) => void }) {
+export default function ServerPanel(props: { language: Language; onVersion: (version: string) => void; onStarted: () => void; notify: (m: string, error?: boolean) => void }) {
   const t = (k: keyof typeof text.es) => text[props.language][k];
   const [status, setStatus] = createSignal<Status>();
   const [prog, setProg] = createSignal<Progress>();
@@ -74,6 +104,7 @@ export default function ServerPanel(props: { language: Language; onStarted: () =
   async function refresh() {
     const s = await invoke<Status>('manager_status');
     setStatus(s);
+    props.onVersion(s.appVersion);
     if (!host() || host() === '127.0.0.1') setHost(s.settings.publicHost);
     if (!gameDir() && s.settings.gameDir) setGameDir(s.settings.gameDir);
     setLog(await invoke<string>('manager_log_tail', { lines: 120 }));

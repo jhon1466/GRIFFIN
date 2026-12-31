@@ -4,9 +4,6 @@
   --font-sans: "Inter", "Segoe UI Variable", "Segoe UI", sans-serif;
   --color-ink-950: #101214;
   --color-ink-900: #181b1e;
-  --color-ink-850: #212528;
-  --color-ink-800: #292e32;
-  --color-ink-700: #42474a;
   --color-ice-100: #f1eee7;
   --color-ice-300: #c2c1bb;
   --color-ice-500: #969a98;
@@ -105,7 +102,6 @@ button { -webkit-tap-highlight-color: transparent; }
   .operation-icon { display: grid; width: 38px; height: 38px; flex: 0 0 38px; place-items: center; border: 1px solid; border-radius: 11px; }
   .operation-icon.aqua { color: #ff9a55; border-color: #ff9a552d; background: #f2762b12; }.operation-icon.violet { color: #aaa89f; border-color: #aaa89f2d; background: #787a7b12; }.operation-icon.amber { color: #e5c77b; border-color: #e5c77b2d; background: #e5c77b12; }.operation-icon.rose { color: #e66c5f; border-color: #e66c5f2d; background: #e66c5f12; }
   .operation-number { margin-left: auto; align-self: flex-start; color: #52686e; font-size: 10px; font-weight: 800; letter-spacing: .12em; }
-  .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 11px; }
   .field-label { display: flex; flex-direction: column; gap: 7px; margin: 0 0 12px; color: #b2b3ae; font-size: 9px; font-weight: 750; letter-spacing: .09em; text-transform: uppercase; }
   .danger-card { border-color: #a9574821; }
   .result-banner { display: flex; align-items: center; gap: 9px; border: 1px solid #f2762b30; border-radius: 9px; padding: 11px 13px; color: #ffb47f; background: #f2762b0c; font-size: 11px; }
@@ -159,9 +155,6 @@ button { -webkit-tap-highlight-color: transparent; }
   .skin-name { font-size: 10px; font-weight: 600; line-height: 1.25; }
   .skin-tile code { font-size: 9px; color: #6f7778; }
   @keyframes toast-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
-  .slot-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; margin-top: 10px; }
-  .slot-input { border: 1px solid #ffffff0c; border-radius: 8px; padding: 9px; background: #141719; }
-  .slot-input label { margin: 0 0 4px; color: #858a8b; font-size: 10px; font-weight: 700; }
   .slot-card { border: 1px solid #ffffff0c; border-radius: 8px; padding: 9px; background: #141719; margin-bottom: 8px; }
   .slot-header { display: flex; justify-content: space-between; margin-bottom: 6px; }
   .slot-num { font-size: 12px; font-weight: 700; color: #ff9a55; }
@@ -169,15 +162,10 @@ button { -webkit-tap-highlight-color: transparent; }
   .slot-traits { display: flex; flex-direction: column; gap: 6px; }
   .trait-input { display: flex; flex-direction: column; gap: 2px; width: 100%; }
   .trait-input label { font-size: 12px; color: #ff9a55; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; margin: 0; }
-  .trait-plugin-row { display: flex; width: 100%; align-items: center; gap: 11px; border: 1px solid #ffffff0c; border-radius: 8px; padding: 9px; color: #e1ded6; background: #ffffff04; cursor: pointer; text-align: left; transition: border-color .16s, background .16s; }
-  .trait-plugin-row:hover { border-color: #ff9a552b; background: #f2762b0b; }
-  .trait-plugin-row.selected { border-color: #ff9a55; background: #ff9a5518; box-shadow: inset 2px 0 #ff9a55; }
-  .trait-name-wrapper { display: flex; flex-direction: column; gap: 2px; width: 100%; }
   .trait-name { font-size: 12px; font-weight: 600; color: #ff9a55; }
   .trait-level { font-size: 12px; color: #858a8b; }
   .trait-row { display: flex; align-items: center; justify-content: space-between; width: 100%; gap: 8px; }
   .trait-display { display: flex; flex-direction: column; gap: 3px; width: 100%; }
-  .trait-info { display: flex; flex-direction: column; gap: 1px; }
   .trait-head { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
   .trait-id { font-size: 12px; color: #ff9a55; font-weight: 600; font-family: ui-monospace, Consolas, monospace; }
   .trait-level { font-size: 12px; color: #858a8b; }

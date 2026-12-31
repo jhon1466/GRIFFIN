@@ -1,0 +1,133 @@
+.local-ops :is([data-page=costumes],[data-page=weapons],[data-page=weaponSkins]) .lo-toolbar {
+  container: catalog-tools / inline-size;
+}
+.local-ops .lo-inline-filters { min-width: 0; flex: 1 1 0; padding-inline: 5px; font-size: 13px; }
+.local-ops .lo-toolbar:has(.lo-inline-filters) .lo-search { flex: 0 1 clamp(200px, 22cqw, 380px); }
+.local-ops .lo-toolbar .lo-inline-filters .lo-strip { border: 0; padding-block: 0; }
+.local-ops .lo-inline-filters .lo-options strong { margin-right: 4px; }
+.local-ops [data-page=weaponSkins] .lo-inline-filters [data-color=quality] button { min-width: 29px; font-weight: 650; }
+.local-ops [data-page=weaponSkins] .lo-inline-filters [data-color=kind] { --group: #adcbff; }
+@container catalog-tools (max-width: 1030px) {
+  .local-ops .lo-toolbar .lo-inline-filters { order: 1; flex-basis: 100%; padding-inline: 0; }
+  .local-ops .lo-toolbar:has(.lo-inline-filters) .lo-search { flex: 1 1 160px; }
+  .local-ops .lo-inline-filters .lo-options button { padding-inline: 4px; font-size: 12px; }
+}
+@container catalog-tools (min-width: 1031px) and (max-width: 1290px) {
+  .local-ops .lo-inline-filters .lo-options button { padding-inline: 5px; font-size: 12px; }
+}
+@container catalog-tools (min-width: 880px) and (max-width: 1030px) {
+  .local-ops [data-page=weapons] .lo-toolbar .lo-inline-filters { order: 0; flex-basis: 0; }
+  .local-ops [data-page=weapons] .lo-toolbar:has(.lo-inline-filters) .lo-search { flex: 0 1 190px; }
+}
+@container catalog-tools (min-width: 550px) and (max-width: 1020px) {
+  .local-ops :is([data-page=weapons],[data-page=weaponSkins]) .lo-toolbar > span { display:block; }
+}
+@container catalog-tools (max-width:785px) {
+  .local-ops [data-page=costumes] .lo-toolbar > span { display:none; }
+  .local-ops [data-page=costumes] .lo-toolbar .lo-search { flex-basis:105px; }
+}
+@container catalog-tools (max-width:535px) {
+  .local-ops [data-page=costumes] .lo-toolbar .lo-search { flex-basis:100%; }
+  .local-ops [data-page=costumes] .lo-toolbar .lo-clear { margin-left:auto; }
+}
+
+/* A shared strip for outfits and weapon finishes. Wide screens can fit two groups side by side. */
+.local-ops :is([data-page=costumes],[data-page=weaponSkins]) .lo-facets {
+  container:wardrobe / inline-size; max-height:48%;
+}
+.local-ops :is([data-page=costumes],[data-page=weaponSkins]) .lo-facets:has(.lo-expanded) { max-height:70%; }
+.local-ops :is([data-page=costumes],[data-page=weaponSkins]) .lo-grid { min-height:min(40%,168px); }
+.local-ops .lo-catalog-filters .lo-strip { min-width:0; padding-block:5px; gap:6px; }
+.local-ops .lo-catalog-filters .lo-strip-body {
+  gap:6px 15px; scrollbar-color:color-mix(in srgb,var(--tint) 42%,transparent) transparent;
+}
+.local-ops .lo-catalog-filters .lo-expanded .lo-strip-body { overflow-x:hidden; }
+.local-ops .lo-catalog-filters .lo-options { gap:4px; min-width:0; }
+.local-ops .lo-catalog-filters .lo-options button { padding-inline:6px; min-height:28px; }
+.local-ops .lo-catalog-filters .lo-options strong { font-size:13px; }
+.local-ops .lo-catalog-filters [data-color=parts] strong { display:none; }
+.local-ops :is(.lo-skin-filters,.lo-outfit-filters) { display:flex; flex-wrap:wrap; }
+.local-ops :is(.lo-skin-filters,.lo-outfit-filters) .lo-strip { flex:1 1 max-content; max-width:100%; }
+.local-ops .lo-skin-filters .lo-strip-body { padding-inline-end:10px; }
+.local-ops .lo-skin-filters [data-color=route] strong { color:var(--tint); }
+.local-ops :is(.lo-skin-filters,.lo-outfit-filters) .lo-strip:is(.lo-expanded,:has(.lo-strip-heading)) { flex-basis:100%; }
+@container wardrobe (min-width:1280px) {
+  .local-ops .lo-skin-filters[lang=zh] .lo-options { gap:3px; }
+  .local-ops .lo-skin-filters[lang=zh] .lo-options button { padding-inline:4px; font-size:12px; }
+}
+.local-ops .lo-catalog-filters .lo-strip-heading {
+  min-height:28px; display:flex; align-items:center; gap:7px; color:var(--tint); font-weight:650;
+  font-size:13px; white-space:nowrap; padding-right:10px; margin-right:4px; border-right:1px solid var(--keyline);
+}
+.local-ops .lo-catalog-filters .lo-strip:has(.lo-strip-heading) .lo-options strong { font-size:12px; }
+.local-ops .lo-catalog-filters .lo-more { min-height:28px; flex:none; }
+.local-ops .lo-catalog-filters .lo-expanded :is(.lo-more,.lo-strip-heading) { position:sticky; top:0; }
+.local-ops .lo-catalog-filters .lo-expanded .lo-options strong { min-width:2.5em; }
+@container catalog-tools (max-width: 810px) {
+  .local-ops .lo-inline-filters .lo-strip-body { column-gap:10px; }
+  .local-ops .lo-inline-filters .lo-options { gap:3px; }
+  .local-ops .lo-inline-filters .lo-options button { padding-inline:4px; }
+}
+@container wardrobe (max-width:950px) {
+  .local-ops .lo-catalog-filters .lo-options button { padding-inline:4px; font-size:12px; }
+  .local-ops .lo-catalog-filters .lo-strip-body { column-gap:10px; }
+}
+@media (max-height:820px) {
+  .local-ops .lo-catalog-filters .lo-strip { padding-block:2px; }
+  .local-ops .lo-catalog-filters :is(.lo-options button,.lo-strip-heading,.lo-more) { min-height:25px; }
+}
+
+.local-ops :is([data-tier="0"],[data-color=grade] [data-tone="0"]) { --group:#d2dce5; }
+.local-ops :is([data-tier="1"],[data-color=grade] [data-tone="1"]) { --group:#86dfb9; }
+.local-ops :is([data-tier="4"],[data-color=grade] [data-tone="4"]) { --group:#88caff; }
+.local-ops :is([data-tier="5"],[data-color=grade] [data-tone="5"]) { --group:#ccb1ff; }
+.local-ops :is([data-tier="6"],[data-color=grade] [data-tone="6"]) { --group:#ffcf76; }
+.local-ops :is([data-tier="8"],[data-color=grade] [data-tone="8"]) { --group:#ff9570; }
+.local-ops :is([data-tier="9"],[data-color=grade] [data-tone="9"]) { --group:#ff8ac0; }
+.local-ops [data-color=grade] [data-tone] {
+  border-color:color-mix(in srgb,var(--group) 28%,transparent); font-weight:600;
+}
+.local-ops [data-color=grade] [data-tone][aria-pressed=true] {
+  color:var(--group); border-color:var(--group); background:color-mix(in srgb,var(--group) 16%,transparent);
+}
+.local-ops .lo-look-tile .lo-outfit-features {
+  display:flex; position:absolute; inset:auto 0 0; align-items:center; gap:5px; padding:24px 7px 7px;
+  background:linear-gradient(transparent,#02090e77);
+}
+.local-ops .lo-outfit-features b {
+  background:#0a141beb; color:var(--group,#f3f5f7); padding:2px 5px; font-size:11px; font-weight:600;
+  border-radius:4px; border:1px solid #ffffff24; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
+}
+.local-ops .lo-look-tile .lo-outfit-caption {
+  display:grid; align-items:center; grid-template-columns:minmax(0,1fr) fit-content(48%); gap:3px 7px;
+  padding:8px 9px; font-size:12px; color:var(--muted); line-height:1.4;
+}
+.local-ops .lo-outfit-caption > * { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.local-ops .lo-outfit-caption > strong { font-size:clamp(14px,.81cqw,16px); color:#f3f5f6; }
+.local-ops .lo-outfit-caption > b { color:var(--group,var(--sub)); font-size:13px; }
+.local-ops .lo-look-tile .lo-outfit-caption:has(.lo-price-pair) { grid-template-columns:minmax(0,1fr) auto; }
+.local-ops .lo-outfit-caption .lo-price-pair { font-size:12px; font-variant-numeric:tabular-nums; }
+.local-ops .lo-price-note { color:var(--muted); font-size:12px; margin-top:6px; }
+.local-ops .lo-outfit-caption > :nth-child(even) { text-align:right; }
+.local-ops .lo-look-tile[aria-pressed=true] strong { color:var(--accent); }
+.local-ops .lo-outfit-date {
+  display:flex; align-items:center; gap:6px; padding:5px 9px; color:var(--sub);
+  border-top:1px solid var(--line); font-size:12px; font-variant-numeric:tabular-nums;
+}
+.local-ops .lo-outfit-date small { font:inherit; color:var(--tint); }
+.local-ops .lo-outfit-date time { margin-left:auto; white-space:nowrap; }
+.local-ops .lo-outfit-info { --size:clamp(14px,.87cqw,16px); font-size:var(--size); color:var(--sub); }
+.local-ops .lo-outfit-info h3 { display:flex; align-items:center; gap:8px; margin:0 0 10px; font-size:clamp(15px,.95cqw,18px); }
+.local-ops .lo-outfit-info h3 svg { color:var(--tint); }
+.local-ops .lo-outfit-info h3:not(:first-child) { margin-top:18px; }
+.local-ops .lo-outfit-info .lo-outfit-tags { gap:6px; margin-bottom:12px; }
+.local-ops .lo-outfit-info .lo-outfit-tags b { font-size:13px; padding:3px 7px; }
+.local-ops .lo-outfit-info dl {
+  margin:0 0 12px; border-radius:7px; padding:4px 13px; background:var(--field);
+}
+.local-ops .lo-outfit-info dl > div { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px 0; }
+.local-ops .lo-outfit-info dl > div + div { border-top:1px solid var(--line); }
+.local-ops .lo-outfit-info dt { color:var(--muted); }
+.local-ops .lo-outfit-info dd { font-weight:650; text-align:right; }
+.local-ops .lo-outfit-info dd small { margin-left:10px; color:var(--muted); font:normal 12px "Segoe UI","Microsoft YaHei UI",sans-serif; white-space:nowrap; }
+.local-ops .lo-outfit-info .lo-outfit-date { padding:9px 0; font-size:14px; }

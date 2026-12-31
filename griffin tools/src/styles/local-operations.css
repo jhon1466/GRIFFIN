@@ -1,0 +1,870 @@
+/* Confine the local workspace to its own view. All artwork comes from the bundled GM catalog. */
+.nav-item .lo-nav-label { white-space: nowrap; font-size: 13px; }
+.local-ops {
+  --accent: #ffa467;
+  --line: #ffffff16;
+  --muted: #a4abad;
+  --card: #1d2023;
+  --chip: #30353a;
+  --sub: #cbd1d4;
+  --tint: #ffac71;
+  --panel: #25292d;
+  --field: #141719;
+  --keyline: #ffffff21;
+  font-family: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  font-variant-numeric: tabular-nums;
+  --gap: clamp(12px, 1.1vw, 20px);
+  display: flex; flex-direction: column; width: 100%; flex: 1 0 0px; min-height: 550px;
+  font-size: 13px;
+  line-height: 1.45;
+  container-type: inline-size;
+}
+.local-ops :is(button, input, select) {
+  font: inherit;
+  min-width: 0;
+  border-radius: 7px;
+}
+.local-ops :is(input, select) {
+  color: #f3f0e9;
+  padding: 0 12px;
+  height: 37px;
+  background: #121517;
+  border: 1px solid #41474a;
+  outline: none;
+}
+.local-ops button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  color: #c7cccd;
+  cursor: pointer;
+  transition: color .14s, background-color .14s, border-color .14s;
+}
+.local-ops button:hover:not(:disabled) { background-color: #ffffff0d; color: white; }
+.local-ops button:disabled { cursor: not-allowed; opacity: .52; }
+.local-ops :is(input, select):focus, .local-ops button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.local-ops svg { flex-shrink: 0; }
+.local-ops h3 { font-size: 13px; font-weight: 700; }
+.local-ops code, .local-ops small { font-family: Consolas, monospace; font-variant-numeric: tabular-nums; }
+.local-ops .lo-target, .local-ops .lo-identity, .local-ops .lo-local, .local-ops .lo-target form,
+.local-ops .lo-sections, .local-ops .lo-toolbar, .local-ops .lo-search, .local-ops .lo-pager,
+.local-ops .lo-dialog footer {
+  display: flex; align-items: center; gap: 10px;
+}
+.local-ops .lo-target {
+  padding: 13px 17px; gap: 20px; border-radius: 11px; border: 1px solid var(--line);
+  background: linear-gradient(110deg,#292b2c,#1b1e21 57%,#1e2225);
+}
+.local-ops .lo-mark {
+  display: grid; place-items: center; width: 38px; height: 38px; border-radius: 9px;
+  color: var(--accent); background: #ff924217; border: 1px solid #ff924235;
+}
+.local-ops .lo-local { flex-shrink: 0; }
+.local-ops .lo-local small { display: block; color: var(--accent); font-weight: bold; font-size: 10px; letter-spacing: .12em; }
+.local-ops .lo-local b { font-size: 14px; }
+.local-ops .lo-target input { width: clamp(125px, 15cqw, 210px); font-size: 15px; letter-spacing: .05em; }
+.local-ops .lo-target button { padding: 0 14px; height: 37px; color: var(--accent); background: #ff944614; border: 1px solid #ff944642; white-space: nowrap; font-weight: 650; }
+.local-ops .lo-identity { margin-left: auto; min-width: 0; font-size: 12px; color: var(--muted); gap: 14px; white-space: nowrap; }
+.local-ops .lo-identity b { overflow: hidden; text-overflow: ellipsis; color: #eef2ef; }
+.local-ops .lo-identity::before { content: ''; background: currentColor; flex: 0 0 6px; height: 6px; border-radius: 50%; }
+.local-ops .lo-identity:has(b)::before { color: #67dbb3; }
+.local-ops .lo-sections {
+  flex-wrap: wrap; gap: 4px; padding: 4px; margin: 9px 0 var(--gap);
+  border: 1px solid var(--keyline); border-radius: 11px;
+  background: color-mix(in srgb, var(--card) 90%, transparent);
+}
+.local-ops .lo-sections button {
+  min-height: 46px; padding-inline: clamp(10px, 1.15cqw, 24px);
+  color: color-mix(in srgb, var(--sub) 65%, white); font-size: clamp(15px, 1.15cqw, 17px);
+  font-weight: 650; white-space: nowrap; border-radius: 7px;
+}
+.local-ops .lo-sections button svg { color: var(--sub); }
+.local-ops .lo-sections button:last-child { margin-left: auto; }
+.local-ops .lo-sections button[aria-pressed=true] {
+  color: var(--tint); font-weight: 750;
+  background: color-mix(in srgb, var(--tint) 15%, var(--card));
+  box-shadow: inset 0 -3px var(--tint);
+}
+.local-ops .lo-sections button[aria-pressed=true] svg { color: inherit; }
+.local-ops .lo-layout { display: grid; flex: 1; min-height: 0; grid-template-columns: minmax(0,1fr) max(336px, 32%); gap: var(--gap); }
+.local-ops .lo-library, .local-ops .lo-detail {
+  min-width: 0; background: var(--card); border: 1px solid var(--line); border-radius: 13px; overflow: hidden;
+}
+.local-ops .lo-library { padding: var(--gap); position: relative; display: flex; flex-direction: column; min-height: 0; }
+.local-ops .lo-toolbar { flex-wrap: wrap; gap: 7px; margin-bottom: 8px; font-size: 12px; color: var(--muted); }
+.local-ops .lo-search { flex: 1 1 145px; max-width: 460px; min-width: 0; gap: 8px; background: #121517; padding: 0 11px; border-radius: 8px; border: 1px solid #41474a; }
+.local-ops .lo-search:focus-within { border-color: var(--accent); }
+.local-ops .lo-search svg { color: var(--accent); }
+.local-ops .lo-search input { border: none; background: transparent; height: 35px; width: 100%; padding: 0; outline: none; }
+.local-ops .lo-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 10px; align-content: start;
+  /* Preserve the height of every row in a scrollable catalogue, even with hundreds of tiles. */
+  grid-auto-rows: max-content;
+  flex: 1; min-height: 0; overscroll-behavior: contain; overflow-y: auto; padding: 2px 6px 2px 2px;
+  scrollbar-gutter: stable;
+}
+.local-ops .lo-tile {
+  display: flex; flex-direction: column; align-items: stretch; gap: 0; position: relative;
+  background-color: #252a2e; border: 1px solid #ffffff10; border-radius: 9px; overflow: hidden; text-align: left;
+}
+.local-ops .lo-tile:hover:not(:disabled) { border-color: #fff7e765; }
+.local-ops .lo-tile[aria-pressed=true] { border-color: var(--accent); background-color: #3b2f28; box-shadow: inset 0 0 0 1px #ffa46725; }
+.local-ops .lo-tile i {
+  display: grid; place-items: center; position: absolute; right: 0; top: 0; background: var(--accent); color: #241910;
+  width: 20px; height: 20px; border-radius: 0 0 0 8px;
+}
+.local-ops .lo-have {
+  position: absolute; left: 5px; top: 5px; color: #91ebcc; font-size: 10px; background: #111a19e6;
+  display: flex; align-items: center; gap: 3px; padding: 2px 4px; border-radius: 4px;
+}
+.local-ops .lo-art {
+  position: relative; display: grid; place-items: center; overflow: hidden; width: 100%; aspect-ratio: 1.4;
+  background: radial-gradient(ellipse at 54% 70%,#434e55,#24292d 78%);
+}
+.local-ops .lo-art img, .local-ops .lo-hero-art img { position: absolute; width: 88%; height: 89%; object-fit: contain; user-select: none; }
+/* The author's 1110 × 608 transparent portraits have a right-of-center subject. */
+.local-ops .lo-portrait .lo-art img, .local-ops .lo-art.lo-portrait img {
+  max-width: none; width: 348%; height: auto; top: 0; left: -200%;
+}
+.local-ops .lo-art img[src*="/costumes/"] { width: 158%; left: -37%; }
+.local-ops .lo-tile[aria-pressed=true] .lo-art { background: radial-gradient(ellipse at 54% 70%,#99512e,#3c302a 86%); }
+.local-ops .lo-tile-name, .local-ops .lo-related button > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.local-ops .lo-tile-name { padding: 8px 9px 0; font-size: 13px; font-weight: 650; color: #f5f1eb; }
+.local-ops .lo-tile code { padding: 1px 9px 8px; font-size: 11px; color: var(--muted); }
+.local-ops .lo-tile[aria-pressed=true] :is(.lo-tile-name, code) { color: #ffb988; }
+.local-ops .lo-pager { gap: 7px; margin-top: 13px; border-top: 1px solid var(--line); padding-top: 11px; font-size: 12px; color: var(--muted); }
+.local-ops .lo-pager > span:first-child { flex: 1; font-size: 11px; }
+.local-ops .lo-pager button, .local-ops .lo-pager input { background: #15191b; border: 1px solid #ffffff18; height: 28px; }
+.local-ops .lo-pager button { width: 28px; }
+.local-ops .lo-pager input { width: 44px; text-align: center; padding: 0; }
+.local-ops .lo-pager input::-webkit-inner-spin-button { appearance: none; }
+.local-ops .lo-empty, .local-ops .lo-placeholder {
+  grid-column: 1 / -1; display: flex; flex-direction: column; gap: 10px; align-items: center; justify-content: center;
+  color: var(--muted); font-size: 12px; text-align: center;
+}
+.local-ops .lo-empty { min-height: 260px; }
+.local-ops .lo-hero {
+  position: relative; overflow: hidden; isolation: isolate; min-height: clamp(165px, 17cqw, 268px);
+  display: flex; align-items: center; padding: 22px; border-bottom: 1px solid #ffad6940;
+  background: radial-gradient(ellipse at 88% 71%,#965635 0%,#4a3327 32%,transparent 70%),linear-gradient(117deg,#1b1e21 5%,#343538 97%);
+}
+.local-ops .lo-hero::before {
+  content: ''; position: absolute; inset: 0; z-index: -2; opacity: .65; mask-image: linear-gradient(90deg, transparent, black);
+  background: repeating-linear-gradient(-59deg, transparent 0 34px, #ffffff10 34px 35px),
+    linear-gradient(-59deg,transparent 21%, #ff9f5938 21% 22%, transparent 22% 24%, #ff9f591f 24% 57%, transparent 57%);
+}
+.local-ops .lo-hero::after {
+  content: ''; position: absolute; bottom: 0; left: 22px; width: 80px; height: 5px; opacity: .75;
+  background: repeating-linear-gradient(-55deg, var(--accent) 0 4px, transparent 4px 8px);
+}
+.local-ops .lo-hero-art { position: absolute; inset: 0 0 0 45%; display: grid; place-items: center; color: var(--accent); z-index: -1; }
+.local-ops .lo-hero.lo-portrait .lo-hero-art { inset: 0; mask-image: linear-gradient(100deg, transparent 17%, black 60%); }
+.local-ops .lo-hero.lo-portrait img { max-width: none; width: 165%; height: auto; left: -45%; top: 0; }
+.local-ops .lo-hero.lo-portrait img[src*="/costumes/"] { left: -10%; }
+.local-ops .lo-hero.lo-portrait img[data-icon=true] { width: 46%; left: 49%; height: 100%; object-fit: contain; }
+.local-ops .lo-hero-info { width: 49%; overflow-wrap: anywhere; text-shadow: 0 2px 8px #0009; }
+.local-ops .lo-hero-info small { color: var(--accent); font-size: 11px; font-weight: 700; letter-spacing: .11em; }
+.local-ops .lo-hero-info h2 { margin: 10px 0 4px; color: #fff8f0; font-size: clamp(21px, 2.2cqw, 32px); line-height: 1.18; font-weight: 800; }
+.local-ops .lo-hero-info p { font-size: 13px; color: #d4cdc4; letter-spacing: .035em; }
+.local-ops .lo-hero-info span { display: inline-block; margin-top: 14px; font-size: 12px; color: #ffe0c7; }
+.local-ops .lo-edit { display: grid; gap: 17px; padding: clamp(15px, 1.6cqw, 24px); }
+.local-ops .lo-edit > * { min-width: 0; }
+.local-ops .lo-quantity button[aria-pressed=true] { background: #ff994624; color: var(--accent); }
+.local-ops .lo-edit label { display: grid; gap: 6px; font-weight: 600; color: #c2c6c7; font-size: 12px; min-width: 0; }
+.local-ops .lo-edit label :is(input,select) { width: 100%; font-size: 14px; font-weight: 500; }
+.local-ops .lo-edit .lo-checkbox { display: flex; align-items: center; gap: 9px; }
+.local-ops .lo-edit .lo-checkbox input { width: 16px; height: 16px; accent-color: var(--accent); }
+.local-ops .lo-edit > p { font-size: 13px; line-height: 1.65; color: #bfc3c4; }
+.local-ops .lo-quantity > div { display: flex; gap: 5px; margin-top: 10px; flex-wrap: wrap; }
+.local-ops .lo-quantity button { font-size: 12px; padding: 6px 9px; border: 1px solid var(--line); }
+.local-ops .lo-related h3 { display: flex; align-items: center; gap: 9px; font-size: 12px; margin-bottom: 9px; color: #d4d8d9; }
+.local-ops .lo-related h3 code { font-size: 11px; color: var(--accent); }
+.local-ops .lo-related > div { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 8px; max-height: 216px; overflow-y: auto; }
+.local-ops .lo-related button { display: block; border: 1px solid var(--line); overflow: hidden; font-size: 11px; }
+.local-ops .lo-related button:hover { border-color: var(--accent); }
+.local-ops .lo-related .lo-art { aspect-ratio: 1.9; }
+.local-ops .lo-related button > span:last-child { display: block; padding: 5px; }
+.local-ops .lo-apply {
+  min-height: 41px; background: linear-gradient(105deg,#ffad69,#f4833f); color: #24170e; font-weight: 750; font-size: 14px;
+}
+.local-ops .lo-apply:disabled { opacity: 1; background: #32373a; color: #acb1b2; }
+.local-ops .lo-apply:hover:not(:disabled) { color: #24170e; filter: brightness(1.09); }
+.local-ops .lo-batch { display: grid; gap: 8px; }
+.local-ops .lo-batch h3 { margin: 1px 0 8px; }
+.local-ops .lo-batch button {
+  justify-content: start; border: 1px solid var(--line); gap: 13px; padding: 14px; text-align: left;
+}
+.local-ops .lo-batch button svg:last-child { margin-left: auto; }
+.local-ops .lo-risk { --accent: #ff9387; }
+.local-ops .lo-batch .lo-risk { color: var(--accent); }
+.local-ops .lo-batch button[aria-pressed=true] { border-color: var(--accent); color: var(--accent); background: #ff904912; }
+.local-ops .lo-risk .lo-apply:not(:disabled) { background: #f89183; }
+.local-ops .lo-bulk-hero .lo-hero-info { width: 70%; }
+.local-ops .lo-bulk-hero .lo-hero-art { left: 70%; }
+.local-ops .lo-edit .lo-warning { display: flex; gap: 8px; align-items: center; color: var(--accent); }
+.local-ops .lo-dialog {
+  margin: auto; width: min(450px, 85vw); padding: 24px; background: #202427; color: #eee; border: 1px solid #ffffff25;
+  border-radius: 14px; box-shadow: 0 15px 90px #0009;
+}
+.local-ops .lo-dialog::backdrop { background: #070a0cbd; backdrop-filter: blur(4px); }
+.local-ops .lo-dialog h3 { font-size: 17px; }
+.local-ops .lo-dialog > div { white-space: pre-line; padding: 14px; border-radius: 9px; background: #15181a; line-height: 1.8; }
+.local-ops .lo-dialog > :is(div,p) { margin: 16px 0; }
+.local-ops .lo-dialog > p { color: var(--accent); }
+.local-ops .lo-dialog input { width: 100%; }
+.local-ops .lo-dialog footer { justify-content: end; margin-top: 20px; }
+.local-ops .lo-dialog button { padding: 0 24px; min-height: 40px; }
+@media (max-height: 820px) {
+  .local-ops .lo-target { padding-block: 9px; }
+  .local-ops .lo-hero { min-height: 142px; }
+  .local-ops .lo-edit { padding-block: 13px; gap: 12px; }
+
+}
+@container (max-width: 985px) {
+  .local-ops .lo-sections button { padding-inline: 8px; gap: 5px; }
+  .local-ops .lo-grid { grid-template-columns: repeat(auto-fill, minmax(96px,1fr)); gap: 7px; }
+  .local-ops .lo-identity span:not(:last-child) { display: none; }
+  .local-ops .lo-target { gap: 12px; }
+}
+@container (min-width: 1540px) {
+  .local-ops .lo-grid { grid-template-columns: repeat(auto-fill,minmax(142px,1fr)); }
+  .local-ops .lo-related > div:has(> :nth-child(4)) { grid-template-columns: repeat(4,minmax(0,1fr)); }
+  .local-ops .lo-related .lo-art { aspect-ratio: 1.45; }
+}
+
+/* The original connection form keeps its usual visibility. Split only the new workspace. */
+.content-scroll:has(> .local-ops) { display: flex; flex-direction: column; }
+.content-scroll:has(> .local-ops) > .connect-card { width: 100%; flex-shrink: 0; }
+.local-ops .lo-target, .local-ops .lo-sections, .local-ops .lo-toolbar, .local-ops .lo-pager { flex-shrink: 0; }
+.local-ops .lo-detail, .local-ops .lo-batch { overflow-y: auto; min-height: 0; }
+.local-ops .lo-detail:not(.lo-dolls *) { align-self: start; max-height: 100%; }
+.local-ops .lo-dolls .lo-grid { grid-auto-rows: max-content; grid-template-columns: repeat(auto-fill,minmax(clamp(181px,14cqw,218px),1fr)); gap: clamp(9px,1cqw,16px); }
+.local-ops .lo-dolls .lo-toolbar { margin-bottom: 9px; }
+.local-ops .lo-dolls .lo-toolbar select { max-width: 25%; padding-inline: 8px; }
+.local-ops .lo-presets [aria-pressed=true], .local-ops .lo-rank > [aria-pressed=true], .local-ops .lo-history [aria-pressed=true] {
+  background: #ff924617; color: var(--accent); border-color: #ff924667;
+}
+.local-ops .lo-doll-card { display: flex; flex-direction: column; min-width: 0; border-radius: 10px; background: #25292d; border: 1px solid var(--line); overflow: hidden; }
+.local-ops .lo-doll-card:hover { border-color: #ffffff49; }
+.local-ops .lo-doll-card.lo-picked { border-color: var(--accent); background: linear-gradient(#392f29,#322a26); }
+.local-ops .lo-doll-card .lo-tile { width: 100%; flex: 1 0 auto; justify-content: start; border: none; background: transparent; border-radius: 0; box-shadow: none; }
+.local-ops .lo-doll-card button:focus-visible { outline-offset: -2px; }
+.local-ops .lo-doll-card .lo-art { aspect-ratio: 1.51; }
+.local-ops .lo-doll-card .lo-art img { width: 265%; left: var(--portrait-x,-141%); top: var(--portrait-y,0); }
+.local-ops .lo-doll-card .lo-art img[data-icon=true] { left: 0; width: 100%; height: 100%; object-fit: contain; }
+.local-ops .lo-doll-card .lo-id {
+  position: absolute; top: 6px; right: 6px; font: 600 11px Consolas,monospace; letter-spacing: .02em;
+  border-radius: 5px; padding: 2px 5px; color: #e6e9e8; background: #0d1116c9; border: 1px solid #ffffff1f;
+}
+.local-ops .lo-doll-card.lo-picked .lo-id { background: var(--accent); color: #201812; }
+.local-ops .lo-card-caption { display: flex; flex-direction: column; gap: 5px; padding: 10px; }
+.local-ops .lo-card-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 4px; }
+.local-ops .lo-card-heading strong { min-width: 0; color: #f1f2f0; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.local-ops .lo-picked .lo-card-heading strong, .local-ops .lo-picked .lo-date { color: #ffb379; }
+.local-ops .lo-stars { color: #efc27b; letter-spacing: .03em; font-size: 9px; }
+.local-ops .lo-stars[data-rank="4"] { color: #b9ace5; }
+.local-ops .lo-squad, .local-ops .lo-roles { color: var(--muted); line-height: 1.4; font-size: 12px; }
+.local-ops .lo-roles { color: #efb37f; }
+.local-ops .lo-date { gap: 4px; border-radius: 0; padding: 4px 8px; border-top: 1px solid var(--line); font-size: 11px; font-variant-numeric: tabular-nums; color: #b4bcc0; }
+.local-ops .lo-date { white-space: nowrap; }
+.local-ops .lo-date span { min-width: 3.1em; text-align: left; }
+.local-ops .lo-date time { white-space: nowrap; }
+.local-ops .lo-date svg:last-child { margin-left: auto; }
+.local-ops .lo-date + .lo-date { border-top: 0; padding-bottom: 7px; }
+.local-ops .lo-date em { white-space: nowrap; font-size: 10px; color: var(--accent); font-style: normal; }
+.local-ops .lo-dialog { max-height: 82dvh; }
+.local-ops .lo-history { width: min(540px,85vw); }
+.local-ops .lo-history[open] { display: flex; flex-direction: column; }
+.local-ops .lo-history header, .local-ops .lo-history nav, .local-ops .lo-history .lo-debut { display: flex; align-items: center; gap: 10px; }
+.local-ops .lo-history header { justify-content: space-between; }
+.local-ops .lo-history button { padding: 0 10px; min-height: 30px; border: 1px solid var(--line); }
+.local-ops .lo-history .lo-debut { color: var(--accent); }
+.local-ops .lo-history small { margin-left: auto; color: var(--muted); }
+.local-ops .lo-records { min-height: 0; overflow-y: auto; margin-top: 12px; }
+.local-ops .lo-records article { display: flex; gap: 12px; align-items: start; border-top: 1px solid var(--line); padding: 14px 0; }
+.local-ops .lo-records article > span { width: 85px; text-align: center; background: #ffffff09; border-radius: 6px; color: #d7dadd; padding: 4px; font-size: 12px; }
+.local-ops .lo-records article > span[data-type="复刻"] { background: #7ccbb813; color: #8dd9c7; }
+.local-ops .lo-records article > span[data-type="首期"] { background: #ff924617; color: var(--accent); }
+.local-ops .lo-records time, .local-ops .lo-records small { display: block; margin-top: 4px; color: #b1babc; font-size: 12px; }
+
+
+.local-ops .lo-dolls .lo-detail, .local-ops .lo-dolls .lo-edit { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.local-ops .lo-dolls .lo-hero { min-height: 136px; height: clamp(140px, min(16cqw,22dvh),360px); flex: none; }
+.local-ops .lo-dolls .lo-edit { flex: 1; padding: 14px var(--gap) var(--gap); gap: 10px; }
+.local-ops .lo-dolls .lo-edit > .lo-apply { flex-shrink: 0; }
+.local-ops .lo-doll-scroll {
+  flex: 1; min-height: 0; overflow-y: auto; position: relative; overscroll-behavior: contain;
+  padding-right: 8px; margin-right: -8px; scrollbar-gutter: stable; scroll-behavior: auto;
+}
+.local-ops .lo-doll-scroll:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+.local-ops .lo-doll-scroll section + section { border-top: 1px solid var(--line); }
+.local-ops .lo-doll-scroll h3 { display:flex; align-items:center; color:#e7e7e4; }
+.local-ops .lo-doll-scroll h3 svg { color: var(--accent); }
+.local-ops .lo-presets { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)) minmax(68px, .95fr); gap: 6px; }
+.local-ops .lo-presets button, .local-ops .lo-rank > button {
+  min-height: 34px; border: 1px solid var(--line); background: #292e32; color: #c7cdcf; font-size: 12px;
+}
+.local-ops .lo-presets input { width: 100%; text-align: center; padding: 0 4px; }
+.local-ops .lo-presets input:invalid, .local-ops .lo-reward input:invalid { border-color: #f3887f; }
+.local-ops .lo-rank > button, .local-ops .lo-related h3 button { min-height: 24px; padding: 2px 8px; font-weight: 500; font-size: 11px; }
+.local-ops .lo-presets button[aria-pressed=true], .local-ops .lo-rank > button[aria-pressed=true] {
+  background: #ff924617; border-color: #ff92465c; color: var(--accent);
+}
+.local-ops .lo-grades { display:grid; grid-template-columns:repeat(7,1fr); gap:5px; }
+.local-ops .lo-grades button { position:relative; height:34px; padding-bottom:3px; font-size:15px; border-radius:4px; font-weight:650; color:var(--sub); background:var(--chip); }
+.local-ops .lo-grades button.lo-lit { color:#33230a; background:#ffcf65; }
+.local-ops .lo-grades button:hover:not(:disabled) { box-shadow:0 0 0 1px #ffc24e inset; background:var(--chip); }
+.local-ops .lo-grades button.lo-lit:hover:not(:disabled) { background:#ffe08b; color:#33230a; }
+.local-ops .lo-grades [aria-pressed=true] i { position:absolute; bottom:3px; width:4px; height:4px; border-radius:50%; background:#33230a; }
+.local-ops .lo-doll-scroll .lo-related > div { max-height:none; overflow-y:visible; }
+.local-ops .lo-related h3 button { color: var(--accent); margin-left: auto; }
+.local-ops .lo-related button[aria-pressed=true] { border-color: var(--accent); color: var(--accent); background: #ff924616; }
+.local-ops .lo-related button:disabled { opacity: .72; }
+.local-ops .lo-related .lo-art b, .local-ops .lo-related .lo-art i { position: absolute; padding: 2px 5px; top: 4px; right: 4px; border-radius: 4px; }
+.local-ops .lo-related .lo-art b { background: #121b1aed; color: #9deac9; font-size: 10px; }
+.local-ops .lo-related .lo-art i { background: var(--accent); color: #221910; }
+@container (max-width: 1020px) {
+  .local-ops .lo-dolls .lo-grid { grid-template-columns: repeat(auto-fill,minmax(158px,1fr)); }
+  .local-ops .lo-toolbar > span { display: none; }
+  .local-ops .lo-card-caption { padding: 7px; }
+  .local-ops .lo-date { padding-inline: 6px; font-size: 10px; gap: 3px; }
+  .local-ops .lo-stars { font-size: 8px; }
+  .local-ops .lo-card-heading strong { font-size: 15px; }
+}
+@container (min-width: 1550px) {
+  .local-ops .lo-card-heading strong { font-size: 16px; }
+  .local-ops .lo-squad, .local-ops .lo-roles, .local-ops .lo-date { font-size: 12px; }
+  .local-ops .lo-dolls .lo-edit { padding-inline: 22px; }
+  .local-ops .lo-dolls .lo-hero.lo-portrait img:not([data-icon=true]) {
+    width:min(145%,68dvh,1100px); left:auto; right:max(-15%,-7dvh,-112px);
+  }
+}
+@media (max-height: 820px) {
+  .local-ops .lo-dolls .lo-hero { height: 137px; padding-block: 12px; }
+  .local-ops .lo-dolls .lo-edit { gap: 7px; padding-block: 9px; }
+}
+
+/* Controls and catalogue filters share a small set of visual tokens in both themes. */
+.local-ops .lo-roster-tools { display:flex; flex:none; flex-wrap:wrap; align-items:center; gap:8px; }
+.local-ops .lo-roster-tools .lo-options {
+  gap:2px; background:var(--field); border:1px solid var(--line); border-radius:8px; padding:3px;
+}
+.local-ops .lo-roster-tools .lo-options strong { margin-inline:6px; font-size:12px; }
+.local-ops .lo-roster-tools .lo-options button {
+  min-height:29px; padding:0 7px; border-radius:5px; font-weight:600; font-size:12px;
+}
+.local-ops .lo-roster-tools .lo-options button[aria-pressed=false] { background:none; border-color:transparent; }
+.local-ops .lo-roster-tools .lo-options button:hover { background-color:var(--chip); }
+.local-ops .lo-dates {
+  flex:none; display:flex; gap:3px; background:var(--field); padding:3px; border-radius:8px; border:1px solid var(--line);
+}
+.local-ops .lo-dates button {
+  gap:5px; height:29px; background:none; border:1px solid transparent; padding:0 10px; border-radius:5px;
+  color:var(--muted); font-size:12px; font-weight:550; white-space:nowrap;
+}
+.local-ops .lo-squad-switch { position:relative; margin-left:5px; }
+.local-ops .lo-squad-switch::before {
+  content:""; position:absolute; left:-5px; height:16px; border-left:1px solid var(--keyline);
+}
+.local-ops .lo-squad-switch[aria-pressed=true] svg:last-child { transform:rotate(180deg); }
+.local-ops .lo-dates button[aria-pressed=true],
+.local-ops .lo-filter-toggle[aria-expanded=true] {
+  background:color-mix(in srgb,var(--tint) 13%,transparent); border-color:color-mix(in srgb,var(--tint) 34%,transparent); color:var(--tint);
+}
+.local-ops .lo-toolbar select { padding-inline:7px; max-width:25%; }
+.local-ops .lo-toolbar > span { margin-left:auto; white-space:nowrap; }
+.local-ops .lo-clear, .local-ops .lo-filter-toggle {
+  flex:none; width:34px; height:36px; border:1px solid var(--keyline); background:var(--field); color:var(--sub);
+}
+.local-ops .lo-facets {
+  flex:0 1 auto; overflow-y:auto; max-height:42%; margin-bottom:10px; font-size:12px;
+  scrollbar-color:var(--chip) transparent; scrollbar-width:thin; overscroll-behavior:contain;
+}
+.local-ops .lo-strip { display:flex; align-items:start; padding:4px 0; border-bottom:1px solid var(--line); gap:5px; }
+.local-ops .lo-strip-body {
+  min-width:0; flex:1; display:flex; align-items:center; gap:5px 14px; overflow-x:auto; scrollbar-width:thin;
+  scrollbar-color:var(--chip) transparent; scroll-padding-inline:5px;
+}
+.local-ops .lo-options {
+  display:flex; gap:4px; align-items:center; flex:none; white-space:nowrap; color:var(--sub);
+}
+.local-ops .lo-options strong {
+  font-weight:650; color:var(--group,var(--tint)); margin-right:3px;
+}
+.local-ops .lo-options button, .local-ops .lo-more {
+  flex:none; gap:4px; min-height:26px; padding:2px 7px; background:color-mix(in srgb,var(--group,var(--sub)) 5%,transparent);
+  border:1px solid var(--line); border-radius:4px; color:var(--group,var(--sub));
+}
+.local-ops .lo-strip:not(.lo-expanded):has(.lo-more) .lo-strip-body { mask-image:linear-gradient(90deg,#000 calc(100% - 14px),transparent); }
+.local-ops .lo-options button:focus-visible { outline-offset:-2px; }
+.local-ops .lo-options button[aria-pressed=true] {
+  background:#ff934d24; border-color:#ffa367a6; color:#ffbf91;
+}
+.local-ops .lo-more { width:27px; padding:0; color:var(--tint); }
+.local-ops .lo-more[aria-expanded=true] svg { transform:rotate(180deg); }
+.local-ops .lo-wrap .lo-strip-body, .local-ops .lo-expanded :is(.lo-strip-body,.lo-options) { flex-wrap:wrap; }
+.local-ops .lo-expanded .lo-options { flex-basis:100%; }
+.local-ops .lo-expanded .lo-options button { max-width:100%; white-space:normal; }
+
+/* Keep the three primary doll filters together, even when the detail pane is open. */
+.local-ops .lo-dolls :is(.lo-facets,.lo-toolbar) { container: roster / inline-size; }
+.local-ops .lo-primary-filters {
+  display:flex; align-items:center; gap:12px; padding:4px 0 6px; border-bottom:1px solid var(--line);
+}
+.local-ops .lo-facet { min-width:0; }
+.local-ops .lo-facet .lo-options { display:var(--facet-buttons, flex); gap:3px; }
+.local-ops .lo-facet .lo-options button { padding-inline:5px; }
+.local-ops .lo-compact-facet {
+  display:var(--facet-select, none); align-items:center; gap:6px; white-space:nowrap; font-weight:650; color:var(--tint);
+}
+.local-ops .lo-compact-facet select {
+  flex:1; min-width:0; height:28px; padding:0 5px; font-size:12px; color:var(--sub);
+  background:var(--field); border-color:var(--keyline); border-radius:5px;
+}
+.local-ops .lo-compact-facet select.lo-active { color:var(--accent); border-color:var(--accent); }
+.local-ops .lo-dolls .lo-strip-body { scrollbar-width:none; gap:5px 12px; }
+.local-ops .lo-dolls .lo-strip-body::-webkit-scrollbar { display:none; }
+.local-ops .lo-dolls .lo-strip { align-items:flex-start; padding-block:5px; }
+.local-ops .lo-dolls .lo-strip .lo-options[data-color] strong {
+  border-left:2px solid currentColor; padding-left:7px; line-height:1.15;
+}
+.local-ops .lo-squads .lo-options button:not([aria-pressed=true]) {
+  background:none; border-color:transparent; color:var(--sub);
+}
+.local-ops .lo-squads .lo-options button:hover:not([aria-pressed=true]) { background:var(--chip); }
+.local-ops .lo-squads :is([data-tone="H.I.D.E. 404"],[data-tone="霜降小队"],[data-tone="人形社区"]) {
+  position:relative; margin-left:9px;
+}
+.local-ops .lo-squads :is([data-tone="H.I.D.E. 404"],[data-tone="霜降小队"],[data-tone="人形社区"])::before {
+  content:""; position:absolute; left:-7px; height:14px; border-left:1px solid var(--keyline);
+}
+@container roster (max-width:1430px) {
+  .local-ops .lo-primary-filters { font-size:12px; gap:10px; }
+  .local-ops .lo-facet .lo-options button { padding-inline:4px; }
+  .local-ops .lo-facet .lo-trait { gap:3px; }
+  .local-ops .lo-facet .lo-trait svg { width:12px; }
+}
+/* Longer localized labels need room for the last select even before the Chinese row collapses. */
+@container roster (max-width:1650px) {
+  .local-ops:not([lang=zh]) [data-facet=weapon] {
+    --facet-buttons:none; --facet-select:flex; flex:1; max-width:205px;
+  }
+}
+@container roster (max-width:1270px) {
+  .local-ops [data-facet=weapon] { --facet-buttons:none; --facet-select:flex; flex:1; max-width:205px; }
+}
+@container roster (max-width:1130px) {
+  .local-ops:not([lang=zh]) [data-facet=element] {
+    --facet-buttons:none; --facet-select:flex; flex:1; max-width:205px;
+  }
+}
+@container roster (max-width:900px) {
+  .local-ops [data-facet=element] { --facet-buttons:none; --facet-select:flex; flex:1; max-width:205px; }
+}
+@container roster (max-width:650px) {
+  .local-ops .lo-primary-filters .lo-facet { --facet-buttons:none; --facet-select:flex; flex:1; }
+}
+@container roster (max-width:1100px) {
+  .local-ops .lo-toolbar:has(> select + select) > span { display:none; }
+}
+@container roster (max-width:940px) {
+  .local-ops .lo-roster-tools { order:1; flex-basis:100%; }
+  .local-ops .lo-roster-tools .lo-options button { padding-inline:5px; }
+  .local-ops .lo-roster-tools .lo-dates button { padding-inline:6px; }
+}
+.local-ops [data-color="输出"], .local-ops [data-color="cut"] { --group:#ffba84; }
+.local-ops [data-color="辅助"], .local-ops [data-color="theme"] { --group:#82dbbe; }
+.local-ops [data-color="防护"], .local-ops [data-color="parts"] { --group:#82d5ed; }
+.local-ops [data-color="控制"], .local-ops [data-color="style"] { --group:#cdb5fe; }
+.local-ops [data-color="机制"], .local-ops [data-color="season"] { --group:#adcbff; }
+.local-ops [data-tone="5"], .local-ops [data-tone="专属"] { --group:#ffc57d; }
+.local-ops [data-tone="4"], .local-ops [data-tone="烙印"] { --group:#cdb2ff; }
+.local-ops [data-tone="3"], .local-ops [data-tone="初始"] { --group:#9fd4fc; }
+
+.local-ops .lo-trait {
+  display:inline-flex; align-items:center; gap:4px; font-weight:550; white-space:nowrap; color:var(--tag,var(--sub));
+}
+.local-ops .lo-trait svg { color:var(--tag,#a2c6d9); }
+.local-ops [data-tag="燃烧"], .local-ops [data-tag="火力"] { --tag:#ff9977; }
+.local-ops [data-tag="酸蚀"] { --tag:#c0a0ff; }
+.local-ops [data-tag="冷凝"], .local-ops [data-tag="防卫"] { --tag:#89dff5; }
+.local-ops [data-tag="电导"] { --tag:#ffce62; }
+.local-ops [data-tag="物理"] { --tag:#c5d9ef; }
+.local-ops [data-tag="源谐"] { --tag:#ff8ea6; }
+.local-ops [data-tag="浊刻"] { --tag:#66c8ed; }
+.local-ops [data-tag="尖兵"] { --tag:#c3b8ff; }
+.local-ops [data-tag="支援"] { --tag:#89dfbf; }
+.local-ops .lo-traits { display:flex; flex-wrap:wrap; gap:3px; font-size:12px; }
+.local-ops .lo-traits .lo-trait {
+  padding:2px 3px; gap:2px; background:color-mix(in srgb,currentColor 8%,transparent); border-radius:4px;
+}
+.local-ops :is(.lo-squad,.lo-roles,.lo-records article) { overflow-wrap:anywhere; }
+.local-ops .lo-records article > div { min-width:0; }
+.local-ops .lo-records article > span { flex:none; }
+.local-ops .lo-doll-card .lo-card-heading strong {
+  white-space:normal; overflow-wrap:anywhere; line-height:1.3;
+}
+.local-ops:lang(ko) :is(.lo-card-heading,.lo-roles,.lo-squad,.lo-setting) { word-break:keep-all; }
+.local-ops .lo-traits .lo-trait { white-space:normal; overflow-wrap:anywhere; }
+@container roster (max-width:520px) {
+  .local-ops .lo-dolls .lo-toolbar .lo-search { flex-basis:110px; }
+  .local-ops .lo-dolls .lo-toolbar select { max-width:22%; }
+  .local-ops .lo-roster-tools .lo-dates { max-width:100%; overflow-x:auto; scrollbar-width:thin; }
+}
+.local-ops .lo-layout[data-page="weapons"] .lo-grid .lo-art { aspect-ratio:2.35; }
+.local-ops .lo-layout[data-page="weapons"] .lo-grid .lo-art img { width:100%; height:100%; }
+.local-ops .lo-layout:is([data-page="weapons"],[data-page="weaponSkins"]) .lo-hero { min-height:clamp(144px,13cqw,224px); }
+.local-ops .lo-layout[data-page="weapons"] .lo-hero img { width:97%; }
+.local-ops .lo-layout[data-page="costumes"] .lo-grid .lo-art { aspect-ratio:1.57; }
+.local-ops .lo-layout[data-page="costumes"] .lo-grid .lo-art img[src*="/characters/"] { width:260%; left:-138%; }
+.local-ops .lo-layout[data-page="costumes"] .lo-grid .lo-art img[data-icon=true] { width:100%; left:0; height:100%; }
+
+.local-ops .lo-grades .lo-lit i { display:none; }
+.local-ops .lo-grades button[aria-pressed=true] i { display:block; }
+
+/* Outfit badges also appear on the in-place doll editor. */
+.local-ops .lo-outfit-tags { display:flex; align-items:center; flex-wrap:wrap; gap:4px; }
+.local-ops .lo-outfit-tags b {
+  display:inline-flex; align-items:center; gap:3px; padding:2px 5px; color:var(--group,var(--sub)); font-size:11px;
+  background:color-mix(in srgb,currentColor 8%,transparent); border-radius:3px; font-weight:550;
+}
+.local-ops [data-label="特化衣装"] { --group:#ffc288; }
+.local-ops [data-label="制式衣装"] { --group:#bfbaff; }
+.local-ops [data-label="默认衣装"] { --group:#b4c8d7; }
+.local-ops [data-label="route"] { --group:#8cddc2; }
+.local-ops [data-label="parts"] { --group:#88dff2; }
+.local-ops .lo-doll-scroll .lo-related > div > button {
+  display:grid; grid-template-columns:52px minmax(0,1fr); grid-template-rows:auto auto; gap:3px 8px;
+  background-color:var(--panel); text-align:left; align-items:center; padding:5px; min-height:65px;
+}
+.local-ops .lo-doll-scroll .lo-related > div > button[aria-pressed=true] { background-color:#ff92461a; }
+.local-ops .lo-doll-scroll .lo-related .lo-art {
+  width:52px; height:100%; min-height:54px; aspect-ratio:auto; border-radius:5px; grid-row:1/3;
+}
+.local-ops .lo-doll-scroll .lo-related .lo-art img { width:340%; left:-190%; }
+.local-ops .lo-doll-scroll .lo-related .lo-art img[src*="/costumes/"] { width:225%; left:-83%; }
+.local-ops .lo-doll-scroll .lo-related .lo-art img[data-icon=true] { width:100%; left:0; }
+.local-ops .lo-doll-scroll .lo-related .lo-art b { top:auto; bottom:0; width:100%; right:0; text-align:center; }
+.local-ops .lo-doll-scroll .lo-related .lo-look-name { font-weight:650; line-height:1.25; overflow-wrap:anywhere; }
+.local-ops .lo-doll-scroll .lo-related .lo-outfit-tags { display:flex; padding:0; white-space:normal; }
+.local-ops .lo-doll-scroll .lo-related .lo-outfit-tags b { padding:1px 3px; }
+.local-ops .lo-layout:is([data-page="weapons"],[data-page="costumes"]) .lo-grid {
+  grid-template-columns:repeat(auto-fill,minmax(clamp(165px,12cqw,210px),1fr)); grid-auto-rows:max-content;
+}
+.local-ops .lo-layout:is([data-page="weapons"],[data-page="costumes"]) .lo-tile { justify-content:start; }
+.local-ops .lo-layout:is([data-page="weapons"],[data-page="costumes"]) .lo-tile-name { font-size:15px; }
+.local-ops .lo-layout:is([data-page="weapons"],[data-page="costumes"]) .lo-tile code { margin-top:auto; }
+.local-ops .lo-stars[data-rank="3"] { color:#9fd4fc; }
+.local-ops .lo-relation { color:var(--sub); font-size:12px; }
+.local-ops .lo-relation b { color:#afc6e2; font-weight:550; }
+.local-ops .lo-relation[data-kind="专属"] b { color:#ffc479; }
+.local-ops .lo-edit .lo-relation { font-size:14px; }
+
+/* The extraction panel shares the UID toolbar and scrolls below the tabs. */
+.local-ops .lo-layout[data-page="darkov"] {
+  display: block;
+  overflow-y: auto;
+  padding: 0 5px 10px 0;
+}
+.local-ops .lo-darkov { font-size: 13px; }
+.lo-darkov .surface-card {
+  border: 1px solid var(--keyline);
+  background: var(--card);
+  box-shadow: none;
+}
+.lo-darkov .metric-tile {
+  background: var(--panel);
+  border-color: var(--line);
+}
+.lo-darkov .metric-tile span, .lo-darkov .operation-heading p,
+.lo-darkov .selection-summary, .lo-darkov .catalog-empty {
+  color: var(--muted);
+  font-size: 12px;
+}
+.lo-darkov .field-label {
+  min-width: 0;
+  justify-content: end;
+  letter-spacing: normal;
+  text-transform: none;
+  font-size: 12px;
+  color: var(--sub);
+}
+.lo-darkov .field-label .input-field { width: 100%; }
+.lo-darkov .search-field, .lo-darkov .input-field,
+.lo-darkov .darkov-catalog {
+  background: var(--field);
+  border-color: var(--keyline);
+}
+.local-ops .lo-darkov .search-field input {
+  align-self: stretch;
+  height: auto;
+  min-width: 0;
+  border-radius: 0;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  outline: none;
+}
+.lo-darkov .search-field:focus-within { border-color: var(--tint); }
+.lo-darkov .operation-heading h3, .lo-darkov .card-title { font-size: 15px; }
+.lo-darkov .card-title code { color: var(--tint); font-size: 13px; }
+.lo-darkov .inv-tabs button.active { color: var(--tint); border-color: var(--tint); }
+.local-ops .lo-darkov .primary-button { color: #191714; font-weight: 700; }
+.local-ops .lo-darkov .danger-button { color: #ffafa2; }
+.lo-darkov .secondary-button { padding-block: 8px; line-height: 1.4; }
+.lo-darkov form[inert] { opacity: .65; }
+@container (max-width: 980px) {
+  .local-ops:not([lang=zh]) .lo-sections { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); }
+  .local-ops:not([lang=zh]) .lo-sections button { margin:0; min-height:37px; white-space:normal; }
+}
+@container (max-width: 850px) {
+  .local-ops .lo-sections button { padding-inline: 6px; gap: 4px; font-size: 14px; }
+  .local-ops .lo-sections button svg { width: 17px; height: 17px; }
+}
+
+/* Follow the same theme as the shared shell, including modal dialogs. */
+.app-shell[data-theme="tech"] .local-ops {
+  --accent:#ffae76; --line:#96d2ef24; --keyline:#95cce039; --chip:#263c48; --sub:#d4e6ef; --muted:#acc3d0;
+  --panel:#1a303d; --field:#10212c; --card:#122631; --tint:#89dbf4; color:#edf5ff;
+}
+.app-shell[data-theme="tech"] .local-ops .lo-target { background:linear-gradient(105deg,#1e3949,#122631 75%); }
+.app-shell[data-theme="tech"] .local-ops :is(.lo-library,.lo-detail,.lo-target,.lo-dialog) { border-color:var(--keyline); }
+.app-shell[data-theme="tech"] .local-ops :is(.lo-tile,.lo-doll-card,.lo-related > div > button,.lo-dialog) {
+  background:var(--panel); color:var(--sub);
+}
+.app-shell[data-theme="tech"] .local-ops .lo-doll-card .lo-tile { background:transparent; }
+.app-shell[data-theme="tech"] .local-ops .lo-art { background:linear-gradient(135deg,#284655,#354f5d); }
+.app-shell[data-theme="tech"] .local-ops .lo-hero { background:linear-gradient(125deg,#10222d,#25414f 62%,#1f3947); }
+.app-shell[data-theme="tech"] .local-ops .lo-hero::before {
+  background:repeating-linear-gradient(-57deg,transparent 0 35px,#a1dcf817 35px 36px),linear-gradient(-57deg,transparent 26%,#71caeb16 26% 58%,transparent 58%);
+}
+.app-shell[data-theme="tech"] .local-ops :is(.lo-picked,.lo-tile[aria-pressed=true],.lo-related > div > button[aria-pressed=true]) { background:#243e4a; border-color:var(--accent); }
+.app-shell[data-theme="tech"] .local-ops :is(input,select,.lo-search,.lo-dialog > div,.lo-pager button):where(:not(.search-field input, .lo-search input)) {
+  background:var(--field); border-color:var(--keyline);
+}
+.app-shell[data-theme="tech"] .local-ops :is(.lo-rank,.lo-presets) > button:not([aria-pressed=true]) { background:var(--chip); color:var(--sub); }
+.app-shell[data-theme="tech"] .local-ops .lo-layout .lo-tile[aria-pressed=true] .lo-art { background:linear-gradient(120deg,#315566,#43677a); }
+.app-shell[data-theme="tech"] .local-ops .lo-apply:disabled { background:#263e4e; color:var(--muted); }
+.app-shell[data-theme="tech"] .local-ops .lo-squad, .app-shell[data-theme="tech"] .local-ops .lo-tile code { color:var(--muted); }
+.app-shell[data-theme="tech"] .local-ops .lo-tile .lo-id { color:#eff7ff; }
+.app-shell[data-theme="tech"] .local-ops .lo-tile[aria-pressed=true] .lo-id { color:#1b2530; }
+@container (min-width:1500px) {
+  .local-ops .lo-facets, .local-ops .lo-dates button, .local-ops .lo-traits { font-size:13px; }
+  .local-ops .lo-options button { min-height:29px; padding:3px 8px; }
+  .local-ops .lo-options { gap:5px; }
+  .local-ops .lo-strip.lo-wrap .lo-options button { padding-inline:5px; }
+  .local-ops .lo-strip.lo-wrap .lo-options { gap:3px; }
+  .local-ops .lo-presets button, .local-ops .lo-doll-scroll h3,
+  .local-ops .lo-doll-scroll .lo-related .lo-look-name { font-size:15px; }
+  .local-ops .lo-edit label, .local-ops .lo-relation { font-size:14px; }
+  .local-ops .lo-doll-scroll .lo-related .lo-outfit-tags b { font-size:12px; }
+  .local-ops .lo-doll-scroll .lo-related > div > button { min-height:76px; }
+  .local-ops .lo-toolbar, .local-ops .lo-identity { font-size:14px; }
+  .local-ops .lo-card-caption { padding:11px 13px; gap:6px; }
+  .local-ops .lo-card-heading strong { font-size:18px; }
+  .local-ops .lo-squad, .local-ops .lo-roles { font-size:14px; }
+  .local-ops .lo-stars { font-size:11px; }
+  .local-ops .lo-doll-scroll .lo-related > div { grid-template-columns:repeat(auto-fill,minmax(200px,1fr)); }
+}
+@container (max-width:1499px) {
+  .local-ops .lo-traits svg { width:12px; }
+  .local-ops .lo-card-caption { padding:9px 8px; }
+}
+@container (max-width:1220px) {
+  .local-ops .lo-dates button { padding-inline:6px; }
+  .local-ops .lo-dates svg:first-child { display:none; }
+  .local-ops .lo-toolbar { gap:5px; }
+  .local-ops .lo-target { gap:12px; }
+  .local-ops .lo-identity span { display:none; }
+  .local-ops .lo-identity > span:only-child { display:inline; }
+  .local-ops .lo-options button { padding-inline:5px; }
+  .local-ops .lo-traits .lo-trait { padding:1px 3px; font-size:11px; }
+  .local-ops .lo-traits svg { width:12px; }
+}
+@container (max-width:1030px) {
+  .local-ops .lo-target { padding:9px; gap:8px; }
+  .local-ops .lo-local small,.local-ops .lo-local .lo-mark { display:none; }
+  .local-ops .lo-search { padding-inline:6px; gap:4px; }
+  .local-ops .lo-toolbar select { padding-inline:4px; }
+  .local-ops .lo-dates button { font-size:11px; padding-inline:4px; }
+  .local-ops .lo-clear, .local-ops .lo-filter-toggle { width:27px; }
+  .local-ops .lo-dolls .lo-grid { grid-template-columns:repeat(auto-fill,minmax(166px,1fr)); }
+  .local-ops .lo-doll-scroll .lo-related > div { grid-template-columns:1fr; }
+}
+@container (max-width:900px) {
+  .local-ops .lo-options { gap:3px; }
+  .local-ops .lo-doll-card .lo-art { aspect-ratio:1.85; }
+  .local-ops .lo-options button { font-size:11px; padding-inline:4px; }
+  .local-ops .lo-strip-body { gap:4px 9px; }
+  .local-ops .lo-facets { max-height:37%; }
+  .local-ops .lo-target form { gap:6px; }
+  .local-ops .lo-target form button { padding-inline:9px; }
+}
+@media (max-height:820px) {
+  .local-ops .lo-sections { margin:4px 0 8px; padding:2px; }
+  .local-ops .lo-sections button { min-height:37px; }
+  .local-ops .lo-strip { padding-block:2px; }
+  .local-ops .lo-options button { min-height:23px; }
+  .local-ops .lo-facets { margin-bottom:6px; }
+  .local-ops .lo-pager { padding-top:5px; margin-top:5px; }
+}
+
+
+/* The reset operates on search, filters and sort. Visibility and selection are separate. */
+.local-ops .lo-clear { color:var(--tint); position:relative; }
+.local-ops .lo-clear.lo-active {
+  color:var(--accent); border-color:var(--accent); background:color-mix(in srgb,var(--accent) 13%,transparent);
+}
+.local-ops .lo-clear.lo-active::after {
+  content:""; position:absolute; top:4px; right:4px; width:4px; height:4px; border-radius:50%; background:currentColor;
+}
+/* Size the editor against its own available width, independent of the catalogue. */
+.local-ops .lo-doll-scroll { container:editor / inline-size; }
+.local-ops .lo-doll-scroll section {
+  --control:clamp(34px,6.2cqw,42px);
+  --copy:clamp(13px,2.35cqw,15px);
+  --space:clamp(7px,1.5cqw,11px);
+  padding-block:clamp(12px,2.5cqw,18px);
+}
+.local-ops .lo-doll-scroll h3 {
+  gap:8px; font-size:clamp(15px,2.7cqw,18px); margin-bottom:var(--space); line-height:1.35;
+}
+.local-ops .lo-doll-scroll h3 code { font-size:13px; white-space:nowrap; color:var(--accent); }
+.local-ops .lo-doll-scroll h3 .lo-max, .local-ops .lo-doll-scroll .lo-related h3 button {
+  display:inline-flex; flex:none; margin-left:auto; align-items:center; gap:4px;
+  padding:0 11px; min-height:calc(var(--control) - 3px); border-radius:6px;
+  background:color-mix(in srgb,var(--tint) 9%,transparent); border:1px solid color-mix(in srgb,var(--tint) 38%,transparent);
+  font-size:var(--copy); font-weight:600; color:var(--tint);
+}
+.local-ops .lo-doll-scroll h3 button svg { color:inherit; }
+.local-ops .lo-doll-scroll h3 button:hover:not(:disabled) {
+  border-color:var(--tint); background:color-mix(in srgb,var(--tint) 18%,transparent);
+}
+.local-ops .lo-doll-scroll h3 .lo-max.lo-complete { background:var(--field); color:var(--sub); border-color:var(--keyline); opacity:1; }
+.local-ops .lo-doll-scroll h3 .lo-complete svg { color:#88dcb6; }
+.local-ops .lo-doll-scroll .lo-progress { padding-top:0; display:grid; gap:var(--space); }
+.local-ops .lo-progress h3 { margin:0 0 2px; }
+.local-ops .lo-setting {
+  display:grid; grid-template-columns:clamp(82px,21%,134px) minmax(0,1fr);
+  align-items:center; gap:var(--space); color:var(--sub); font-size:var(--copy);
+}
+.local-ops .lo-setting > span { display:flex; align-items:center; gap:6px; font-weight:600; overflow-wrap:anywhere; }
+.local-ops .lo-setting > span svg { color:var(--tint); }
+.local-ops .lo-setting .lo-presets { grid-template-columns:repeat(3,minmax(0,1fr)) minmax(44px,.88fr); }
+.local-ops .lo-setting .lo-presets, .local-ops .lo-rank, .local-ops .lo-grades { gap:clamp(4px,1cqw,7px); }
+.local-ops .lo-setting .lo-presets button, .local-ops .lo-setting input[type=number],
+.local-ops .lo-rank > button, .local-ops .lo-doll-scroll .lo-grades button {
+  min-height:var(--control); height:auto; border-radius:6px; padding:0 3px;
+  font-size:var(--copy); line-height:1.2; font-weight:600; text-align:center;
+}
+.local-ops .lo-rank { display:flex; align-items:stretch; }
+.local-ops .lo-rank > button { flex:0 0 16%; min-width:54px; padding-inline:6px; }
+.local-ops .lo-rank .lo-grades { flex:1; min-width:0; }
+.local-ops .lo-doll-scroll .lo-grades button { font-size:calc(var(--copy) + 1px); }
+.local-ops .lo-grades button[aria-pressed=true].lo-lit { padding-bottom:4px; }
+.local-ops .lo-grades button[aria-pressed=true] i { bottom:10%; }
+.local-ops .lo-bond-row .lo-grades { grid-template-columns:repeat(9,minmax(0,1fr)); }
+.local-ops .lo-edit .lo-setting .lo-checkbox {
+  color:var(--sub); background:var(--panel); border:1px solid var(--line); min-height:var(--control); border-radius:6px;
+  font-size:var(--copy); font-weight:500; gap:9px; padding:4px 11px; cursor:pointer;
+}
+.local-ops .lo-edit .lo-setting .lo-checkbox:has(:checked) {
+  border-color:color-mix(in srgb,var(--accent) 46%,transparent); color:var(--accent);
+  background:color-mix(in srgb,var(--accent) 8%,transparent);
+}
+.local-ops .lo-edit .lo-doll-scroll input[type=checkbox] {
+  width:17px; height:17px; flex:none; cursor:pointer; accent-color:var(--accent); margin:0; padding:0;
+}
+.local-ops .lo-vow { display:flex; align-items:center; gap:7px; color:var(--accent); font-size:var(--copy); }
+.local-ops .lo-doll-scroll .lo-related > div { grid-template-columns:repeat(auto-fill,minmax(min(100%,192px),1fr)); }
+.local-ops .lo-doll-scroll .lo-related .lo-look-name { font-size:var(--copy); }
+.local-ops .lo-doll-scroll .lo-related .lo-outfit-tags b { font-size:12px; }
+@container editor (min-width:460px) {
+  .local-ops .lo-one-look { display:grid; grid-template-columns:auto minmax(0,1fr); gap:4cqw; align-items:center; }
+  .local-ops .lo-one-look h3 { margin:0; }
+  .local-ops .lo-doll-scroll .lo-one-look h3 button { display:none; }
+  .local-ops .lo-doll-scroll .lo-one-look > div { grid-template-columns:1fr; }
+  .local-ops .lo-doll-scroll .lo-one-look > div > button {
+    grid-template-columns:52px minmax(0,1fr) auto; grid-template-rows:auto; padding-right:12px;
+  }
+  .local-ops .lo-doll-scroll .lo-one-look .lo-art { grid-row:auto; }
+}
+.local-ops .lo-weapon-caption {
+  display:flex; align-items:center; gap:12px; background:var(--panel); padding:7px 12px;
+  border:1px solid var(--line); border-radius:7px; margin-bottom:var(--space);
+}
+.local-ops .lo-weapon-caption > span { display:grid; place-items:center; flex:0 0 30%; min-width:0; color:var(--muted); }
+.local-ops .lo-weapon-caption img { width:100%; height:clamp(44px,10cqw,64px); object-fit:contain; }
+.local-ops .lo-weapon-caption b { color:#ffcf81; overflow-wrap:anywhere; font-size:calc(var(--copy) + 1px); }
+.local-ops .lo-weapon-caption code { display:block; color:var(--muted); font-size:12px; margin-top:2px; }
+.local-ops .lo-weapon-caption small {
+  margin-left:auto; font-weight:600; font-family:inherit;
+  color:var(--accent); text-align:right; font-size:var(--copy);
+}
+.local-ops .lo-weapon-caption small span { white-space:nowrap; }
+.local-ops .lo-tier { grid-template-columns:minmax(64px,1.4fr) repeat(5,1fr); }
+.local-ops .lo-edit .lo-tier .lo-checkbox { gap:6px; justify-content:center; cursor:pointer; color:var(--sub); font-size:var(--copy); }
+.local-ops .lo-edit .lo-tier .lo-checkbox:has(:checked) { color:var(--tint); }
+.local-ops .lo-doll-scroll .lo-tier button:disabled { opacity:.5; }
+@container editor (max-width:365px) {
+  .local-ops .lo-setting.lo-bond-row { grid-template-columns:1fr; }
+}
+.local-ops .lo-group { border-top:1px solid var(--line); color:var(--sub); }
+.local-ops .lo-group summary {
+  list-style:none; display:flex; gap:8px; align-items:center; min-height:calc(var(--control) + 4px);
+  font-size:var(--copy); font-weight:600; padding:5px 3px; cursor:pointer; user-select:none;
+}
+.local-ops .lo-group summary span { margin-left:auto; font:13px Consolas,monospace; color:var(--muted); }
+.local-ops .lo-group summary .lo-count { color:var(--accent); font-weight:bold; }
+.local-ops .lo-group summary:hover, .local-ops .lo-group[open] summary, .local-ops .lo-group summary svg:first-child { color:var(--tint); }
+.local-ops .lo-group[open] summary svg:last-child { transform:rotate(180deg); }
+.local-ops .lo-reward-grid {
+  display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr));
+  gap:var(--space); padding:2px 0 12px;
+}
+.local-ops .lo-singles { grid-template-columns:repeat(auto-fill,minmax(min(100%,215px),1fr)); }
+.local-ops .lo-reward {
+  display:flex; gap:6px; align-items:center; min-width:0; padding:0 9px;
+  border:1px solid var(--line); background:var(--panel); border-radius:6px;
+}
+.local-ops .lo-reward:not(.lo-owned):hover { border-color:var(--tint); }
+.local-ops .lo-reward.lo-selected { border-color:var(--accent); background:color-mix(in srgb,var(--accent) 9%,transparent); }
+.local-ops .lo-edit .lo-reward label {
+  display:flex; align-items:center; flex:1; align-self:stretch; min-height:60px; padding:7px 0; gap:8px;
+  cursor:pointer; color:var(--sub); font-size:var(--copy); overflow-wrap:anywhere; line-height:1.4;
+}
+.local-ops .lo-reward.lo-owned label { opacity:.66; cursor:default; }
+.local-ops .lo-reward small { font:500 12px/1.4 "Segoe UI","Microsoft YaHei UI",sans-serif; color:var(--muted); white-space:nowrap; }
+.local-ops .lo-reward .lo-item-info small { display:flex; flex-wrap:wrap; gap:0 6px; margin-top:2px; white-space:normal; }
+.local-ops .lo-item-info small span { color:var(--tint); }
+.local-ops .lo-reward-icon {
+  width:clamp(36px,7.5cqw,48px); aspect-ratio:1; display:grid; place-items:center; flex:none;
+  background:var(--field); color:var(--tint); border-radius:5px; overflow:hidden;
+}
+.local-ops .lo-reward-icon img { width:100%; height:100%; object-fit:contain; }
+.local-ops .lo-reward input[type=number] {
+  flex:none; width:75px; height:var(--control); padding:0 4px; font-size:var(--copy); text-align:center;
+}
+.local-ops .lo-reward input:invalid { box-shadow:0 0 0 1px #f3887f; }
+.local-ops .lo-reward input[type=number]::-webkit-inner-spin-button { appearance:none; }
+.local-ops .lo-dialog:not(.lo-history) > div { max-height:44dvh; overflow-y:auto; overflow-wrap:anywhere; }
+@container editor (max-width:430px) {
+  .local-ops .lo-setting { grid-template-columns:68px minmax(0,1fr); }
+  .local-ops .lo-setting > span svg { display:none; }
+  .local-ops .lo-rank .lo-grades { gap:3px; }
+  .local-ops .lo-rank > button { min-width:40px; font-size:12px; padding-inline:3px; }
+  .local-ops .lo-weapon-caption { gap:8px; padding:6px 8px; }
+  .local-ops .lo-weapon-caption small { max-width:35%; }
+  .local-ops .lo-weapon-caption small span { display:block; }
+  .local-ops .lo-doll-scroll h3 { gap:5px; flex-wrap:wrap; }
+  .local-ops .lo-doll-scroll h3 .lo-max { padding-inline:7px; }
+}
+@container editor (max-width:330px) {
+  .local-ops .lo-setting { grid-template-columns:56px minmax(0,1fr); }
+  .local-ops:is(:lang(en),:lang(es)) .lo-setting { grid-template-columns:68px minmax(0,1fr); }
+  .local-ops:is(:lang(en),:lang(es)) .lo-setting > span { font-size:12px; }
+  .local-ops .lo-edit .lo-setting .lo-checkbox { gap:6px; padding-inline:6px; }
+  .local-ops .lo-setting .lo-presets button { padding-inline:0; }
+  .local-ops .lo-doll-scroll .lo-tier button { font-size:13px; }
+}

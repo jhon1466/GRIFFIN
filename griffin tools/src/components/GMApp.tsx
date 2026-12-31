@@ -1,18 +1,22 @@
-import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, type JSX } from 'solid-js';
+import { For, Show, Suspense, lazy, createEffect, createMemo, createSignal, on, onCleanup, onMount, type JSX } from 'solid-js';
 import { invoke } from '@tauri-apps/api/core';
 import {
-  Activity, ArrowDownToLine, CalendarDays, ArrowRight, Boxes, Check, CircleHelp, Command, Database,
-  Gauge, Gift, KeyRound, LayoutDashboard, LoaderCircle, LogOut, Package, Pencil, Plus, RefreshCw,
+  Activity, CalendarDays, ArrowRight, Boxes, Check, CircleHelp, Command, Database,
+  Gauge, Gift, KeyRound, LayoutDashboard, LoaderCircle, LogOut, Monitor, Package, PanelsTopLeft, Pencil, Plus, RefreshCw,
   Search, Server, ShieldCheck, TerminalSquare, Trash2, Users, Wifi, X, Zap, Wrench, Smartphone, Snowflake, Sparkles,
 } from 'lucide-solid';
-import { copy, type Language } from '../i18n';
+import { copy, isLanguage, languages, type Language, type TranslationKey } from '../i18n';
 import gmCatalogUrl from '../data/gm-catalog.json?url';
 import traitMapping from '../data/trait_mapping.json';
+import { catalogName, type CatalogEntry, type LocalCatalog } from './localCatalog';
+import '../styles/tech-theme.css';
 import ServerPanel from './ServerPanel';
 import ApkPatcherPanel from './ApkPatcherPanel';
 import DarkovOpsPanel from './DarkovOpsPanel';
 import ControlRoomOpsCard from './ControlRoomOpsCard';
 import { Lights, SantaHat, Snow, SnowDrift, celebrate, createChristmas } from './Christmas';
+
+const LocalOperations = lazy(() => import('./LocalOperations'));
 
 type TraitMeta = {
   name: string; category: string; type?: number; group?: number;
@@ -25,13 +29,11 @@ const CATEGORY_NAMES = ['', 'Bulwark', 'Vanguard', 'Support', 'Sentinel'];
 const mappedTrait = (id: number): TraitMeta | undefined =>
   traitMap[String(id)] ?? traitMap[String(Math.floor(id / 100))];
 
-type Tab = 'server' | 'apk' | 'overview' | 'accounts' | 'operations' | 'events' | 'commands';
+type Tab = 'server' | 'apk' | 'overview' | 'accounts' | 'operations' | 'events' | 'commands' | 'localOps';
 type GameEvent = { id: number; type: number; name: string; icon: string; officialOpen: number; officialClose: number; open: number | null; close: number | null; nameEn?: string; nameEs?: string };
 type Account = { uid: number; email: string; isGuest: boolean; timeLastLogin: string; selected?: boolean };
 type ServerStatus = { uptimeSeconds: number; database: string; accounts: number | null; online: number };
 type GameCommand = { name: string; description: string; usage: string };
-type CatalogEntry = { id: number; gunId?: number; weaponId?: number; default?: boolean; name: string; displayName?: string; names?: Partial<Record<'en' | 'es', string>>; aliases?: string[]; image?: string };
-type TraitPlugin = { pluginId: number; stcId: number; row: number | null; type: number; rank: number; gunId: number; locked: boolean; entries: number[]; traits: { id: number; level: number; type: number }[] };
 type TraitEntry = { id: number; name: string; type: number; group: number; level: number; value: number; };
 type SlotData = { slot: number; coreId: number | null; stcId?: number | null; type?: number | null; pluginId: string | null; editable: boolean; traits: { id: number; level: number; name?: string }[] };
 type WeaponModAffixOption = { property: number; kind: number; min: number; max: number; step: number; tiers: number[] };
@@ -86,6 +88,21 @@ const DEVELOP_PROPERTY_NAMES: Record<Language, Record<number, string>> = {
     31: '防御加成 %',
     32: '暴击加成 %',
     33: '防御加成 %',
+  },
+  ko: {
+    1: '공격력 (ATK)',
+    2: '체력 (HP)',
+    3: '방어력 (DEF)',
+    4: '방어력 (DEF)',
+    5: '공격력 %',
+    6: '방어력 %',
+    9: '치명타 확률 %',
+    10: '치명타 피해 %',
+    29: '공격력 증가 %',
+    30: '체력 증가 %',
+    31: '방어력 증가 %',
+    32: '치명타 확률 증가 %',
+    33: '방어력 증가 %',
   },
   ja: {
     1: '攻撃力',
@@ -159,6 +176,24 @@ const MOD_POWER_NAMES: Record<Language, Record<number, string>> = {
     31: '迫近强攻',
     32: '巅峰召唤',
   },
+  ko: {
+    17: '극한 추격',
+    18: '이중 전략',
+    19: '위상 타격',
+    20: '위상 공명',
+    21: '긴급 수리',
+    22: '아군 지원',
+    23: '물리 강화',
+    24: '연소 강화',
+    25: '빙결 강화',
+    26: '부식 강화',
+    27: '전도 강화',
+    28: '탁류 강화',
+    29: '전술 연산',
+    30: '방패 회복',
+    31: '근접 강습',
+    32: '소환 강화',
+  },
   ja: {
     17: '制勝追進',
     18: '二重対策',
@@ -185,22 +220,26 @@ const formatAffixValue = (val: number, prop: number, kind?: number) =>
   isPercentProperty(prop, kind) ? `${(val / 10).toFixed(1)}%` : String(val);
 const effectiveAffixValue = (val: number, permille: number) => Math.ceil((val * (1000 + permille)) / 1000);
 
-const routeDefs: { id: Tab; key: keyof typeof copy.es; icon: typeof LayoutDashboard }[] = [
+const routeDefs: { id: Tab; key: TranslationKey; icon: typeof LayoutDashboard }[] = [
   { id: 'server', key: 'navServer', icon: Server },
   { id: 'apk', key: 'navApk', icon: Smartphone },
   { id: 'overview', key: 'navOverview', icon: LayoutDashboard },
   { id: 'accounts', key: 'navAccounts', icon: Users },
   { id: 'operations', key: 'navOperations', icon: Boxes },
+  { id: 'localOps', key: 'navLocalOps', icon: PanelsTopLeft },
   { id: 'events', key: 'navEvents', icon: CalendarDays },
   { id: 'commands', key: 'navCommands', icon: TerminalSquare },
 ];
-type LocalCatalog = { characters: CatalogEntry[]; weapons: CatalogEntry[]; items: CatalogEntry[]; costumes: CatalogEntry[]; weaponSkins: CatalogEntry[] };
 const emptyCatalog: LocalCatalog = { characters: [], weapons: [], items: [], costumes: [], weaponSkins: [] };
 
 export default function GMApp() {
+  // The theme follows the user across pages for this session only.
+  const [appVersion, setAppVersion] = createSignal('');
+  const [applying, setApplying] = createSignal(false);
+  const [theme, chooseTheme] = createSignal<'classic' | 'tech'>('classic');
   const [language, setLanguage] = createSignal<Language>('es');
-  const t = (key: keyof typeof copy.es, params?: Record<string, string | number>) => {
-    let text = copy[language()][key] ?? copy.en[key] ?? String(key);
+  const t = (key: TranslationKey, params?: Record<string, string | number>) => {
+    let text = copy[language()][key] ?? copy.en[key] ?? key;
     if (params) for (const [name, value] of Object.entries(params)) text = text.replaceAll(`{${name}}`, String(value));
     return text;
   };
@@ -277,7 +316,7 @@ export default function GMApp() {
       .slice(0, 200);
   });
   // the name in the language of the app (English/Spanish come from the global client), the Chinese one as a hint
-  const eventTitle = (e: GameEvent) => (language() === 'es' ? e.nameEs || e.nameEn : language() === 'en' || language() === 'ja' ? e.nameEn || e.nameEs : '') || e.name || '—';
+  const eventTitle = (e: GameEvent) => (language() === 'es' ? e.nameEs || e.nameEn : language() !== 'zh' ? e.nameEn || e.nameEs : '') || e.name || '—';
   const day = (seconds: number) => (seconds ? new Date(seconds * 1000).toISOString().slice(0, 10) : '—');
   const [cleanType, setCleanType] = createSignal('items');
   let poller: number | undefined;
@@ -538,9 +577,14 @@ export default function GMApp() {
       const add = (local: CatalogEntry[], extra: Named[] | undefined) => {
         const known = new Set(local.map((e) => e.id));
         // no image: the bundled catalog has no icon for them yet (a made-up path showed a broken picture); the English code name only helps the search
-        const missing = (extra ?? []).filter((e) => !known.has(e.id) && e.name).map((e) => ({
-          id: e.id, name: e.name, aliases: [String(e.id), ...(e.en ? [e.en.replace(/SSR$|SR$/, ''), e.en] : [])],
-        } as CatalogEntry));
+        const missing: CatalogEntry[] = [];
+        for (const { id, name, en } of extra ?? []) {
+          if (!name || known.has(id)) continue;
+          known.add(id);
+          const base = en?.replace(/SSR$|SR$/, '');
+          const aliases = en ? (base && base !== en ? [base, en] : [en]) : undefined;
+          missing.push({ id, name, aliases });
+        }
         return missing.length ? [...local, ...missing] : local;
       };
       const current = localCatalog();
@@ -775,7 +819,7 @@ export default function GMApp() {
   const wmWeaponDisplayLabel = (w: AccountWeaponModsItem) => {
     const we = wmWeaponEntry(w.weaponId);
     const de = wmDollEntry(w.gunId);
-    const wName = we ? itemWeaponName(we, language()) : t('wmWeaponFallback', { id: w.weaponId });
+    const wName = we ? catalogName(we, language()) : t('wmWeaponFallback', { id: w.weaponId });
     const dName = de ? catalogName(de, language()) : w.gunId > 0 ? t('wmDollFallback', { id: w.gunId }) : '';
     const vTier = Math.min(6, Math.max(1, w.breakTimes || 1));
     const attachedCount = w.slots.filter((s) => s.mod !== null).length;
@@ -925,7 +969,7 @@ export default function GMApp() {
       if (saved) setToken(saved);
     }).catch(() => undefined);
     const savedLanguage = localStorage.getItem('griffin-gm-language');
-    if (savedLanguage === 'es' || savedLanguage === 'en' || savedLanguage === 'zh' || savedLanguage === 'ja') setLanguage(savedLanguage);
+    if (isLanguage(savedLanguage)) setLanguage(savedLanguage);
     void fetch(gmCatalogUrl).then((response) => {
       if (!response.ok) throw new Error(`Catalog file returned ${response.status}`);
       return response.json() as Promise<LocalCatalog>;
@@ -935,32 +979,36 @@ export default function GMApp() {
   onCleanup(() => { if (poller) window.clearInterval(poller); if (noticeTimer) window.clearTimeout(noticeTimer); });
 
   return (
-    <div class="app-shell flex h-screen min-h-[720px] w-screen min-w-[1080px] overflow-hidden bg-ink-950 text-ice-100">
-      <aside class="sidebar relative flex w-[248px] shrink-0 flex-col border-r border-white/[0.07] bg-[#111416] px-4 py-5">
+    <div data-theme={theme()} lang={language()} class="app-shell flex h-screen min-h-[720px] w-screen min-w-[1080px] overflow-hidden bg-ink-950 text-ice-100">
+      <aside class="sidebar relative flex overflow-y-auto w-[248px] shrink-0 flex-col border-r border-white/[0.07] bg-[#111416] px-4 py-5">
         <div class="brand flex items-center gap-3 px-2 pb-8">
           <div class="brand-mark grid size-12 place-items-center rounded-xl border border-white/10 bg-[#252a2e] p-1 shadow-[0_0_28px_#f2762b25]"><img src="/griffin-logo.png" alt="Elmo CE" class="h-full w-full object-contain" /><Show when={christmas.on()}><SantaHat/></Show></div>
           <div><div class="text-[15px] font-black tracking-[.22em]">GRIFFIN</div><div class="mt-0.5 text-[10px] font-semibold tracking-[.28em] text-aqua-300">GM CONTROL</div></div>
         </div>
-        <div class="mb-2 flex items-center justify-between px-3 text-[10px] font-bold uppercase tracking-[.2em] text-ice-500"><span>{t('workspace')}</span><select aria-label={t('language')} class="language-select" value={language()} onChange={(e) => { const next = e.currentTarget.value as Language; setLanguage(next); localStorage.setItem('griffin-gm-language', next); }}><option value="es">ES</option><option value="en">EN</option><option value="zh">中文</option><option value="ja">日本語</option></select></div>
-        <nav class="flex flex-col gap-1"><For each={routeDefs}>{(route) => { const Icon = route.icon; return <button onClick={() => setTab(route.id)} class={`nav-item group flex h-11 items-center gap-3 rounded-lg px-3 text-left text-[13px] font-semibold transition ${tab() === route.id ? 'active-nav' : 'text-ice-300 hover:bg-white/[0.045] hover:text-white'}`}><Icon size={17} strokeWidth={1.8}/><span>{t(route.key)}</span><Show when={tab() === route.id}><ArrowRight class="ml-auto text-aqua-300" size={15}/></Show></button>; }}</For></nav>
+        <div class="mb-2 flex items-center justify-between px-3 text-[10px] font-bold uppercase tracking-[.2em] text-ice-500"><span>{t('workspace')}</span><select aria-label={t('language')} class="language-select" value={language()} onChange={(e) => { const next = e.currentTarget.value; if (!isLanguage(next)) return; setLanguage(next); localStorage.setItem('griffin-gm-language', next); }}><For each={Object.entries(languages)}>{([id, label]) => <option value={id}>{label}</option>}</For></select></div>
+        <div class="gm-theme" role="group" aria-label={t('appTheme')}>
+          <button aria-pressed={theme()==='classic'} onClick={()=>chooseTheme('classic')}><PanelsTopLeft size={15}/>{t('themeClassic')}</button>
+          <button aria-pressed={theme()==='tech'} onClick={()=>chooseTheme('tech')}><Monitor size={15}/>{t('themeTech')}</button>
+        </div>
+        <nav class="flex flex-col gap-1"><For each={routeDefs}>{(route) => { const Icon = route.icon; return <button disabled={applying()} onClick={() => setTab(route.id)} class={`nav-item group flex h-11 items-center gap-3 rounded-lg px-3 text-left text-[13px] font-semibold transition ${tab() === route.id ? 'active-nav' : 'text-ice-300 hover:bg-white/[0.045] hover:text-white'}`}><Icon size={17} strokeWidth={1.8}/><span classList={{'lo-nav-label': route.id === 'localOps'}}>{t(route.key)}</span><Show when={tab() === route.id}><ArrowRight class="ml-auto text-aqua-300" size={15}/></Show></button>; }}</For></nav>
         <div class="mt-8 mb-2 px-3 text-[10px] font-bold uppercase tracking-[.2em] text-ice-500">{t('server')}</div>
-        <div class="mx-1 rounded-xl border border-white/[0.07] bg-white/[0.025] p-3"><div class="flex items-center gap-2 text-xs font-semibold"><span class={`status-dot ${connected() ? 'online' : ''}`}></span>{connected() ? 'Griffin local' : t('disconnected')}</div><div class="mt-2 truncate pl-4 text-[11px] text-ice-500">{address().replace('https://', '')}</div></div>
+        <div class="mx-1 rounded-xl border border-white/[0.07] bg-white/[0.025] p-3"><div class="flex items-center gap-2 text-xs font-semibold"><span class={`status-dot ${connected() ? 'online' : ''}`}></span>{connected() ? (isLocalAddress(address()) ? 'Griffin local' : 'Griffin') : t('disconnected')}</div><div class="mt-2 truncate pl-4 text-[11px] text-ice-500">{address().replace('https://', '')}</div></div>
         <div class="mt-auto rounded-xl border border-white/[0.07] bg-[#191c1e] p-3.5"><div class="mb-2 flex items-center gap-2 text-xs font-bold text-ice-100"><Activity size={15} class="text-aqua-300"/>{t('liveConsole')}</div><p class="m-0 text-[11px] leading-relaxed text-ice-500">{lastAction() || t('waitingServer')}</p><div class="mt-3 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-ice-500"><span class={`status-dot ${connected() ? 'online' : ''}`}></span>{connected() ? t('secureLink') : t('waitingServer')}</div></div>
-        <div class="mt-4 flex items-center justify-between px-2 text-[10px] text-ice-500"><span>{t('localBuild')}</span><span>v0.2</span></div>
+        <div class="mt-4 flex items-center justify-between px-2 text-[10px] text-ice-500"><span>{t('localBuild')}</span><span>{appVersion()}</span></div>
       </aside>
 
       <main class="main-canvas relative flex min-w-0 flex-1 flex-col overflow-hidden">
         <Show when={christmas.on()}><Snow/><Lights/></Show>
         <header class="topbar relative flex h-[76px] shrink-0 items-center justify-between border-b border-white/[0.07] px-8">
-          <div><div class="text-[10px] font-bold uppercase tracking-[.2em] text-ice-500">Griffin Server / <span class="text-aqua-300">{t(routeDefs.find((route) => route.id === tab())!.key)}</span></div><h1 class="mt-1 text-[19px] font-bold tracking-wide">{tab() === 'server' ? t('navServer') : tab() === 'apk' ? t('navApk') : tab() === 'overview' ? t('center') : tab() === 'accounts' ? t('accountAdmin') : tab() === 'operations' ? t('gameOps') : t('serverCommands')}</h1></div>
-          <div class="flex items-center gap-3"><Show when={christmas.on()}><span class="xmas-greeting">{t('christmasGreeting')}</span></Show><Show when={christmas.season()}><button class={`icon-button xmas-toggle ${christmas.on() ? 'active' : ''}`} title={t('christmasToggle')} aria-label={t('christmasToggle')} aria-pressed={christmas.on()} onClick={christmas.toggle}><Snowflake size={16}/></button></Show><div class="hidden items-center gap-2 rounded-lg border border-white/[0.07] bg-white/[0.025] px-3 py-2 text-[11px] text-ice-300 xl:flex"><Server size={14} class="text-aqua-300"/> {address()}</div><div class={`connection-pill flex items-center gap-2 rounded-lg border px-3 py-2 text-[11px] font-bold ${connected() ? 'border-aqua-400/20 bg-aqua-400/[0.07] text-aqua-300' : 'border-white/[0.08] bg-white/[0.025] text-ice-500'}`}><Wifi size={14}/>{connected() ? t('online') : t('offline')}</div><Show when={connected()}><button class="icon-button" title={t('disconnect')} onClick={disconnect}><LogOut size={16}/></button></Show></div>
+          <div><div class="text-[10px] font-bold uppercase tracking-[.2em] text-ice-500">Griffin Server / <span class="text-aqua-300">{t(routeDefs.find((route) => route.id === tab())!.key)}</span></div><h1 class="mt-1 text-[19px] font-bold tracking-wide">{tab() === 'server' ? t('navServer') : tab() === 'apk' ? t('navApk') : tab() === 'overview' ? t('center') : tab() === 'accounts' ? t('accountAdmin') : tab() === 'operations' ? t('gameOps') : tab() === 'localOps' ? t('navLocalOps') : t('serverCommands')}</h1></div>
+          <div class="flex items-center gap-3"><Show when={christmas.on()}><span class="xmas-greeting">{t('christmasGreeting')}</span></Show><Show when={christmas.season()}><button class={`icon-button xmas-toggle ${christmas.on() ? 'active' : ''}`} title={t('christmasToggle')} aria-label={t('christmasToggle')} aria-pressed={christmas.on()} onClick={christmas.toggle}><Snowflake size={16}/></button></Show><div class="hidden items-center gap-2 rounded-lg border border-white/[0.07] bg-white/[0.025] px-3 py-2 text-[11px] text-ice-300 xl:flex"><Server size={14} class="text-aqua-300"/> {address()}</div><div class={`connection-pill flex items-center gap-2 rounded-lg border px-3 py-2 text-[11px] font-bold ${connected() ? 'border-aqua-400/20 bg-aqua-400/[0.07] text-aqua-300' : 'border-white/[0.08] bg-white/[0.025] text-ice-500'}`}><Wifi size={14}/>{connected() ? t('online') : t('offline')}</div><Show when={connected()}><button class="icon-button" title={t('disconnect')} disabled={applying()} onClick={disconnect}><LogOut size={16}/></button></Show></div>
           <Show when={christmas.on()}><SnowDrift/></Show>
         </header>
 
         <div class="content-scroll relative flex-1 overflow-y-auto px-8 py-7">
           <Show when={!connected()}><section class="connect-card relative mx-auto mb-7 max-w-[1040px] overflow-hidden rounded-2xl border border-aqua-300/15 bg-ink-900 p-6 shadow-[0_25px_100px_#0004]"><div class="connect-glow pointer-events-none absolute -right-10 -top-24 size-80 rounded-full bg-aqua-400/[0.09] blur-3xl"></div><div class="relative flex items-start justify-between gap-8"><div class="max-w-lg"><div class="mb-2 flex items-center gap-2 text-[10px] font-bold uppercase tracking-[.2em] text-aqua-300"><ShieldCheck size={14}/>{t('adminAccess')}</div><h2 class="m-0 text-xl font-bold">{t('connectTitle')}</h2><p class="mb-0 mt-2 text-sm leading-relaxed text-ice-500">{t('connectDescription')}</p></div><form class="grid w-[540px] grid-cols-[1fr_1.3fr_auto] items-end gap-2" onSubmit={(e) => { e.preventDefault(); void connect(); }}><label class="text-[10px] font-bold uppercase tracking-wider text-ice-500">{t('serverAddress')}<input class="input-field mt-1.5 w-full" value={address()} onInput={(e) => setAddress(e.currentTarget.value)} /></label><label class="text-[10px] font-bold uppercase tracking-wider text-ice-500">{t('token')}<input class="input-field mt-1.5 w-full" type="password" autocomplete="off" value={token()} onInput={(e) => setToken(e.currentTarget.value)} placeholder={t('tokenPlaceholder')} /></label><button class="primary-button h-[40px]" disabled={busy()}>{busy() ? <LoaderCircle class="animate-spin" size={16}/> : <ArrowRight size={16}/>} {busy() ? t('connecting') : t('connect')}</button></form></div></section></Show>
 
-          <Show when={tab() === 'server'}><ServerPanel language={language()} notify={notify} onStarted={() => { void invoke<string | null>('manager_saved_token').then((saved) => { if (saved) { setAddress('https://127.0.0.1'); setToken(saved); void connect(); } }).catch(() => undefined); }}/></Show>
+          <Show when={tab() === 'server'}><ServerPanel language={language()} onVersion={setAppVersion} notify={notify} onStarted={() => { void invoke<string | null>('manager_saved_token').then((saved) => { if (saved) { setAddress('https://127.0.0.1'); setToken(saved); void connect(); } }).catch(() => undefined); }}/></Show>
           <Show when={tab() === 'apk'}><ApkPatcherPanel language={language()} notify={notify}/></Show>
           <Show when={tab() === 'overview'}><div class="mb-6 flex items-end justify-between"><div><h2 class="section-title">{t('serverState')}</h2><p class="section-subtitle">{t('serverStateHint')}</p></div><button class="quiet-button" disabled={!connected() || busy()} onClick={() => void refreshStatus()}><RefreshCw size={14}/> {t('refresh')}</button></div><div class="mb-6 grid grid-cols-4 gap-4"><StatCard icon={Gauge} label={t('uptime')} value={status() ? `${Math.floor(status()!.uptimeSeconds / 3600)}h ${Math.floor(status()!.uptimeSeconds % 3600 / 60)}m` : '—'} hint={t('process')} tone="aqua"/><StatCard icon={Database} label={t('database')} value={status()?.database ?? '—'} hint={t('postgres')} tone="blue"/><StatCard icon={Users} label={t('playersOnline')} value={status()?.online?.toString() ?? '—'} hint={t('sessions')} tone="amber"/><StatCard icon={ShieldCheck} label={t('accounts')} value={status()?.accounts?.toLocaleString() ?? '—'} hint={t('registered')} tone="violet"/></div><div class="grid grid-cols-[1.35fr_.85fr] gap-4"><section class="surface-card min-h-[310px] p-5"><div class="mb-4 flex items-center justify-between"><div><h3 class="card-title">{t('recentActivity')}</h3><p class="card-caption">{t('sessionLog')}</p></div><span class="tiny-chip"><Activity size={12}/> LIVE</span></div><div class="flex items-start gap-3 border-t border-white/[0.06] py-4"><div class="activity-icon"><ShieldCheck size={15}/></div><div class="min-w-0"><div class="text-[13px] font-semibold">{lastAction() || t('waitingServer')}</div><div class="mt-1 text-[11px] text-ice-500">{t('auditSaved')}</div></div><span class="ml-auto whitespace-nowrap text-[10px] text-ice-500">{t('now')}</span></div><div class="empty-log mt-5"><Activity size={18}/><span>{t('newOps')}</span></div></section><section class="surface-card p-5"><div class="mb-4"><h3 class="card-title">{t('shortcuts')}</h3><p class="card-caption">{t('adminTools')}</p></div><QuickRow icon={Users} title={t('findAccount')} subtitle={t('accountState')} onClick={() => setTab('accounts')}/><QuickRow icon={Gift} title={t('manageInventory')} subtitle={t('inventoryTools')} onClick={() => setTab('operations')} amber/><QuickRow icon={Command} title={t('controlledConsole')} subtitle={t('allowedCommands')} onClick={() => setTab('commands')} violet/><div class="mt-4 rounded-lg border border-white/[0.06] bg-black/10 p-3 text-[11px] leading-relaxed text-ice-500"><CircleHelp size={14} class="mr-2 inline text-aqua-300"/>{t('compatibleData')}</div></section></div></Show>
 
@@ -988,6 +1036,7 @@ export default function GMApp() {
             </div>
             <Show when={opsMode() === 'normal'} fallback={
               <DarkovOpsPanel
+                localCatalog={localCatalog()}
                 language={language()}
                 connected={connected()}
                 busy={busy()}
@@ -998,11 +1047,11 @@ export default function GMApp() {
               />
             }>
             <div class="grid grid-cols-2 gap-4">
-            <form class="surface-card operation-card" onSubmit={grantItem}><OperationHeading icon={Gift} title={t('grantObject')} subtitle={t('objectHint')} number="01" tone="aqua"/><Field label={t('accountUid')}><input class="input-field" inputmode="numeric" placeholder="100001" value={itemUid()} onInput={(e) => setItemUid(e.currentTarget.value)}/></Field><Field label={t('searchItem')}><CatalogPicker language={language()} nameMode="item-weapon" id="items" total={localCatalog().items.length} entries={filteredItems()} selectedId={Number(itemId())} query={itemSearch()} placeholder={t('itemSearchPlaceholder')} empty={t('noMatches')} resultsLabel={t('catalogResults')} onQuery={(value) => { setItemSearch(value); setItemId(''); }} choose={(entry) => { setItemId(String(entry.id)); setItemSearch(itemWeaponName(entry, language())); }} /></Field><div class="selection-summary"><Show when={selectedItem()}>{(entry) => <><Show when={entry().image}><img src={entry().image} alt=""/></Show><span>{itemWeaponName(entry(), language())} <small>#{entry().id}</small></span></>}</Show><Show when={!selectedItem()}><span>{t('chooseItem')}</span></Show></div><Field label={t('quantity')}><input class="input-field" type="number" min="1" max="1000000" value={itemCount()} onInput={(e) => setItemCount(e.currentTarget.value)}/></Field><button class="primary-button mt-2 w-full" disabled={!connected() || busy() || !selectedItem()}><Plus size={15}/>{t('grantToAccount')}</button></form>
+            <form class="surface-card operation-card" onSubmit={grantItem}><OperationHeading icon={Gift} title={t('grantObject')} subtitle={t('objectHint')} number="01" tone="aqua"/><Field label={t('accountUid')}><input class="input-field" inputmode="numeric" placeholder="100001" value={itemUid()} onInput={(e) => setItemUid(e.currentTarget.value)}/></Field><Field label={t('searchItem')}><CatalogPicker language={language()} nameMode="item-weapon" id="items" total={localCatalog().items.length} entries={filteredItems()} selectedId={Number(itemId())} query={itemSearch()} placeholder={t('itemSearchPlaceholder')} empty={t('noMatches')} resultsLabel={t('catalogResults')} onQuery={(value) => { setItemSearch(value); setItemId(''); }} choose={(entry) => { setItemId(String(entry.id)); setItemSearch(catalogName(entry, language())); }} /></Field><div class="selection-summary"><Show when={selectedItem()}>{(entry) => <><Show when={entry().image}><img src={entry().image} alt=""/></Show><span>{catalogName(entry(), language())} <small>#{entry().id}</small></span></>}</Show><Show when={!selectedItem()}><span>{t('chooseItem')}</span></Show></div><Field label={t('quantity')}><input class="input-field" type="number" min="1" max="1000000" value={itemCount()} onInput={(e) => setItemCount(e.currentTarget.value)}/></Field><button class="primary-button mt-2 w-full" disabled={!connected() || busy() || !selectedItem()}><Plus size={15}/>{t('grantToAccount')}</button></form>
 
-            <form class="surface-card operation-card" onSubmit={grantGun}><OperationHeading icon={Users} title={t('grantCharacter')} subtitle={t('characterHint')} number="02" tone="violet"/><Field label={t('accountUid')}><input class="input-field" inputmode="numeric" placeholder="100001" value={gunUid()} onInput={(e) => setGunUid(e.currentTarget.value)}/></Field><Field label={t('searchCharacter')}><CatalogPicker language={language()} id="characters" entries={filteredCharacters()} selectedId={Number(gunId())} query={gunSearch()} placeholder={t('characterSearchPlaceholder')} empty={t('noMatches')} resultsLabel={t('catalogResults')} onQuery={(value) => { setGunSearch(value); setGunId(''); setChosenCostumes([]); }} choose={(entry) => { setGunId(String(entry.id)); setGunSearch(catalogName(entry, language())); setChosenCostumes([]); }} /></Field><div class="selection-summary"><Show when={selectedCharacter()}>{(entry) => <><img src={entry().image || undefined} alt=""/><span>{t('selectedCharacter')}: {catalogName(entry(), language())} <small>#{entry().id}</small></span></>}</Show><Show when={!selectedCharacter()}><span>{t('chooseCharacter')}</span></Show></div><div class="grid grid-cols-2 gap-3"><Field label={t('level')}><input class="input-field" type="number" min="1" max="60" value={gunLevel()} onInput={(e) => setGunLevel(e.currentTarget.value)}/></Field><Field label={t('segment')}><input class="input-field" type="number" min="0" max="6" value={gunSegment()} onInput={(e) => setGunSegment(e.currentTarget.value)}/></Field></div><Show when={selectedCharacter()}><SkinGallery title={t('skinsHeading')} selectedLabel={t('skinsSelected')} allLabel={t('selectAll')} noneLabel={t('clearSelection')} empty={t('noSkinsFor')} language={language()} entries={costumesOfSelected()} chosen={chosenCostumes()} toggle={(id) => toggleIn(chosenCostumes, setChosenCostumes, id)} setAll={(ids) => setChosenCostumes(ids)} nameMode="character"/></Show><button class="primary-button mt-2 w-full" disabled={!connected() || busy() || !selectedCharacter()}><Zap size={15}/>{chosenCostumes().length ? t('applyWithSkins') : t('applyCharacter')}</button></form>
+            <form class="surface-card operation-card" onSubmit={grantGun}><OperationHeading icon={Users} title={t('grantCharacter')} subtitle={t('characterHint')} number="02" tone="violet"/><Field label={t('accountUid')}><input class="input-field" inputmode="numeric" placeholder="100001" value={gunUid()} onInput={(e) => setGunUid(e.currentTarget.value)}/></Field><Field label={t('searchCharacter')}><CatalogPicker language={language()} id="characters" entries={filteredCharacters()} selectedId={Number(gunId())} query={gunSearch()} placeholder={t('characterSearchPlaceholder')} empty={t('noMatches')} resultsLabel={t('catalogResults')} onQuery={(value) => { setGunSearch(value); setGunId(''); setChosenCostumes([]); }} choose={(entry) => { setGunId(String(entry.id)); setGunSearch(catalogName(entry, language())); setChosenCostumes([]); }} /></Field><div class="selection-summary"><Show when={selectedCharacter()}>{(entry) => <><img src={entry().image || undefined} alt=""/><span>{t('selectedCharacter')}: {catalogName(entry(), language())} <small>#{entry().id}</small></span></>}</Show><Show when={!selectedCharacter()}><span>{t('chooseCharacter')}</span></Show></div><div class="grid grid-cols-2 gap-3"><Field label={t('level')}><input class="input-field" type="number" min="1" max="60" value={gunLevel()} onInput={(e) => setGunLevel(e.currentTarget.value)}/></Field><Field label={t('segment')}><input class="input-field" type="number" min="0" max="6" value={gunSegment()} onInput={(e) => setGunSegment(e.currentTarget.value)}/></Field></div><Show when={selectedCharacter()}><SkinGallery title={t('skinsHeading')} selectedLabel={t('skinsSelected')} allLabel={t('selectAll')} noneLabel={t('clearSelection')} empty={t('noSkinsFor')} language={language()} entries={costumesOfSelected()} chosen={chosenCostumes()} toggle={(id) => toggleIn(chosenCostumes, setChosenCostumes, id)} setAll={(ids) => setChosenCostumes(ids)}/></Show><button class="primary-button mt-2 w-full" disabled={!connected() || busy() || !selectedCharacter()}><Zap size={15}/>{chosenCostumes().length ? t('applyWithSkins') : t('applyCharacter')}</button></form>
 
-            <form class="surface-card operation-card" onSubmit={grantWeapon}><OperationHeading icon={Boxes} title={t('grantWeapon')} subtitle={t('weaponHint')} number="03" tone="amber"/><Field label={t('accountUid')}><input class="input-field" inputmode="numeric" placeholder="100001" value={weaponUid()} onInput={(e) => setWeaponUid(e.currentTarget.value)}/></Field><Field label={t('searchWeapon')}><CatalogPicker language={language()} nameMode="item-weapon" id="weapons" entries={filteredWeapons()} selectedId={Number(weaponId())} query={weaponSearch()} placeholder={t('weaponSearchPlaceholder')} empty={t('noMatches')} resultsLabel={t('catalogResults')} onQuery={(value) => { setWeaponSearch(value); setWeaponId(''); setChosenSkins([]); }} choose={(entry) => { setWeaponId(String(entry.id)); setWeaponSearch(itemWeaponName(entry, language())); setChosenSkins([]); }} /></Field><div class="selection-summary"><Show when={selectedWeapon()}>{(entry) => <><img src={entry().image || undefined} alt=""/><span>{t('selectedCharacter')}: {itemWeaponName(entry(), language())} <small>#{entry().id}</small></span></>}</Show><Show when={!selectedWeapon()}><span>{t('chooseWeapon')}</span></Show></div><Field label={t('copies')}><input class="input-field" type="number" min="1" max="50" value={weaponCount()} onInput={(e) => setWeaponCount(e.currentTarget.value)}/></Field><Show when={selectedWeapon()}><SkinGallery title={t('skinsHeading')} selectedLabel={t('skinsSelected')} allLabel={t('selectAll')} noneLabel={t('clearSelection')} empty={t('noSkinsFor')} language={language()} entries={skinsOfSelected()} chosen={chosenSkins()} toggle={(id) => toggleIn(chosenSkins, setChosenSkins, id)} setAll={(ids) => setChosenSkins(ids)} nameMode="item-weapon"/></Show><button class="primary-button mt-2 w-full" disabled={!connected() || busy() || !selectedWeapon()}><Plus size={15}/>{chosenSkins().length ? t('addWithSkins') : t('addWeapon')}</button></form>
+            <form class="surface-card operation-card" onSubmit={grantWeapon}><OperationHeading icon={Boxes} title={t('grantWeapon')} subtitle={t('weaponHint')} number="03" tone="amber"/><Field label={t('accountUid')}><input class="input-field" inputmode="numeric" placeholder="100001" value={weaponUid()} onInput={(e) => setWeaponUid(e.currentTarget.value)}/></Field><Field label={t('searchWeapon')}><CatalogPicker language={language()} nameMode="item-weapon" id="weapons" entries={filteredWeapons()} selectedId={Number(weaponId())} query={weaponSearch()} placeholder={t('weaponSearchPlaceholder')} empty={t('noMatches')} resultsLabel={t('catalogResults')} onQuery={(value) => { setWeaponSearch(value); setWeaponId(''); setChosenSkins([]); }} choose={(entry) => { setWeaponId(String(entry.id)); setWeaponSearch(catalogName(entry, language())); setChosenSkins([]); }} /></Field><div class="selection-summary"><Show when={selectedWeapon()}>{(entry) => <><img src={entry().image || undefined} alt=""/><span>{t('selectedCharacter')}: {catalogName(entry(), language())} <small>#{entry().id}</small></span></>}</Show><Show when={!selectedWeapon()}><span>{t('chooseWeapon')}</span></Show></div><Field label={t('copies')}><input class="input-field" type="number" min="1" max="50" value={weaponCount()} onInput={(e) => setWeaponCount(e.currentTarget.value)}/></Field><Show when={selectedWeapon()}><SkinGallery title={t('skinsHeading')} selectedLabel={t('skinsSelected')} allLabel={t('selectAll')} noneLabel={t('clearSelection')} empty={t('noSkinsFor')} language={language()} entries={skinsOfSelected()} chosen={chosenSkins()} toggle={(id) => toggleIn(chosenSkins, setChosenSkins, id)} setAll={(ids) => setChosenSkins(ids)}/></Show><button class="primary-button mt-2 w-full" disabled={!connected() || busy() || !selectedWeapon()}><Plus size={15}/>{chosenSkins().length ? t('addWithSkins') : t('addWeapon')}</button></form>
 
             <form class="surface-card operation-card" onSubmit={giveAll}><OperationHeading icon={Sparkles} title={t('giveAllTitle')} subtitle={t('giveAllHint')} number="★" tone="violet"/>
               <Field label={t('accountUid')}><input class="input-field" inputmode="numeric" placeholder="100001" value={giveUid()} onInput={(e) => setGiveUid(e.currentTarget.value)}/></Field>
@@ -1029,7 +1078,7 @@ export default function GMApp() {
               <Field label={t('slotsChooseCharacter')}>
                 <select class="input-field" value={selectedCharacterId()} onChange={(e) => { const id = Number(e.currentTarget.value || '0'); setSelectedCharacterId(id); setCoreLevel(String(slotsCharacters().find((c) => c.id === id)?.coreLevel ?? 1)); setSlotsData([]); }} disabled={slotsCharacters().length === 0}>
                   <option value="0">{slotsCharacters().length > 0 ? t('slotsSelectCharacter') : t('slotsNoCharacters')}</option>
-                  <For each={slotsCharacters()}>{(c) => { const ch = localCatalog().characters.find((x) => x.id === c.id); return <option key={c.id} value={c.id}>{ch ? catalogName(ch, language()) : 'Character'} #{c.id} (Lv.{c.level})</option>; }}</For>
+                  <For each={slotsCharacters()}>{(c) => { const ch = localCatalog().characters.find((x) => x.id === c.id); return <option value={c.id}>{ch ? catalogName(ch, language()) : t('character')} #{c.id} (Lv.{c.level})</option>; }}</For>
                 </select>
               </Field>
               <button type="button" class="primary-button mt-2 w-full" disabled={!connected() || busy() || slotsLoading() || selectedCharacterId() === 0} onClick={() => void loadCharacterSlots(Number(slotsUid()), selectedCharacterId())}><RefreshCw size={14}/> {t('slotsLoadChips')}</button>
@@ -1041,7 +1090,7 @@ export default function GMApp() {
                 </div>
                 <div class="grid grid-cols-2 gap-3">
                   <For each={displaySlots()}>{(s) => (
-                    <div class="slot-card" key={s.slot}>
+                    <div class="slot-card">
                       <div class="slot-header"><span class="slot-num">{t('slotsSlot', { n: s.slot })}</span><span class="slot-core">{s.coreId !== null ? `Core ${s.coreId}${s.type ? ` · ${CATEGORY_NAMES[s.type] ?? ''}` : ''}` : t('slotsEmpty')}</span></div>
                       <div class="slot-plugin">{s.pluginId !== null ? `Core ${s.coreId ?? s.stcId ?? s.pluginId}` : t('slotsEmpty')}{s.pluginId !== null && !s.editable ? ` · ${t('slotsNotEditable')}` : ''}</div>
                       <div class="slot-traits">
@@ -1316,6 +1365,16 @@ export default function GMApp() {
             />
           </div></Show><Show when={notice()}>{(n) => <div class={`result-banner mt-4 ${n().error ? 'error-banner' : ''}`}><Check size={15}/><span>{n().text}</span></div>}</Show></Show>
 
+          <Show when={tab() === 'localOps'}>
+            <Suspense fallback={<LoaderCircle class="animate-spin" size={20} aria-label={t('navLocalOps')} />}>
+              <LocalOperations onApplying={setApplying}
+                language={language()} t={t} catalog={localCatalog()}
+                connected={connected()} local={isLocalAddress(address())} busy={busy()}
+                initialUid={String((accountDetail()?.account as Account | undefined)?.uid ?? '')}
+                request={request} notify={notify} setLastAction={setLastAction}
+              />
+            </Suspense>
+          </Show>
           <Show when={tab() === 'events'}><div class="mb-5 flex items-end justify-between"><div><h2 class="section-title">{t('eventsTitle')}</h2><p class="section-subtitle">{t('eventsHint')}</p></div><button class="quiet-button" disabled={!connected() || busy()} onClick={() => void loadEvents()}><RefreshCw size={14}/> {t('eventsLoad')}</button></div><div class="mb-4 flex items-start gap-3 rounded-lg border border-amber-400/40 bg-amber-500/10 p-3 text-[12px] leading-relaxed text-amber-200"><CircleHelp size={16} class="mt-0.5 shrink-0"/><span><b>EXPERIMENTAL</b> · {t('eventsExperimental')}</span></div><section class="surface-card p-5"><div class="mb-4 flex items-center gap-3"><label class="search-field"><Search size={14}/><input placeholder={t('eventsSearch')} value={eventQuery()} onInput={(e) => setEventQuery(e.currentTarget.value)}/></label><label class="flex items-center gap-2 text-[12px] text-ice-300"><input type="checkbox" checked={eventOnlyOpen()} onChange={(e) => setEventOnlyOpen(e.currentTarget.checked)}/>{t('eventsOnlyOpen')}</label><label class="flex items-center gap-2 text-[12px] text-ice-300">{t('eventsDays')}<input class="input-field w-20" value={eventDays()} onInput={(e) => setEventDays(e.currentTarget.value)}/></label></div><Show when={shownEvents().length > 0} fallback={<div class="empty-log"><CalendarDays size={18}/><span>{events().length ? t('eventsNone') : t('eventsLoad')}</span></div>}><div class="max-h-[560px] overflow-y-auto"><For each={shownEvents()}>{(event) => <div class="flex items-center gap-3 border-t border-white/[0.06] py-3"><img class="size-14 shrink-0 rounded-md bg-white/[0.04] object-contain" src={`/catalog/events/${event.id}.webp`} alt="" loading="lazy" onError={(e) => { e.currentTarget.style.visibility = 'hidden'; }}/><div class="min-w-0 flex-1"><div class="text-[13px] font-semibold">{eventTitle(event)} <span class="text-ice-500">#{event.id}</span></div><Show when={eventTitle(event) !== event.name && event.name}><div class="text-[11px] text-ice-500">{event.name}</div></Show><div class="mt-1 text-[11px] text-ice-500">{t('eventsType')} {event.type} · {t('eventsOfficial')}: {day(event.officialOpen)} → {day(event.officialClose)}<Show when={event.open !== null}> · <span class="text-aqua-300">{t('eventsUntil')} {day(event.close ?? 0)}</span></Show></div></div><button class={event.open !== null ? 'quiet-button' : 'primary-button'} disabled={busy()} onClick={() => void toggleEvent(event)}>{event.open !== null ? t('eventsClose') : t('eventsOpen')}</button></div>}</For></div></Show></section></Show>
           <Show when={tab() === 'commands'}><div class="mb-5"><h2 class="section-title">{t('permittedCommands')}</h2><p class="section-subtitle">{t('commandHint')}</p></div><div class="grid grid-cols-[.8fr_1.2fr] gap-4"><section class="surface-card overflow-hidden"><div class="border-b border-white/[0.06] p-4"><h3 class="card-title">{t('commandRegistry')}</h3><p class="card-caption">{t('noShell')}</p></div><div class="max-h-[500px] overflow-auto"><Show when={commands().length} fallback={<div class="empty-state">{connected() ? t('noCommands') : t('connectLoad')}</div>}><For each={commands()}>{(cmd) => <button class="command-row" onClick={() => setCommandText(cmd.usage || cmd.name)}><span class="command-mark"><Command size={15}/></span><span class="min-w-0 flex-1 text-left"><b>{cmd.name}</b><small>{cmd.description}</small></span><ArrowRight size={14} class="text-ice-500"/></button>}</For></Show></div></section><section class="surface-card p-5"><div class="mb-4 flex items-center justify-between"><div><h3 class="card-title">{t('console')}</h3><p class="card-caption">{t('argsValidated')}</p></div><span class="tiny-chip"><TerminalSquare size={12}/> GM CONSOLE</span></div><form onSubmit={executeCommand}><div class="command-input-wrap"><span class="text-aqua-300">griffin</span><span class="text-ice-500">›</span><input value={commandText()} onInput={(e) => setCommandText(e.currentTarget.value)} placeholder={t('commandPlaceholder')}/></div><button class="primary-button mt-3" disabled={!connected() || busy()}><Command size={15}/>{t('execute')}</button></form><div class="mt-5"><div class="mb-2 text-[10px] font-bold uppercase tracking-widest text-ice-500">{t('output')}</div><pre class="command-output">{commandResult() || t('outputPlaceholder')}</pre></div></section></div></Show>
         </div>
@@ -1342,12 +1401,12 @@ function CatalogImage(props: { entry?: CatalogEntry; icon: typeof Gauge; class?:
 }
 
 function AccountInventory(props: {
-  t: (key: any) => string; language: Language; catalog: LocalCatalog; uid: number; disabled: boolean;
+  t: (key: TranslationKey) => string; language: Language; catalog: LocalCatalog; uid: number; disabled: boolean;
   guns: OwnedGun[]; weapons: OwnedWeapon[]; items: OwnedItem[]; costumes: number[];
   raiseBond: (gunId: number) => void; remove: (gunId: number) => void;
   setLevel: (gunId: number, level: number) => void; giveCostumes: (costumeIds: number[]) => Promise<boolean>;
 }) {
-  const t = (key: string) => props.t(key);
+  const t = (key: TranslationKey) => props.t(key);
   const [view, setView] = createSignal<'guns' | 'weapons' | 'items'>('guns');
   const [query, setQuery] = createSignal('');
   const [editing, setEditing] = createSignal<number>();
@@ -1361,7 +1420,7 @@ function AccountInventory(props: {
   createEffect(on(account, () => { setEditing(undefined); setChosen([]); setQuery(''); }, { defer: true }));
 
   const dollName = (id: number) => { const entry = dolls().get(id); return entry ? catalogName(entry, props.language) : `${t('character')} ${id}`; };
-  const goodName = (entry: CatalogEntry | undefined, id: number) => entry ? itemWeaponName(entry, props.language) : `${t('item')} ${id}`;
+  const goodName = (entry: CatalogEntry | undefined, id: number) => entry ? catalogName(entry, props.language) : `${t('item')} ${id}`;
   const matches = (entry: CatalogEntry | undefined, id: number) => {
     const text = query().trim().toLowerCase();
     return !text || (entry ? catalogSearchText(entry) : String(id)).toLowerCase().includes(text);
@@ -1431,7 +1490,7 @@ function AccountInventory(props: {
   </>;
 }
 
-function SkinGallery(props: { title: string; selectedLabel: string; allLabel: string; noneLabel: string; empty: string; language: Language; nameMode: 'character' | 'item-weapon'; entries: CatalogEntry[]; chosen: number[]; toggle: (id: number) => void; setAll: (ids: number[]) => void }) {
+function SkinGallery(props: { title: string; selectedLabel: string; allLabel: string; noneLabel: string; empty: string; language: Language; entries: CatalogEntry[]; chosen: number[]; toggle: (id: number) => void; setAll: (ids: number[]) => void }) {
   return <div class="skin-gallery">
     <div class="skin-gallery-head"><b>{props.title}</b><span>{props.chosen.length}/{props.entries.length} {props.selectedLabel}</span>
       <button type="button" class="text-button" onClick={() => props.setAll(props.entries.map((entry) => entry.id))}>{props.allLabel}</button>
@@ -1439,7 +1498,7 @@ function SkinGallery(props: { title: string; selectedLabel: string; allLabel: st
     <Show when={props.entries.length > 0} fallback={<div class="catalog-empty">{props.empty}</div>}>
       <div class="skin-grid"><For each={props.entries}>{(entry) => <button type="button" aria-pressed={props.chosen.includes(entry.id)} class={`skin-tile ${props.chosen.includes(entry.id) ? 'chosen' : ''}`} onClick={() => props.toggle(entry.id)}>
         <span class="skin-art"><Show when={entry.image}><img src={entry.image} alt="" loading="lazy"/></Show><i class="skin-check"><Check size={12}/></i></span>
-        <span class="skin-name">{props.nameMode === 'character' ? catalogName(entry, props.language) : itemWeaponName(entry, props.language)}</span><code>#{entry.id}</code></button>}</For></div>
+        <span class="skin-name">{catalogName(entry, props.language)}</span><code>#{entry.id}</code></button>}</For></div>
     </Show>
   </div>;
 }
@@ -1462,8 +1521,8 @@ function CatalogPicker(props: { total?: number; id: string; language: Language; 
       else if (event.key === 'ArrowUp') { event.preventDefault(); setActiveIndex((index) => Math.max(index - 1, 0)); }
       else if (event.key === 'Enter' && open()) { event.preventDefault(); chooseAt(activeIndex()); }
       else if (event.key === 'Escape') setOpen(false);
-    }}/><button type="button" class="catalog-toggle" aria-label="Open catalog" aria-expanded={open()} onMouseDown={(event) => event.preventDefault()} onClick={() => setOpen((value) => !value)}><span class={`catalog-chevron ${open() ? 'expanded' : ''}`}></span></button></div>
-    <Show when={open()}><div class="catalog-dropdown" id={`catalog-options-${props.id}`} role="listbox"><Show when={props.entries.length > 0} fallback={<div class="catalog-empty">{props.empty}</div>}><div class="catalog-result-count">{props.entries.length}{props.total && props.total > props.entries.length ? ` / ${props.total}` : ''} · {props.resultsLabel}</div><For each={props.entries}>{(entry, index) => <button type="button" role="option" aria-selected={props.selectedId === entry.id} class={`catalog-option ${props.selectedId === entry.id ? 'selected' : ''} ${activeIndex() === index() ? 'keyboard-active' : ''}`} onMouseEnter={() => setActiveIndex(index())} onMouseDown={(event) => event.preventDefault()} onClick={() => chooseAt(index())}><span class="catalog-option-image"><Show when={entry.image} fallback={<span>{entry.id.toString().slice(-3)}</span>}><img src={entry.image} alt="" loading="lazy" /></Show></span><span class="catalog-option-copy"><b>{pickerName(entry, props.language, props.nameMode)}</b><Show when={displayCatalogAlias(entry, props.language, props.nameMode)}>{(alias) => <small>{alias()}</small>}</Show></span><code>#{entry.id}</code></button>}</For></Show></div></Show>
+    }}/><button type="button" class="catalog-toggle" aria-label={props.placeholder} aria-expanded={open()} onMouseDown={(event) => event.preventDefault()} onClick={() => setOpen((value) => !value)}><span class={`catalog-chevron ${open() ? 'expanded' : ''}`}></span></button></div>
+    <Show when={open()}><div class="catalog-dropdown" id={`catalog-options-${props.id}`} role="listbox"><Show when={props.entries.length > 0} fallback={<div class="catalog-empty">{props.empty}</div>}><div class="catalog-result-count">{props.entries.length}{props.total && props.total > props.entries.length ? ` / ${props.total}` : ''} · {props.resultsLabel}</div><For each={props.entries}>{(entry, index) => <button type="button" role="option" aria-selected={props.selectedId === entry.id} class={`catalog-option ${props.selectedId === entry.id ? 'selected' : ''} ${activeIndex() === index() ? 'keyboard-active' : ''}`} onMouseEnter={() => setActiveIndex(index())} onMouseDown={(event) => event.preventDefault()} onClick={() => chooseAt(index())}><span class="catalog-option-image"><Show when={entry.image} fallback={<span>{entry.id.toString().slice(-3)}</span>}><img src={entry.image} alt="" loading="lazy" /></Show></span><span class="catalog-option-copy"><b>{catalogName(entry, props.language)}</b><Show when={displayCatalogAlias(entry, props.language, props.nameMode)}>{(alias) => <small>{alias()}</small>}</Show></span><code>#{entry.id}</code></button>}</For></Show></div></Show>
   </div>;
 }
 
@@ -1471,24 +1530,12 @@ function normalizeCatalogQuery(value: string) {
   return value.trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase();
 }
 
-function catalogName(entry: CatalogEntry, locale: Language) {
-  return entry.names?.[locale as 'en' | 'es'] || (locale === 'es' || locale === 'ja' ? entry.names?.en : undefined) || entry.name;
-}
-
 function catalogSearchText(entry: CatalogEntry) {
-  return `${entry.name} ${entry.displayName ?? ''} ${Object.values(entry.names ?? {}).join(' ')} ${entry.aliases?.join(' ')} ${entry.id}`;
-}
-
-function itemWeaponName(entry: CatalogEntry, locale: Language) {
-  return locale === 'zh' ? entry.displayName || entry.name : entry.names?.en || entry.displayName || entry.name;
-}
-
-function pickerName(entry: CatalogEntry, locale: Language, mode?: 'item-weapon') {
-  return mode === 'item-weapon' ? itemWeaponName(entry, locale) : catalogName(entry, locale);
+  return `${entry.name} ${entry.displayName ?? ''} ${Object.values(entry.names ?? {}).join(' ')} ${entry.aliases?.join(' ') ?? ''} ${entry.id}`;
 }
 
 function displayCatalogAlias(entry: CatalogEntry, locale: Language, mode?: 'item-weapon') {
   if (mode === 'item-weapon') return undefined;
-  const currentName = pickerName(entry, locale, mode);
-  return entry.aliases?.find((alias) => alias !== currentName && !(mode === 'item-weapon' && locale !== 'zh' && alias === entry.names?.es) && /^[\p{L}\p{N} -]+$/u.test(alias) && !alias.includes('_') && !/^\d+$/.test(alias));
+  const currentName = catalogName(entry, locale);
+  return entry.aliases?.find((alias) => alias !== currentName && /^[\p{L}\p{N} -]+$/u.test(alias) && !alias.includes('_') && !/^\d+$/.test(alias));
 }
