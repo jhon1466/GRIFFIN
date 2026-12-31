@@ -47,7 +47,7 @@ namespace Griffin.GameServer.Handlers
         }
     }
 
-    public sealed class LobbyHandler(ILobbyGardenService garden, ILobbyProgressService lobbyProgress, IAccountStateService accountState, IAccountService accountService, IRewardService rewardService, ITableService tableService, ILobbyCookingService cooking, IDailyQuestProgressService questProgress, IItemUseService itemUse, ILobbyHeatService heat, ILobbyMiniGameService miniGames, ILobbyPartyService parties, IInventoryService inventoryService) : LobbyHandlerBase
+    public sealed class LobbyHandler(ILobbyGardenService garden, ILobbyProgressService lobbyProgress, IAccountStateService accountState, IAccountService accountService, IRewardService rewardService, ITableService tableService, ILobbyCookingService cooking, IDailyQuestProgressService questProgress, IItemUseService itemUse, ILobbyHeatService heat, ILobbyMiniGameService miniGames, ILobbyPartyService parties, IInventoryService inventoryService, ILobbyChallengeService challenges) : LobbyHandlerBase
     {
         public override void HandleLobbyGetEventInfo(CS_LobbyGetEventInfo request, Connection connection)
         {
@@ -1317,12 +1317,18 @@ namespace Griffin.GameServer.Handlers
 
         public override void HandleLobbyWatchAvgDuo(CS_LobbyWatchAvgDuo request, Connection connection)
         {
-            SC_LobbyWatchAvgDuo response = new SC_LobbyWatchAvgDuo
+            if (connection.Account is not { } account)
+                return;
+
+            List<IMessage> updates = [];
+            if (!challenges.TryWatchDuo(account.Uid, request.JLPAEKALOKI, request.Id, updates))
             {
-                JLPAEKALOKI = request.JLPAEKALOKI,
-            };
-            response.Id.AddRange(request.Id);
-            connection.Send(response);
+                connection.Refuse(MsgId.MsgCsLobbyWatchAvgDuo, HNINDAOJCKP.ClientInputInvalid);
+                return;
+            }
+
+            updates.Add(new SC_LobbyWatchAvgDuo { JLPAEKALOKI = request.JLPAEKALOKI, Id = { request.Id } });
+            connection.SendAutoEncrypted(updates.ToArray());
         }
 
         // ---- garden (see ILobbyGardenService: rules from the help text of the game, field meanings are assumptions)

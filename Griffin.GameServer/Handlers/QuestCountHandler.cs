@@ -13,6 +13,7 @@ namespace Griffin.GameServer.Handlers
         IBattlepassService battlepass,
         IEventTaskService eventTasks,
         ILobbyGardenService garden,
+        ILobbyChallengeService challenges,
         ILobbyCookingService cooking,
         TreasureHandler treasure, Services.Darkov.IDarkovSeasonService? darkovSeason = null, IControlRoomExamineService? gunExamine = null) : QuestCountHandlerBase
     {
@@ -39,7 +40,7 @@ namespace Griffin.GameServer.Handlers
                 quest.Counters.Add(treasure.Missions(connection.Account.Uid).Counters);
                 // the unlock conditions of chapters and activity stories (see IAchievementService)
                 quest.Counters.Add(achievements.Counters(connection.Account.Uid));
-                quest.Counters.Add(cooking.CafeChallenges(connection.Account.Uid));
+                quest.Counters.Add(challenges.Counters(connection.Account.Uid));
                 quest.Counters.Add(week.QuestCounters(connection.Account.Uid));
                 quest.Counters.Add(miniGames.Counters(connection.Account.Uid));
                 quest.Counters.AddRange(battlepass.Counters(connection.Account.Uid));
