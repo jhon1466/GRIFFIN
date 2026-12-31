@@ -2607,7 +2607,8 @@ namespace Griffin.GameServer.Services.Darkov
         /// <summary>
         /// Rolls 9 unlocked <c>EsGoodsData (f11 == 2)</c> offers for the in-raid Black Market (暗商) matching official Capture #13 L27460
         /// (<c>GlobalDarkovData.f187 == 9</c>): 1 ammo (<c>f12=1</c>), 1 throwable (<c>f12=2</c>), 1 equip (<c>f12=3</c>), 1 weapon mod (<c>f12=5</c>),
-        /// 2 standard materials (<c>f12=7</c>), and 3 discounted deals (<c>f6</c> present), each stocked to <c>EsGoodsData.f8</c>.
+        /// 2 standard misc/key slots (<c>f12=7</c>; on Stage 1001 always both unlocked map keys <c>2088 加油站钥匙</c> and <c>2089 宿舍2楼钥匙</c>
+        /// so Quest 2-6 <c>废弃加油站</c> is never gated by RNG), and 3 discounted deals (<c>f6</c> present), each stocked to <c>EsGoodsData.f8</c>.
         /// </summary>
         private List<(uint GoodId, uint Remaining)> RollBlackstoreStock()
         {
@@ -2621,6 +2622,16 @@ namespace Griffin.GameServer.Services.Darkov
             var usedIds = new HashSet<uint>();
 
             static bool HasDiscount(PbMsg r) => r.Msg(6) is { } d && d.U(1) != 0 && d.U(2) > 0;
+            static bool IsKeyGood(PbMsg r) => r.Msg(2) is { } item && item.U(1) / 1000 == 302255;
+
+            void AddExact(PbMsg row)
+            {
+                uint gid = (uint)row.U(1);
+                if (!usedIds.Add(gid))
+                    return;
+                uint stock = (uint)Math.Max(1, row.U(8));
+                picked.Add((gid, stock));
+            }
 
             void PickFrom(List<PbMsg> candidates, int count)
             {
@@ -2637,10 +2648,7 @@ namespace Griffin.GameServer.Services.Darkov
                     }
                     PbMsg chosen = avail[pickIdx];
                     avail.RemoveAt(pickIdx);
-                    uint gid = (uint)chosen.U(1);
-                    uint stock = (uint)Math.Max(1, chosen.U(8));
-                    usedIds.Add(gid);
-                    picked.Add((gid, stock));
+                    AddExact(chosen);
                 }
             }
 
@@ -2648,7 +2656,25 @@ namespace Griffin.GameServer.Services.Darkov
             PickFrom(pool.Where(r => r.U(12) == 2 && !HasDiscount(r)).ToList(), 1);
             PickFrom(pool.Where(r => r.U(12) == 3 && !HasDiscount(r)).ToList(), 1);
             PickFrom(pool.Where(r => r.U(12) == 5 && !HasDiscount(r)).ToList(), 1);
-            PickFrom(pool.Where(r => r.U(12) == 7 && !HasDiscount(r)).ToList(), 2);
+
+            // Stage 1001 Black Market (official Capture #13 L27460): always stock both Stage 1001 keys (2088 加油站钥匙, 2089 宿舍2楼钥匙)
+            // in the two non-discounted f12=7 slots instead of randomly drawing 2 out of 6..12 f12=7 rows.
+            int cat7Remaining = 2;
+            if (Stage == 1001)
+            {
+                foreach (PbMsg keyRow in pool.Where(r => r.U(12) == 7 && !HasDiscount(r) && IsKeyGood(r)).OrderBy(r => r.U(1)))
+                {
+                    AddExact(keyRow);
+                    if (cat7Remaining > 0)
+                        cat7Remaining--;
+                }
+            }
+            if (cat7Remaining > 0)
+            {
+                var nonKeyCat7 = pool.Where(r => r.U(12) == 7 && !HasDiscount(r) && !IsKeyGood(r)).ToList();
+                PickFrom(nonKeyCat7.Count > 0 ? nonKeyCat7 : pool.Where(r => r.U(12) == 7 && !HasDiscount(r)).ToList(), cat7Remaining);
+            }
+
             PickFrom(pool.Where(HasDiscount).ToList(), 3);
             if (picked.Count < 9)
                 PickFrom(pool, 9 - picked.Count);
