@@ -38,8 +38,8 @@ export const skinText = {
     theme: 'Serie',
     quality: 'Calidad',
     missing: 'Sin imagen',
-    search: 'Aspecto, ID, arma o doll',
-    info: 'Detalles',
+    search: 'Aspecto, ID, arma o personaje',
+    info: 'Detalles del aspecto',
     weapon: 'Arma',
   },
   ko: {
@@ -114,7 +114,7 @@ type Skin = Local & { entry: CatalogEntry; doll: (id: number) => string };
 const skinPrefixes = [
   '涂装·', '危区涂装·',
   'Skin - ', 'Darkov Skin - ',
-  'Aspecto - ', 'Aspecto de Darkov - ',
+  'Aspecto - ', 'Aspecto: ', 'Aspecto de Darkov - ',
   'スキン・', '危険区域スキン・',
   '스킨 · 탐사 · ', '스킨 · ',
 ];

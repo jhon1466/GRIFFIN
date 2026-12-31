@@ -15,9 +15,9 @@ const copy = {
     empty: 'No matching items', search: 'Name, ID or slot', raid: 'In raid · Saved inventory only', key: 'Hide / show', noKey: 'Restore from main window', repair: 'Repair', apply: 'Save count',
   },
   es: {
-    title: 'Inventario', saved: 'Guardado', changed: 'El inventario cambió o no se guardó. Actualiza.', busy: 'Ventana principal ocupada', error: 'Error al actualizar. Datos posiblemente antiguos.',
-    close: 'Cerrar', fold: 'Contraer / expandir', edit: 'Editar', pass: 'Pasar clics. Pulsa el atajo dos veces para restaurar.', refresh: 'Actualizar', auto: 'Automático', opacity: 'Opacidad del fondo',
-    empty: 'Sin resultados', search: 'Nombre, ID o espacio', raid: 'En combate · Solo datos guardados', key: 'Ver / ocultar', noKey: 'Restaurar desde la ventana principal', repair: 'Reparar', apply: 'Guardar cantidad',
+    title: 'Inventario', saved: 'Guardado', changed: 'El inventario cambió o no se pudo guardar. Actualiza e inténtalo de nuevo.', busy: 'Ventana principal ocupada', error: 'Error al actualizar. Los datos pueden estar desactualizados.',
+    close: 'Cerrar', fold: 'Contraer / expandir', edit: 'Editar', pass: 'Permitir clics a través de la ventana. Pulsa el atajo dos veces para recuperar el control.', refresh: 'Actualizar', auto: 'Actualizar', opacity: 'Opacidad del fondo',
+    empty: 'Sin resultados', search: 'Nombre, ID o n.º de espacio', raid: 'En combate · Solo datos guardados', key: 'Ver / ocultar', noKey: 'Restaurar desde la ventana principal', repair: 'Reparar', apply: 'Guardar cantidad',
   },
   ko: {
     title: '보관함',

@@ -21,7 +21,7 @@ const categories = [
 const labels = {
   zh: { all: '查看全部', category: '分类', any: '全部', reset: '重置筛选', preview: '离线预览', previewHint: '连接后以服务器目录为准', empty: '没有匹配的道具' },
   en: { all: 'View all', category: 'Category', any: 'All', reset: 'Reset filters', preview: 'Offline preview', previewHint: 'Connect for the server catalog', empty: 'No matching items' },
-  es: { all: 'Ver todo', category: 'Categoría', any: 'Todas', reset: 'Restablecer filtros', preview: 'Vista local', previewHint: 'Conéctate para ver el catálogo del servidor', empty: 'Sin resultados' },
+  es: { all: 'Ver todo', category: 'Categoría', any: 'Todas', reset: 'Restablecer filtros', preview: 'Vista sin conexión', previewHint: 'Conéctate para ver el catálogo del servidor', empty: 'Sin resultados' },
   ko: {
     all: '모두 보기',
     category: '분류',
@@ -38,7 +38,7 @@ type Category = typeof categories[number][1];
 const shortNames: Record<Language, Partial<Record<Category, string>>> = {
   zh: { catWeapons: '武器', catArmor: '防具', catMed: '医疗防护', catGrenade: '投掷物', catMat: '物资', catCurrency: '货币', catKey: '钥匙', catExpansion: '扩容', catSpecial: '其他' },
   en: { catWeapons: 'Weapons', catArmor: 'Armor', catMod: 'Attachments', catMed: 'Medical', catPlate: 'Plates', catMat: 'Materials', catCurrency: 'Currency', catUnits: 'Units', catExpansion: 'Storage', catSpecial: 'Other' },
-  es: { catWeapons: 'Armas', catArmor: 'Armadura', catMod: 'Accesorios', catMed: 'Salud', catPlate: 'Placas', catMat: 'Materiales', catCurrency: 'Monedas', catUnits: 'Unidades', catSpecial: 'Otros' },
+  es: { catWeapons: 'Armas', catArmor: 'Armaduras', catMod: 'Accesorios', catMed: 'Medicina', catPlate: 'Placas', catMat: 'Materiales', catCurrency: 'Monedas', catUnits: 'Unidades', catSpecial: 'Otros' },
   ko: {
     catWeapons: '무기',
     catArmor: '방어구',

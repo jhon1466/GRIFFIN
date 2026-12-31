@@ -846,13 +846,14 @@
       "name": "OTs-14",
       "names": {
         "en": "OTs-14",
-        "es": "OPs-14",
+        "es": "OTs-14",
         "ko": "OTs-14",
         "ja": "OTs-14"
       },
       "aliases": [
         "OTs14SSR",
-        "OTs14"
+        "OTs14",
+        "OPs-14"
       ],
       "image": "/catalog/characters/1074.webp"
     },
@@ -3520,7 +3521,7 @@
       "name": "旧式铁鬣",
       "names": {
         "en": "Retired Iron Mane",
-        "es": "Melena de hierro retirada",
+        "es": "Melena de Hierro retirada",
         "ko": "구형 강철 갈기",
         "ja": "旧式鉄のたてがみ"
       },
@@ -5332,7 +5333,7 @@
       "name": "新装许可",
       "names": {
         "en": "New Load Permission",
-        "es": "Nueva autorización de carga",
+        "es": "Permiso de adquisición de atuendos",
         "ko": "의상 허가증",
         "ja": "衣装調達許可証"
       },
@@ -5813,7 +5814,7 @@
       "name": "战勋记录",
       "names": {
         "en": "The record of the Warlord.",
-        "es": "El registro del señor Warlord.",
+        "es": "Registro de méritos de combate",
         "ja": "戦功記録",
         "ko": "전훈 기록"
       },
@@ -6708,12 +6709,13 @@
       "name": "OTs-14",
       "names": {
         "en": "OTs-14",
-        "es": "OPs-14",
+        "es": "OTs-14",
         "ko": "OTs-14",
         "ja": "OTs-14"
       },
       "aliases": [
-        "Item_Icon_Gun_OTs14SSR"
+        "Item_Icon_Gun_OTs14SSR",
+        "OPs-14"
       ],
       "image": "/catalog/items/1074.webp"
     },
@@ -9531,7 +9533,7 @@
       "name": "大型物资箱",
       "names": {
         "en": "Large material case",
-        "es": "Caso de material grande",
+        "es": "Caja grande de suministros",
         "ko": "대형 물자 상자",
         "ja": "大型物資箱"
       },
@@ -9853,7 +9855,7 @@
       "name": "狮鹫棋",
       "names": {
         "en": "Lion Worm",
-        "es": "Lomo de León",
+        "es": "Pieza de ajedrez de grifo",
         "ko": "그리폰 체스",
         "ja": "グリフィンチェス"
       },
@@ -9867,7 +9869,7 @@
       "name": "皮鞋蝴蝶结",
       "names": {
         "en": "Butterbuttons of shoes.",
-        "es": "Butterbuttons of shoes.",
+        "es": "Lazo para zapatos de cuero",
         "ko": "구두 리본",
         "ja": "革靴のリボン"
       },
@@ -10977,7 +10979,7 @@
       "name": "暗区普通通行证",
       "names": {
         "en": "Darkov Pass",
-        "es": "Pase Darkov",
+        "es": "Pase estándar de Darkov",
         "ja": "危険区域パス",
         "ko": "탐사 패스"
       },
@@ -10990,7 +10992,7 @@
       "name": "暗区高级通行证",
       "names": {
         "en": "Premium Darkov Pass",
-        "es": "Pase prémium Darkov",
+        "es": "Pase prémium de Darkov",
         "ja": "危険区域上級パス",
         "ko": "고급 탐사 패스"
       },
@@ -11003,7 +11005,7 @@
       "name": "BP等级",
       "names": {
         "en": "BP Level",
-        "es": "Nivel del pase",
+        "es": "Rango de PB",
         "ja": "BPレベル",
         "ko": "패스 레벨"
       },
@@ -11016,7 +11018,7 @@
       "name": "满级后战令经验",
       "names": {
         "en": "Post-cap Pass EXP",
-        "es": "EXP extra del pase",
+        "es": "EXP de pase de batalla después del nivel máximo",
         "ja": "上限後のパス経験値",
         "ko": "최대 레벨 이후 패스 경험치"
       },
@@ -11029,7 +11031,7 @@
       "name": "见闻",
       "names": {
         "en": "Field Knowledge",
-        "es": "Conocimiento de campo",
+        "es": "Conocimiento",
         "ja": "見聞",
         "ko": "견문"
       },
@@ -13263,7 +13265,7 @@
       "name": "旧式铁鬣",
       "names": {
         "en": "Retired Iron Mane",
-        "es": "Melena de hierro retirada",
+        "es": "Melena de Hierro retirada",
         "ko": "구형 강철 갈기",
         "ja": "旧式鉄のたてがみ"
       },
@@ -18356,7 +18358,7 @@
       "name": "绘像·花影重",
       "names": {
         "en": "Portrait - Embroidered Bamboo, Blooming Shadows",
-        "es": "Avatar - Bambú bordado, sombras en flor",
+        "es": "Avatar - Sombras en flor",
         "ja": "アイコン・幾重の花影",
         "ko": "초상화 · 겹꽃 그림자"
       },
@@ -18775,7 +18777,7 @@
       "name": "绘像·奇妙山药饼",
       "names": {
         "en": "Portrait - Magical Yam Cakes",
-        "es": "Avatar - Pastelitos de ñame mágicos",
+        "es": "Avatar - Delicioso pastel de ñame",
         "ja": "アイコン・不思議な山芋餅",
         "ko": "초상화 · 신비한 참마전"
       },
@@ -20101,7 +20103,7 @@
       "name": "绘像·循忆而归",
       "names": {
         "en": "I'm sorry.",
-        "es": "Lo siento.",
+        "es": "Avatar - Regreso entre recuerdos",
         "ja": "アイコン・記憶を辿って",
         "ko": "아이콘·기억을 따라"
       },
@@ -20156,7 +20158,7 @@
       "name": "绘像·暖心陪护",
       "names": {
         "en": "Pictures. Warmly with them.",
-        "es": "Fotos, con ellas.",
+        "es": "Avatar - Cuidados reconfortantes",
         "ja": "アイコン・心温まる付き添い",
         "ko": "아이콘·따뜻한 동행"
       },
@@ -20170,7 +20172,7 @@
       "name": "绘像·喧哗焦点",
       "names": {
         "en": "Pictures. The chorus.",
-        "es": "Fotos, el coro.",
+        "es": "Avatar - Centro del alboroto",
         "ja": "アイコン・喧騒の中心",
         "ko": "아이콘·소란의 중심"
       },
@@ -20198,7 +20200,7 @@
       "name": "绘像·“玛利亚”之梦",
       "names": {
         "en": "The painting of Maria's dream.",
-        "es": "La pintura del sueño de María.",
+        "es": "Avatar - El sueño de «María»",
         "ja": "アイコン・マリアの夢",
         "ko": "아이콘·마리아의 꿈"
       },
@@ -20212,7 +20214,7 @@
       "name": "绘像·王牌小丑",
       "names": {
         "en": "- I'm a good-looking clown.",
-        "es": "- Soy un payaso guapo.",
+        "es": "Avatar - El as de los bufones",
         "ja": "アイコン・切り札の道化師",
         "ko": "아이콘·에이스 조커"
       },
@@ -20226,7 +20228,7 @@
       "name": "绘像·酒会观测者",
       "names": {
         "en": "The portrait bar observer.",
-        "es": "El observador de la barra de retratos.",
+        "es": "Avatar - Observadora de la recepción",
         "ja": "アイコン・パーティーの観測者",
         "ko": "초상화 · 연회 관찰자"
       },
@@ -20240,7 +20242,7 @@
       "name": "绘像·迷盹睡鼠",
       "names": {
         "en": "I'm a painting.",
-        "es": "Soy un cuadro.",
+        "es": "Avatar - Lirón adormilado",
         "ja": "アイコン・まどろむヤマネ",
         "ko": "초상화 · 졸고 있는 겨울잠쥐"
       },
@@ -20254,7 +20256,7 @@
       "name": "绘像·宝藏主播",
       "names": {
         "en": "The anchor of the painting treasure.",
-        "es": "El ancla del tesoro de la pintura.",
+        "es": "Avatar - La estrella del streaming",
         "ja": "アイコン・掘り出し物の配信者",
         "ko": "아이콘·숨은 보석 스트리머"
       },
@@ -20268,7 +20270,7 @@
       "name": "绘像·破晓连线",
       "names": {
         "en": "- I'm not gonna tell you.",
-        "es": "- No te lo diré.",
+        "es": "Avatar - Conexión al alba",
         "ja": "アイコン・夜明けの通信",
         "ko": "아이콘·새벽의 연결"
       },
@@ -20548,7 +20550,7 @@
       "name": "绘像·断奏华彩",
       "names": {
         "en": "The painting. The hype.",
-        "es": "La pintura, la hipócrita.",
+        "es": "Avatar - Cadencia en staccato",
         "ja": "アイコン・スタッカートの彩り",
         "ko": "초상화 · 끊어진 카덴차"
       },
@@ -20576,7 +20578,7 @@
       "name": "绘像·奔涌霓虹",
       "names": {
         "en": "The painting of Neon.",
-        "es": "La pintura de Neon.",
+        "es": "Avatar - Neón desbordante",
         "ja": "アイコン・疾走するネオン",
         "ko": "초상화 · 넘치는 네온"
       },
@@ -20774,7 +20776,7 @@
       "name": "绘像·与您圆舞",
       "names": {
         "en": "Pictures. Dance with you.",
-        "es": "Fotos, baila contigo.",
+        "es": "Avatar - Un vals contigo",
         "ja": "アイコン・あなたとワルツを",
         "ko": "아이콘·당신과 왈츠를"
       },
@@ -20788,7 +20790,7 @@
       "name": "绘像·稚拙涂鸦",
       "names": {
         "en": "Painting. Naughty graffiti.",
-        "es": "Pintura, graffiti travieso.",
+        "es": "Avatar - Garabatos infantiles",
         "ja": "アイコン・無邪気な落書き",
         "ko": "아이콘·서투른 낙서"
       },
@@ -20802,7 +20804,7 @@
       "name": "绘像·嬉笑巡游",
       "names": {
         "en": "- Yeah. - Yeah.",
-        "es": "- Sí.",
+        "es": "Avatar - Desfile de risas",
         "ja": "アイコン・笑顔のパレード",
         "ko": "아이콘·웃음의 행진"
       },
@@ -21907,7 +21909,7 @@
       "name": "徽记·焦火巡礼",
       "names": {
         "en": "The badge. The fire cruise.",
-        "es": "La placa, el crucero de fuego.",
+        "es": "Insignia - Peregrinación entre llamas",
         "ja": "徽章・焦炎巡礼",
         "ko": "엠블럼·불길 순례"
       },
@@ -21921,7 +21923,7 @@
       "name": "徽记·铁幕强袭",
       "names": {
         "en": "The badge Iron Curtain is attacking.",
-        "es": "La placa de la cortina de hierro está atacando.",
+        "es": "Insignia - Asalto al Telón de Acero",
         "ja": "徽章・鉄のカーテン強襲",
         "ko": "엠블럼·철의 장막 강습"
       },
@@ -24300,7 +24302,7 @@
       "name": "焦火巡礼",
       "names": {
         "en": "Fire cruise.",
-        "es": "Crucero de fuego.",
+        "es": "Peregrinación entre llamas",
         "ja": "焦炎巡礼",
         "ko": "불길 순례"
       },
@@ -24314,7 +24316,7 @@
       "name": "铁幕强袭",
       "names": {
         "en": "Iron Curtain's attacking.",
-        "es": "Iron Curtain está atacando.",
+        "es": "Asalto al Telón de Acero",
         "ja": "鉄のカーテン強襲",
         "ko": "철의 장막 강습"
       },
@@ -25237,7 +25239,7 @@
       "name": "不渝之刻",
       "names": {
         "en": "I will not rest until I am done.",
-        "es": "No descansaré hasta que termine.",
+        "es": "Instante eterno",
         "ja": "変わらぬ時",
         "ko": "변치 않는 순간"
       },
@@ -25251,7 +25253,7 @@
       "name": "愚者不渝",
       "names": {
         "en": "The fool never dies.",
-        "es": "El tonto nunca muere.",
+        "es": "La lealtad del loco",
         "ja": "変わらぬ愚者",
         "ko": "변치 않는 바보"
       },
@@ -25265,7 +25267,7 @@
       "name": "头号粉丝",
       "names": {
         "en": "Number one fan.",
-        "es": "Un ventilador número uno.",
+        "es": "Fan número uno",
         "ja": "一番のファン",
         "ko": "열혈 팬"
       },
@@ -27869,7 +27871,7 @@
       "name": "绘像框·焦火巡礼",
       "names": {
         "en": "The painting frame. Fire cruise.",
-        "es": "El marco de pintura.",
+        "es": "Marco de avatar - Peregrinación entre llamas",
         "ja": "アイコンフレーム・焦炎巡礼",
         "ko": "액자·불길 순례"
       },
@@ -27883,7 +27885,7 @@
       "name": "绘像框·铁幕强袭",
       "names": {
         "en": "The painting frame Iron Curtain is attacking.",
-        "es": "El marco de pintura Iron Curtain está atacando.",
+        "es": "Marco de avatar - Asalto al Telón de Acero",
         "ja": "アイコンフレーム・鉄のカーテン強襲",
         "ko": "액자·철의 장막 강습"
       },
@@ -28177,7 +28179,7 @@
       "name": "绘像框·与您圆舞",
       "names": {
         "en": "Picture frame ♪ ♪ Dance with you ♪",
-        "es": "Marco de la imagen * Baila contigo*",
+        "es": "Marco de avatar - Un vals contigo",
         "ja": "アイコンフレーム・あなたとワルツを",
         "ko": "액자·당신과 왈츠를"
       },
@@ -28191,7 +28193,7 @@
       "name": "绘像框·稚拙涂鸦",
       "names": {
         "en": "Paint frame, puss.",
-        "es": "Marco de pintura, pus.",
+        "es": "Marco de avatar - Garabatos infantiles",
         "ja": "アイコンフレーム・無邪気な落書き",
         "ko": "액자·서투른 낙서"
       },
@@ -28205,7 +28207,7 @@
       "name": "绘像框·嬉笑巡游",
       "names": {
         "en": "Picture frame. Fun-Scrutinizing.",
-        "es": "Marco de fotos.",
+        "es": "Marco de avatar - Desfile de risas",
         "ja": "アイコンフレーム・笑顔のパレード",
         "ko": "액자·웃음의 행진"
       },
@@ -28359,7 +28361,7 @@
       "name": "绘像框·不忘之契",
       "names": {
         "en": "The frame of the painting.",
-        "es": "El marco de la pintura.",
+        "es": "Marco de avatar - Pacto inolvidable",
         "ja": "アイコンフレーム・忘れぬ契り",
         "ko": "액자·잊지 못할 약속"
       },
@@ -28387,7 +28389,7 @@
       "name": "绘像框·造风者",
       "names": {
         "en": "The painting frame, the windmaker.",
-        "es": "El marco de pintura, el parabrisas.",
+        "es": "Marco de avatar - Artífice del viento",
         "ja": "アイコンフレーム・風を生む者",
         "ko": "액자·바람을 만드는 자"
       },
@@ -28401,7 +28403,7 @@
       "name": "绘像框·愚者的狂想",
       "names": {
         "en": "The painting frame, the mind of the fool.",
-        "es": "El marco de la pintura, la mente del tonto.",
+        "es": "Marco de avatar - Rapsodia del loco",
         "ja": "アイコンフレーム・愚者の狂想",
         "ko": "액자·바보의 광시곡"
       },
@@ -28415,7 +28417,7 @@
       "name": "绘像框·发射时刻",
       "names": {
         "en": "Image frame when it's launched.",
-        "es": "Marco de imagen cuando se lanza.",
+        "es": "Marco de avatar - Hora del lanzamiento",
         "ja": "アイコンフレーム・発射の時",
         "ko": "액자·발사 순간"
       },
@@ -28611,7 +28613,7 @@
       "name": "绘像框·良月金粟",
       "names": {
         "en": "The painting frame. The moon and the gold.",
-        "es": "El marco de pintura, la luna y el oro.",
+        "es": "Marco de avatar - Luna y osmanto dorado",
         "ja": "アイコンフレーム・名月の金木犀",
         "ko": "액자·가을의 금목서"
       },
@@ -28625,7 +28627,7 @@
       "name": "绘像框·草莓蛋糕",
       "names": {
         "en": "Paint frame. Strawberry cake.",
-        "es": "Marco de pintura. Pastel de fresa.",
+        "es": "Marco de avatar - Pastel de fresa",
         "ja": "アイコンフレーム・苺ケーキ",
         "ko": "액자·딸기 케이크"
       },
@@ -28639,7 +28641,7 @@
       "name": "绘像框·松风煮茗",
       "names": {
         "en": "The painting frame, the twirl.",
-        "es": "El marco de pintura, el twirl.",
+        "es": "Marco de avatar - Té entre los pinos",
         "ja": "アイコンフレーム・松風と煎茶",
         "ko": "액자·솔바람과 차"
       },
@@ -29311,7 +29313,7 @@
       "name": "以身渗透",
       "names": {
         "en": "Infiltration.",
-        "es": "Infiltración.",
+        "es": "Infiltración en persona",
         "ja": "単身潜入",
         "ko": "직접 잠입"
       },
@@ -29325,7 +29327,7 @@
       "name": "孤注之途",
       "names": {
         "en": "♪ The way to the lonely ♪",
-        "es": "# El camino hacia los solitarios #",
+        "es": "Una apuesta a todo o nada",
         "ja": "賭けに出る道",
         "ko": "승부수"
       },
@@ -29339,7 +29341,7 @@
       "name": "户外直播",
       "names": {
         "en": "Live outdoors.",
-        "es": "Vive al aire libre.",
+        "es": "Transmisión en directo al aire libre",
         "ja": "屋外配信",
         "ko": "야외 방송"
       },
@@ -30073,7 +30075,7 @@
       "name": "衣装·花影重",
       "names": {
         "en": "Outfit - Embroidered Bamboo, Blooming Shadows",
-        "es": "Atuendo - Bambú bordado, sombras en flor",
+        "es": "Atuendo - Sombras en flor",
         "ja": "衣装・幾重の花影",
         "ko": "의상 · 겹꽃 그림자"
       },
@@ -30297,7 +30299,7 @@
       "name": "衣装·奇妙山药饼",
       "names": {
         "en": "Outfit - Magical Yam Cakes",
-        "es": "Atuendo - Pastelitos de ñame mágicos",
+        "es": "Atuendo - Delicioso pastel de ñame",
         "ja": "衣装・不思議な山芋餅",
         "ko": "의상 · 신비한 참마전"
       },
@@ -31053,7 +31055,7 @@
       "name": "衣装·酒会观测者",
       "names": {
         "en": "The dress and wine club observer.",
-        "es": "El observador de la tienda de vinos y vestidos.",
+        "es": "Atuendo - Observadora de la recepción",
         "ja": "衣装・パーティーの観測者",
         "ko": "의상 · 연회 관찰자"
       },
@@ -31067,7 +31069,7 @@
       "name": "衣装·迷盹睡鼠",
       "names": {
         "en": "Clothes, a sleeping mouse.",
-        "es": "Ropa, un ratón dormido.",
+        "es": "Atuendo - Lirón adormilado",
         "ja": "衣装・まどろむヤマネ",
         "ko": "의상 · 졸고 있는 겨울잠쥐"
       },
@@ -31163,7 +31165,7 @@
       "name": "编译点",
       "names": {
         "en": "Compile Points",
-        "es": "Puntos de compilación",
+        "es": "Punto de compilación",
         "ja": "コンパイルポイント",
         "ko": "컴파일 포인트"
       },
@@ -31191,7 +31193,7 @@
       "name": "编译点",
       "names": {
         "en": "Compile Points",
-        "es": "Puntos de compilación",
+        "es": "Punto de compilación",
         "ja": "コンパイルポイント",
         "ko": "컴파일 포인트"
       },
@@ -41849,7 +41851,7 @@
       "name": "旧梦衣匣",
       "names": {
         "en": "Nostalgic Dreams Outfit Box",
-        "es": "Caja de salida de sueños nostálgicos",
+        "es": "Cofre de atuendos de antaño",
         "ja": "旧夢の衣装箱",
         "ko": "지난 꿈의 옷 상자"
       },
@@ -42293,7 +42295,7 @@
       "name": "初级弹药补给箱",
       "names": {
         "en": "Primary ammunition supply tanks",
-        "es": "Tanques de suministro de municiones primarias",
+        "es": "Caja de munición básica",
         "ja": "初級弾薬補給箱",
         "ko": "초급 탄약 보급 상자"
       },
@@ -42307,7 +42309,7 @@
       "name": "强力弹药补给箱",
       "names": {
         "en": "Powerful ammunition supply boxes",
-        "es": "Cajas de suministro de municiones",
+        "es": "Caja de munición potente",
         "ja": "強力弾薬補給箱",
         "ko": "강력 탄약 보급 상자"
       },
@@ -42321,7 +42323,7 @@
       "name": "普通穿甲弹补给箱",
       "names": {
         "en": "A general armored ammunition supply box",
-        "es": "Una caja de suministro de municiones blindadas en general",
+        "es": "Caja de munición perforante estándar",
         "ja": "通常徹甲弾補給箱",
         "ko": "일반 철갑탄 보급 상자"
       },
@@ -42335,7 +42337,7 @@
       "name": "改良穿甲弹补给箱",
       "names": {
         "en": "Improved armour-piercing ammunition supply tanks",
-        "es": ":: Mejora de los tanques de suministro de municiones para el control de la armadura",
+        "es": "Caja de munición perforante mejorada",
         "ja": "改良徹甲弾補給箱",
         "ko": "개량 철갑탄 보급 상자"
       },
@@ -42349,7 +42351,7 @@
       "name": "改良破甲弹补给箱",
       "names": {
         "en": "Improved armor-deficit supply tanks",
-        "es": "Tanques de suministro mejorados de armadura",
+        "es": "Caja de munición rompeblindaje mejorada",
         "ja": "改良破甲弾補給箱",
         "ko": "개량 파갑탄 보급 상자"
       },
@@ -42363,7 +42365,7 @@
       "name": "维生急救包",
       "names": {
         "en": "Life support kit.",
-        "es": "Kit de soporte vital.",
+        "es": "Botiquín de soporte vital",
         "ja": "救急キット",
         "ko": "생명 유지 구급낭"
       },
@@ -42377,7 +42379,7 @@
       "name": "高效维生急救包",
       "names": {
         "en": "Efficient life-saving first aid kit",
-        "es": "Kit de primeros auxilios eficiente para salvar vidas",
+        "es": "Botiquín de soporte vital de alta eficacia",
         "ja": "高効率救急キット",
         "ko": "고효율 생명 유지 구급낭"
       },
@@ -42391,7 +42393,7 @@
       "name": "回路超频自选材料包",
       "names": {
         "en": "Overclock Material Choice",
-        "es": "Material a elegir de sobrecarga",
+        "es": "Lote de materiales de sobrecarga de circuitos a elegir",
         "ja": "回路OC素材選択箱",
         "ko": "회로 오버클럭 재료 선택 상자"
       },
@@ -42405,7 +42407,7 @@
       "name": "回路超频高级材料包",
       "names": {
         "en": "Backway hyperfrequency advanced kit",
-        "es": "Kit avanzado de hiperfrecuencia de la autopista",
+        "es": "Lote avanzado de materiales de sobrecarga de circuitos",
         "ja": "回路オーバークロック上級素材パック",
         "ko": "회로 오버클럭 고급 재료 팩"
       },
@@ -42419,7 +42421,7 @@
       "name": "普通防具配给箱",
       "names": {
         "en": "Standard defence ration box",
-        "es": "Caja de ración de defensa estándar",
+        "es": "Caja de blindaje estándar",
         "ja": "通常防具配給箱",
         "ko": "일반 방어구 보급 상자"
       },
@@ -42433,7 +42435,7 @@
       "name": "优质防具配给箱",
       "names": {
         "en": "Quality defence ration box",
-        "es": "Caja de ración de defensa de calidad",
+        "es": "Caja de blindaje superior",
         "ja": "良質防具配給箱",
         "ko": "우수 방어구 보급 상자"
       },
@@ -42447,7 +42449,7 @@
       "name": "防具制造材料包",
       "names": {
         "en": "Package of protective equipment for the manufacture of materials",
-        "es": "Paquete de equipo protector para la fabricación de materiales",
+        "es": "Lote de materiales para fabricar blindaje",
         "ja": "防具製造素材パック",
         "ko": "방어구 제조 재료 팩"
       },
@@ -42461,7 +42463,7 @@
       "name": "优质防具组件包",
       "names": {
         "en": "High-quality defence kits",
-        "es": "Kits de defensa de alta calidad",
+        "es": "Lote de componentes de blindaje superiores",
         "ja": "良質防具部品パック",
         "ko": "우수 방어구 부품 팩"
       },
@@ -42475,7 +42477,7 @@
       "name": "协算单元补给包",
       "names": {
         "en": "Resupply of the Accounting Module",
-        "es": "Resupply of the Accounting Module",
+        "es": "Paquete de unidades de cálculo",
         "ja": "協同演算ユニット補給パック",
         "ko": "연산 지원 유닛 보급 팩"
       },
@@ -42489,7 +42491,7 @@
       "name": "初级配件随机箱",
       "names": {
         "en": "Random boxes of primary accessories",
-        "es": "Cajas aleatorias de accesorios primarios",
+        "es": "Caja de accesorios básicos aleatorios",
         "ja": "初級パーツランダム箱",
         "ko": "초급 부착물 랜덤 상자"
       },
@@ -42503,7 +42505,7 @@
       "name": "优质配件随机箱",
       "names": {
         "en": "Random boxes of high-quality accessories",
-        "es": "Cajas aleatorias de accesorios de alta calidad",
+        "es": "Caja de accesorios superiores aleatorios",
         "ja": "良質パーツランダム箱",
         "ko": "우수 부착물 랜덤 상자"
       },
@@ -42517,7 +42519,7 @@
       "name": "特种配件随机箱",
       "names": {
         "en": "Random box for special accessories",
-        "es": "Caja de azar para accesorios especiales",
+        "es": "Caja de accesorios especiales aleatorios",
         "ja": "特製パーツランダム箱",
         "ko": "특수 부착물 랜덤 상자"
       },
@@ -42531,7 +42533,7 @@
       "name": "幸运玩具箱",
       "names": {
         "en": "Lucky toy box.",
-        "es": "Una caja de juguetes de suerte.",
+        "es": "Caja de juguetes de la suerte",
         "ja": "幸運のおもちゃ箱",
         "ko": "행운의 장난감 상자"
       },
@@ -42559,7 +42561,7 @@
       "name": "回路超频材料多选包",
       "names": {
         "en": "Overclock Multi-choice Pack",
-        "es": "Lote de materiales de sobrecarga",
+        "es": "Lote de selección múltiple de materiales de sobrecarga de circuitos",
         "ja": "回路OC素材複数選択箱",
         "ko": "회로 오버클럭 재료 다중 선택 상자"
       },
@@ -42577,7 +42579,7 @@
       "image": "/catalog/items/110136.webp",
       "names": {
         "en": "Radiant Neural Archive Self-Select Pack",
-        "es": "Paquete de selección de archivo neural Radiante",
+        "es": "Caja de archivo neural radiante a elegir",
         "ja": "輝彩メンタル選択ギフト箱",
         "ko": "찬란한 마인드 선택 상자"
       }
@@ -42591,7 +42593,7 @@
       "image": "/catalog/items/110137.webp",
       "names": {
         "en": "Radiant Weapon Self-Select Pack",
-        "es": "Paquete de selección de arma Radiante",
+        "es": "Caja de arma radiante a elegir",
         "ja": "輝彩武器選択ギフト箱",
         "ko": "찬란한 무기 선택 상자"
       }
@@ -46214,7 +46216,7 @@
       "name": "霰弹枪高阶配件箱·破坏者Ⅰ",
       "names": {
         "en": "Sniper gun high-grade fittings. Destroyer I.",
-        "es": "Dispositivos de alta calidad de arma de francotirador I.",
+        "es": "Caja de accesorio avanzado SG - Destroyer I",
         "ja": "SG上級パーツ箱・デストロイヤーⅠ",
         "ko": "산탄총 고급 부착물 상자·디스트로이어Ⅰ"
       },
@@ -46228,7 +46230,7 @@
       "name": "霰弹枪高阶配件箱·破坏者Ⅱ",
       "names": {
         "en": "High-grade shotgun fittings. Destroyer II",
-        "es": "Accesorios de escopeta de alto grado. Destructor II",
+        "es": "Caja de accesorio avanzado SG - Destroyer II",
         "ja": "SG上級パーツ箱・デストロイヤーⅡ",
         "ko": "산탄총 고급 부착물 상자·디스트로이어Ⅱ"
       },
@@ -46242,7 +46244,7 @@
       "name": "霰弹枪高阶配件箱·破坏者Ⅲ",
       "names": {
         "en": "High-level shotgun fittings. Destroyer III",
-        "es": "Accesorios de escopeta de alto nivel. Destructor III",
+        "es": "Caja de accesorio avanzado SG - Destroyer III",
         "ja": "SG上級パーツ箱・デストロイヤーⅢ",
         "ko": "산탄총 고급 부착물 상자·디스트로이어Ⅲ"
       },
@@ -46256,7 +46258,7 @@
       "name": "霰弹枪高阶配件箱·破坏者Ⅳ",
       "names": {
         "en": "Shotgun high-grade fittings. Destroyer IV.",
-        "es": "Dispositivos de alta calidad de Shotgun. Destructor IV.",
+        "es": "Caja de accesorio avanzado SG - Destroyer IV",
         "ja": "SG上級パーツ箱・デストロイヤーⅣ",
         "ko": "산탄총 고급 부착물 상자·디스트로이어Ⅳ"
       },
@@ -46270,7 +46272,7 @@
       "name": "突击步枪高阶配件箱·卡萝Ⅰ",
       "names": {
         "en": "High-level assault rifle kit Caroli",
-        "es": "Kit de fusiles de asalto de alto nivel Caroli",
+        "es": "Caja de accesorio avanzado AR - Kuro I",
         "ja": "AR上級パーツ箱・クロⅠ",
         "ko": "돌격소총 고급 부착물 상자·쿠로Ⅰ"
       },
@@ -46284,7 +46286,7 @@
       "name": "突击步枪高阶配件箱·卡萝Ⅱ",
       "names": {
         "en": "High-level assault rifle kit Carol II",
-        "es": "Kit de fusiles de asalto de alto nivel Carol II",
+        "es": "Caja de accesorio avanzado AR - Kuro II",
         "ja": "AR上級パーツ箱・クロⅡ",
         "ko": "돌격소총 고급 부착물 상자·쿠로Ⅱ"
       },
@@ -46298,7 +46300,7 @@
       "name": "突击步枪高阶配件箱·卡萝Ⅲ",
       "names": {
         "en": "High-level assault rifle kit Carol III",
-        "es": "Kit de fusiles de asalto de alto nivel Carol III",
+        "es": "Caja de accesorio avanzado AR - Kuro III",
         "ja": "AR上級パーツ箱・クロⅢ",
         "ko": "돌격소총 고급 부착물 상자·쿠로Ⅲ"
       },
@@ -46312,7 +46314,7 @@
       "name": "突击步枪高阶配件箱·卡萝Ⅳ",
       "names": {
         "en": "High-level assault rifle kit Carolov",
-        "es": "Kit de fusiles de asalto de alto nivel Carolov",
+        "es": "Caja de accesorio avanzado AR - Kuro IV",
         "ja": "AR上級パーツ箱・クロⅣ",
         "ko": "돌격소총 고급 부착물 상자·쿠로Ⅳ"
       },
@@ -48186,7 +48188,7 @@
       "name": "伊伯剪画",
       "names": {
         "en": "Eber Paper Cutting",
-        "es": "Cortamiento de papel de eber",
+        "es": "Recorte de papel de Eber",
         "ko": "이버 그림",
         "ja": "イボの切り絵"
       },
@@ -52027,7 +52029,7 @@
       "name": "猎人通行券",
       "names": {
         "en": "Hunter's ticket.",
-        "es": "El boleto de Hunter.",
+        "es": "Pase de cazador",
         "ko": "헌터 통행권",
         "ja": "ハンター通行券"
       },
@@ -52166,7 +52168,7 @@
       "name": "火控残片",
       "names": {
         "en": "Fire control debris",
-        "es": "Desechos de control de incendios",
+        "es": "Fragmento de control de tiro",
         "ko": "사격 통제 파편",
         "ja": "射撃管制の欠片"
       },
@@ -52180,7 +52182,7 @@
       "name": "疑点线索",
       "names": {
         "en": "- What do you mean?",
-        "es": "- ¿Qué quieres decir?",
+        "es": "Pista sospechosa",
         "ko": "의문의 단서",
         "ja": "疑惑の手掛かり"
       },
@@ -52193,7 +52195,7 @@
       "name": "准入密钥",
       "names": {
         "en": "Access Key",
-        "es": "Acceso clave",
+        "es": "Clave de acceso",
         "ko": "입장 인증키",
         "ja": "入場キー"
       },
@@ -52207,7 +52209,7 @@
       "name": "粉丝点赞",
       "names": {
         "en": "Fans are great.",
-        "es": "Los fans son geniales.",
+        "es": "Me gusta de los fans",
         "ko": "팬의 좋아요",
         "ja": "ファンのいいね"
       },
@@ -52221,7 +52223,7 @@
       "name": "关注度",
       "names": {
         "en": "Focus",
-        "es": "Focus",
+        "es": "Popularidad",
         "ko": "관심도",
         "ja": "注目度"
       },
@@ -52234,7 +52236,7 @@
       "name": "真爱勋章",
       "names": {
         "en": "The Order of True Love.",
-        "es": "La Orden del Amor Verdadero.",
+        "es": "Medalla del amor verdadero",
         "ko": "진정한 사랑의 훈장",
         "ja": "真愛の勲章"
       },
@@ -52319,7 +52321,9 @@
       "aliases": [
         "Unknow"
       ],
-      "names": {}
+      "names": {
+        "es": "Sin nombre"
+      }
     },
     {
       "id": 190002,
@@ -52327,7 +52331,9 @@
       "aliases": [
         "Unknow"
       ],
-      "names": {}
+      "names": {
+        "es": "Sin nombre"
+      }
     },
     {
       "id": 190003,
@@ -52335,7 +52341,9 @@
       "aliases": [
         "Unknow"
       ],
-      "names": {}
+      "names": {
+        "es": "Sin nombre"
+      }
     },
     {
       "id": 190004,
@@ -52343,7 +52351,9 @@
       "aliases": [
         "Unknow"
       ],
-      "names": {}
+      "names": {
+        "es": "Sin nombre"
+      }
     },
     {
       "id": 190005,
@@ -52351,7 +52361,9 @@
       "aliases": [
         "Unknow"
       ],
-      "names": {}
+      "names": {
+        "es": "Sin nombre"
+      }
     },
     {
       "id": 190006,
@@ -52609,7 +52621,7 @@
       "name": "心意券",
       "names": {
         "en": "Wish Vouchers",
-        "es": "Los Vouchers de Deseo",
+        "es": "Vale de afecto",
         "ko": "마음 티켓",
         "ja": "気持ちの券"
       },
@@ -52708,7 +52720,9 @@
       "aliases": [
         "Unknow"
       ],
-      "names": {}
+      "names": {
+        "es": "Sin nombre"
+      }
     },
     {
       "id": 190032,
@@ -69219,7 +69233,7 @@
       "name": "特别赠礼·破坏者",
       "names": {
         "en": "Special gift to the Saboteurs.",
-        "es": "Un regalo especial para los Saboteurs.",
+        "es": "Regalo Especial - Destroyer",
         "ja": "特別ギフト・デストロイヤー",
         "ko": "특별 선물·디스트로이어"
       },
@@ -69233,7 +69247,7 @@
       "name": "特别赠礼·卡萝",
       "names": {
         "en": "Special gift, Carol.",
-        "es": "Un regalo especial, Carol.",
+        "es": "Regalo Especial - Kuro",
         "ja": "特別ギフト・クロ",
         "ko": "특별 선물·쿠로"
       },
@@ -69317,7 +69331,7 @@
       "name": "参战机会",
       "names": {
         "en": "The opportunity to fight.",
-        "es": "La oportunidad de luchar.",
+        "es": "Oportunidad de combatir",
         "ko": "전투 참여 기회 보충",
         "ja": "参戦機会"
       },
@@ -69503,7 +69517,7 @@
       "image": "/catalog/items/800015.webp",
       "names": {
         "en": "National Security Bureau Reputation",
-        "es": "Reputación de la Oficina de Seguridad Nacional",
+        "es": "Reputación de Statesec",
         "ko": "국가안전국 평판",
         "ja": "国家安全局の評判"
       }
@@ -69545,7 +69559,7 @@
       "image": "/catalog/items/800018.webp",
       "names": {
         "en": "National Security Bureau Influence",
-        "es": "Influencia de la Oficina de Seguridad Nacional",
+        "es": "Influencia de Statesec",
         "ko": "국가안전국 영향력",
         "ja": "国家安全局の影響力"
       }
@@ -71837,7 +71851,7 @@
       "name": "契合键·杰奎琳之泪",
       "names": {
         "en": "Affinity Key - Jacqueline's Tears",
-        "es": "Los hilos de la clave de partido Jacqueline",
+        "es": "Tecla de afinidad - Lágrimas de Jacqueline",
         "ja": "好感度キー・ジャクリーヌの涙",
         "ko": "결합키·재클린의 눈물"
       },
@@ -71851,7 +71865,7 @@
       "name": "契合键·冒犯艺术家",
       "names": {
         "en": "Affinity Key - Offending Artist",
-        "es": "La clave de la compatibilidad. El artista de la infringencia.",
+        "es": "Tecla de afinidad - Provocación al artista",
         "ja": "好感度キー・挑発の芸術家",
         "ko": "결합키·도발하는 예술가"
       },
@@ -71865,7 +71879,7 @@
       "name": "契合键·键盘钢琴家",
       "names": {
         "en": "The key player. The keyboard pianist.",
-        "es": "El jugador clave, el pianista del teclado.",
+        "es": "Tecla de afinidad - Pianista de teclado",
         "ja": "好感度キー・キーボードのピアニスト",
         "ko": "결합키·키보드 피아니스트"
       },
@@ -71883,7 +71897,7 @@
       "image": "/catalog/items/911090.webp",
       "names": {
         "en": "Affinity Key - Blood in Iron",
-        "es": "Tecla de afinidad - Sangre en el hierro",
+        "es": "Tecla de afinidad - Sangre fundida en hierro",
         "ja": "好感度キー・鉄に溶ける血",
         "ko": "결합키·철에 녹은 피"
       }
@@ -72579,7 +72593,7 @@
       "name": "跃键·女主人的特权",
       "names": {
         "en": "Expansion Key - The Mistress’s Privilege",
-        "es": "La llave del privilegio de la anfitriona.",
+        "es": "Tecla de expansión - Privilegio de la anfitriona",
         "ja": "拡張キー・女主人の特権",
         "ko": "도약키·안주인의 특권"
       },
@@ -74791,7 +74805,7 @@
       "name": "冰结·裂隙之茎γ",
       "names": {
         "en": "Ice-cracked stamina.",
-        "es": "La resistencia a los hielos.",
+        "es": "Congelado - Tallo de Fisura γ",
         "ja": "凍結・亀裂の茎γ",
         "ko": "동결·균열의 줄기γ"
       },
@@ -74805,7 +74819,7 @@
       "name": "冷凝·戮冠之花γ",
       "names": {
         "en": "The garland of the condensed crown.",
-        "es": "La guirnalda de la corona condensada.",
+        "es": "Congelación - Floración Destronacoronada γ",
         "ja": "凝縮・殺戮冠の花γ",
         "ko": "빙결·육관의 꽃γ"
       },
@@ -74819,7 +74833,7 @@
       "name": "燃放·锋锐之茎γ",
       "names": {
         "en": "♪ Flame the smudge of the sharp",
-        "es": "# Llama el olor del filo #",
+        "es": "Ignición - Tallo Agudo γ",
         "ja": "発火・鋭刃の茎γ",
         "ko": "연소방출·예리의 줄기γ"
       },
@@ -74847,7 +74861,7 @@
       "name": "单骑·髓柱之根γ",
       "names": {
         "en": "♪ One-on-one ♪",
-        "es": "*Uno a uno*",
+        "es": "Jinete Solitario - Raíz de Médula γ",
         "ja": "単騎・髄柱の根γ",
         "ko": "단기·골수기둥의 뿌리γ"
       },
@@ -74959,7 +74973,7 @@
       "name": "势能·晨露之叶β",
       "names": {
         "en": "The power of the morning-earth leaf, beta.",
-        "es": "El poder de la hoja de la mañana, beta.",
+        "es": "Potencia - Hoja de Rocío β",
         "ja": "位置エネルギー・朝露の葉β",
         "ko": "위치에너지·새벽이슬의 잎β"
       },
@@ -74973,7 +74987,7 @@
       "name": "坚壁·叠岩之根β",
       "names": {
         "en": "The hard wall, the root of the superstition.",
-        "es": "La pared dura, la raíz de la superstición.",
+        "es": "Fortaleza - Raíz Estratificada β",
         "ja": "鉄壁・積岩の根β",
         "ko": "견벽·겹암의 뿌리β"
       },
@@ -74987,7 +75001,7 @@
       "name": "冷凝·穹顶之花β",
       "names": {
         "en": "The buccaneer of the condensed dome.",
-        "es": "El bucaneer de la cúpula condensada.",
+        "es": "Congelación - Floración Celestial β",
         "ja": "凝縮・天蓋の花β",
         "ko": "빙결·궁륭의 꽃β"
       },
@@ -75001,7 +75015,7 @@
       "name": "过载·熵叠之茎β",
       "names": {
         "en": "Overload. Teeth of the super-fold.",
-        "es": "Sobrecarga, dientes de super-carpeta.",
+        "es": "Sobrecarga - Tallo Entrópico β",
         "ja": "過負荷・重層の茎β",
         "ko": "과부하·겹엔트로피의 줄기β"
       },
@@ -75015,7 +75029,7 @@
       "name": "堙疗·碧络之叶β",
       "names": {
         "en": "The Queen of the Birón.",
-        "es": "La Reina del Birón.",
+        "es": "Inmersión - Hoja Esmeralda β",
         "ja": "治癒阻害・碧脈の葉β",
         "ko": "매립치료·벽락의 잎β"
       },
@@ -75043,7 +75057,7 @@
       "name": "实弹·穹顶之花β",
       "names": {
         "en": "Live ammunition. The dome's β.",
-        "es": "La cúpula es β.",
+        "es": "Físico - Floración Celestial β",
         "ja": "実弾・天蓋の花β",
         "ko": "실탄·궁륭의 꽃β"
       },
@@ -75057,7 +75071,7 @@
       "name": "浊流·熵叠之茎β",
       "names": {
         "en": "The tumbler, the bubble of the tatter.",
-        "es": "El tumbler, la burbuja de la tatter.",
+        "es": "Turbidez - Tallo Entrópico β",
         "ja": "濁流・重層の茎β",
         "ko": "탁류·겹엔트로피의 줄기β"
       },
@@ -75071,7 +75085,7 @@
       "name": "血噬·源栅之叶β",
       "names": {
         "en": "Blood-eating the leaf of the Fence.",
-        "es": "Comer sangre de la hoja de la Fence.",
+        "es": "Sed de sangre - Hoja de Matriz β",
         "ja": "吸血・源柵の葉β",
         "ko": "혈공·원책의 잎β"
       },
@@ -75393,7 +75407,7 @@
       "name": "优质生长数据随机箱",
       "names": {
         "en": "High-quality growth data random boxes",
-        "es": "Cajas aleatorias de datos de crecimiento de alta calidad",
+        "es": "Caja aleatoria de datos de crecimiento superiores",
         "ja": "良質成長データランダム箱",
         "ko": "우수 성장 데이터 랜덤 상자"
       },
@@ -75407,7 +75421,7 @@
       "name": "优质生长数据随机箱",
       "names": {
         "en": "High-quality growth data random boxes",
-        "es": "Cajas aleatorias de datos de crecimiento de alta calidad",
+        "es": "Caja aleatoria de datos de crecimiento superiores",
         "ja": "良質成長データランダム箱",
         "ko": "우수 성장 데이터 랜덤 상자"
       },
@@ -75421,7 +75435,7 @@
       "name": "生长数据随机箱",
       "names": {
         "en": "Growing data random box",
-        "es": "Caja de datos de crecimiento aleatorio",
+        "es": "Caja aleatoria de datos de crecimiento",
         "ja": "成長データランダム箱",
         "ko": "성장 데이터 랜덤 상자"
       },
@@ -75463,7 +75477,7 @@
       "name": "废弃金牛座曲线",
       "names": {
         "en": "Discarded .380 Curva",
-        "es": ".380 Curva desechado",
+        "es": ".380 Curva desechada",
         "ja": "廃棄・.380 カーブ",
         "ko": "폐기 .380 커브"
       },
@@ -75476,7 +75490,7 @@
       "name": "旧式金牛座曲线",
       "names": {
         "en": "Retired .380 Curva",
-        "es": ".380 Curva antiguo",
+        "es": ".380 Curva retirada",
         "ja": "旧式・.380 カーブ",
         "ko": "구형 .380 커브"
       },
@@ -75528,7 +75542,7 @@
       "name": "旧式莫洛12",
       "names": {
         "en": "Retired Vepr-12",
-        "es": "Vepr-12 antiguo",
+        "es": "Vepr-12 retirado",
         "ja": "旧式・ヴェープル12",
         "ko": "구형 베프르-12"
       },
@@ -75554,7 +75568,7 @@
       "name": "猎心者",
       "names": {
         "en": "Heart Seeker",
-        "es": "Cazacorazones",
+        "es": "Buscacorazones",
         "ja": "ハートシーカー",
         "ko": "하트 시커"
       },
@@ -75580,7 +75594,7 @@
       "name": "旧式格洛利娅",
       "names": {
         "en": "Retired OTs-14",
-        "es": "OTs-14 antiguo",
+        "es": "OTs-14 retirado",
         "ja": "旧式・OTs-14",
         "ko": "구형 OTs-14"
       },
@@ -75632,7 +75646,7 @@
       "name": "旧式瓦尔特2000",
       "names": {
         "en": "Retired W 2000",
-        "es": "W 2000 antiguo",
+        "es": "W 2000 retirado",
         "ja": "旧式・W 2000",
         "ko": "구형 W 2000"
       },
@@ -75658,7 +75672,7 @@
       "name": "苦涩焦糖",
       "names": {
         "en": "Bittersweet Caramel",
-        "es": "Caramelo agridulce",
+        "es": "Dulce letal",
         "ja": "ほろ苦いキャラメル",
         "ko": "쌉쌀한 캐러멜"
       },
@@ -75684,7 +75698,7 @@
       "name": "旧式通用冲锋枪45",
       "names": {
         "en": "Retired UMP45",
-        "es": "UMP45 antiguo",
+        "es": "UMP45 retirado",
         "ja": "旧式・UMP45",
         "ko": "구형 UMP45"
       },
@@ -75710,7 +75724,7 @@
       "name": "狡狐",
       "names": {
         "en": "Schlitzohr",
-        "es": "Schlitzohr",
+        "es": "Pícaro",
         "ja": "狡猾な狐",
         "ko": "교활한 여우"
       },
@@ -75762,7 +75776,7 @@
       "name": "试作型·银铁血狐",
       "names": {
         "en": "Silver Fox Prototype",
-        "es": "Prototipo Zorro de Plata",
+        "es": "Prototipo de Zorro de Plata",
         "ja": "試作型・銀鉄血狐",
         "ko": "시제형 은빛 철혈 여우"
       },
@@ -76239,7 +76253,7 @@
       "image": "/catalog/items/1310110.webp",
       "names": {
         "en": "National Security Bureau Letter of Appointment",
-        "es": "Nombramiento de la Oficina de Seguridad Nacional",
+        "es": "Nombramiento de Statesec",
         "ja": "国家安全局の委任状",
         "ko": "국가안전국 위임장"
       }
@@ -77261,7 +77275,7 @@
       "image": "/catalog/items/1325050.webp",
       "names": {
         "en": "Exquisite Curio - Faelynn (Pouting)",
-        "es": "Curiosidad exquisita - Faelynn (Mimosa)",
+        "es": "Curiosidad exquisita - Faelynn (Coqueta)",
         "ja": "精巧なフィギュア・フェアリン・甘え",
         "ko": "정교한 조각상·페일린·애교"
       }
@@ -79091,7 +79105,7 @@
       "name": "奇忆·贝丝蒂·撒娇",
       "names": {
         "en": "Curio - Basti (Pouting)",
-        "es": "Curiosidad - Basti (Mimosa)",
+        "es": "Curiosidad - Basti (Coqueta)",
         "ja": "フィギュア・バスティ・甘え",
         "ko": "조각상·바스티·애교"
       },
@@ -80631,7 +80645,7 @@
       "name": "拾光逆旅",
       "names": {
         "en": "The Sun-Snatching Brigade.",
-        "es": "La Brigada de la Mancha Sol.",
+        "es": "Viaje por los recuerdos",
         "ja": "光を拾う旅",
         "ko": "시간을 줍는 여행"
       },
@@ -80868,7 +80882,7 @@
       "name": "金银兵蚁宝箱",
       "names": {
         "en": "The Golden and Silver Wart Box.",
-        "es": "La caja de oro y plata.",
+        "es": "Cofre de dinergates de oro y plata",
         "ja": "金銀の兵隊アリ宝箱",
         "ko": "금은 병정개미 보물 상자"
       },
@@ -80886,7 +80900,7 @@
       "image": "/catalog/items/1340012.webp",
       "names": {
         "en": "Curio Selection - Dance Together",
-        "es": "Selección de Curiosidades - Baile juntos",
+        "es": "Selección de curiosidades - Baile en pareja",
         "ja": "厳選メモリー・共舞",
         "ko": "엄선 조각상·함께 추는 춤"
       }
@@ -81162,7 +81176,7 @@
       "name": "GRF·治安部门",
       "names": {
         "en": "GRF Security Service",
-        "es": "GRF Security Service",
+        "es": "GRF - Departamento de Seguridad",
         "ja": "GRF・治安部門",
         "ko": "GRF·치안부"
       },
@@ -81176,7 +81190,7 @@
       "name": "GRF·综合梯队",
       "names": {
         "en": "GRF Integrated Brigade",
-        "es": "GRF Integrated Brigade",
+        "es": "GRF - Escalón combinado",
         "ja": "GRF・混成部隊",
         "ko": "GRF·혼성 제대"
       },
@@ -81190,7 +81204,7 @@
       "name": "艾莫号·特种梯队",
       "names": {
         "en": "Elmo, Special Platoon.",
-        "es": "Elmo, Platoon Especial.",
+        "es": "Elmo - Escalón de operaciones especiales",
         "ja": "エルモ号・特殊部隊",
         "ko": "엘모호·특수 제대"
       },
@@ -81204,7 +81218,7 @@
       "name": "艾莫号·游击梯队",
       "names": {
         "en": "The Elmo Guerrilla.",
-        "es": "El Guerrilla Elmo.",
+        "es": "Elmo - Escalón de guerrilla",
         "ja": "エルモ号・遊撃部隊",
         "ko": "엘모호·유격 제대"
       },
@@ -81260,7 +81274,7 @@
       "name": "人形社区议会",
       "names": {
         "en": "The Council of the Man-Sangular Community",
-        "es": "El Consejo de la Comunidad Man-Sangular",
+        "es": "Consejo de la Comunidad de Muñecas",
         "ja": "人形コミュニティ議会",
         "ko": "인형 커뮤니티 의회"
       },
@@ -81274,7 +81288,7 @@
       "name": "人形社区自律梯队",
       "names": {
         "en": "The community's self-regulatory team.",
-        "es": "El equipo autoregulador de la comunidad.",
+        "es": "Escalón de disciplina de la Comunidad de Muñecas",
         "ja": "人形コミュニティ自律部隊",
         "ko": "인형 커뮤니티 자율 제대"
       },
@@ -81302,7 +81316,7 @@
       "name": "新苏伊综合学园",
       "names": {
         "en": "New Zuey Comprehensive School",
-        "es": "Nueva escuela integral de Zuey",
+        "es": "Academia General de Nueva Zuey",
         "ja": "新スオミ総合学園",
         "ko": "신수이 종합학원"
       },
@@ -81316,7 +81330,7 @@
       "name": "支援部",
       "names": {
         "en": "Support.",
-        "es": "Apoyo.",
+        "es": "Departamento de Apoyo",
         "ja": "支援部",
         "ko": "지원부"
       },
@@ -81554,7 +81568,7 @@
       "name": "天才的灵感·秘方",
       "names": {
         "en": "Genius' Inspiration Recipe",
-        "es": "Receta de inspiración del genio",
+        "es": "Receta de Inspiración de un genio",
         "ja": "天才のひらめき・レシピ",
         "ko": "“천재적 발상”·레시피"
       },
@@ -82030,7 +82044,7 @@
       "name": "机油拌白漆·秘方",
       "names": {
         "en": "The oil is white. The recipe.",
-        "es": "El aceite es blanco, la receta.",
+        "es": "Receta de Aceite de motor con pintura blanca",
         "ja": "機械油の白ペンキ和え・レシピ",
         "ko": "엔진 오일과 백색 페인트·레시피"
       },
@@ -82366,7 +82380,7 @@
       "name": "赤金刻度·秘方",
       "names": {
         "en": "Red gold tic. Secret formula.",
-        "es": "Fórmula secreta.",
+        "es": "Receta de Escala de oro puro",
         "ja": "赤金の目盛り・レシピ",
         "ko": "적금 눈금·레시피"
       },
@@ -82380,7 +82394,7 @@
       "name": "烂脱口秀·秘方",
       "names": {
         "en": "\"Damn talk show. The recipe.\"",
-        "es": "\"El programa de charlas de baile.",
+        "es": "Receta de Monólogo desastroso",
         "ja": "ひどいトークショー・レシピ",
         "ko": "엉망인 토크쇼·레시피"
       },
@@ -82394,7 +82408,7 @@
       "name": "粉蓝冲击·秘方",
       "names": {
         "en": "The pink shock. The recipe.",
-        "es": "El shock rosado.",
+        "es": "Receta de Impacto rosa y azul",
         "ja": "ピンクブルーショック・レシピ",
         "ko": "핑크 블루 쇼크·레시피"
       },
@@ -82996,7 +83010,7 @@
       "name": "像素艺术·观众",
       "names": {
         "en": "Pixel art. Audience",
-        "es": "Pixel art. Audience",
+        "es": "Arte píxel - Espectadores",
         "ko": "픽셀 아트·관객",
         "ja": "ピクセルアート・観客"
       },
@@ -83010,7 +83024,7 @@
       "name": "像素艺术·私信",
       "names": {
         "en": "Pixel art. Private letters.",
-        "es": "Arte de Pixel.",
+        "es": "Arte píxel - Mensaje privado",
         "ko": "픽셀 아트·쪽지",
         "ja": "ピクセルアート・DM"
       },
@@ -83024,7 +83038,7 @@
       "name": "像素艺术·转发",
       "names": {
         "en": "Pixels Art Forward",
-        "es": "Pixels Art Forward",
+        "es": "Arte píxel - Compartir",
         "ko": "픽셀 아트·공유",
         "ja": "ピクセルアート・シェア"
       },
@@ -83038,7 +83052,7 @@
       "name": "像素艺术·充电",
       "names": {
         "en": "Pixel art charge",
-        "es": "Cargo de arte de Pixel",
+        "es": "Arte píxel - Recarga",
         "ko": "픽셀 아트·충전",
         "ja": "ピクセルアート・充電"
       },
@@ -83052,7 +83066,7 @@
       "name": "像素艺术·礼物",
       "names": {
         "en": "Pixels Art. Gifts.",
-        "es": "Pixels Art. Regalos.",
+        "es": "Arte píxel - Regalo",
         "ko": "픽셀 아트·선물",
         "ja": "ピクセルアート・ギフト"
       },
@@ -83066,7 +83080,7 @@
       "name": "像素艺术·点赞",
       "names": {
         "en": "Pixels.",
-        "es": "Pixels.",
+        "es": "Arte píxel - Me gusta",
         "ko": "픽셀 아트·좋아요",
         "ja": "ピクセルアート・いいね"
       },
@@ -83080,7 +83094,7 @@
       "name": "像素艺术·收藏",
       "names": {
         "en": "Pixels Art Collection",
-        "es": "Pixels Art Collection",
+        "es": "Arte píxel - Favoritos",
         "ko": "픽셀 아트·즐겨찾기",
         "ja": "ピクセルアート・お気に入り"
       },
@@ -83094,7 +83108,7 @@
       "name": "像素艺术·播放",
       "names": {
         "en": "Pixel art play",
-        "es": "Pixel art play",
+        "es": "Arte píxel - Reproducción",
         "ko": "픽셀 아트·재생",
         "ja": "ピクセルアート・再生"
       },
@@ -83108,7 +83122,7 @@
       "name": "赞不绝口",
       "names": {
         "en": "I'm glad.",
-        "es": "Me alegro.",
+        "es": "Alabanzas sin fin",
         "ko": "끊임없는 찬사",
         "ja": "絶賛の嵐"
       },
@@ -83122,7 +83136,7 @@
       "name": "光速拿下",
       "names": {
         "en": "Take the light speed.",
-        "es": "Toma la velocidad de la luz.",
+        "es": "Victoria a la velocidad de la luz",
         "ko": "순식간에 획득",
         "ja": "秒速で獲得"
       },
@@ -83136,7 +83150,7 @@
       "name": "儒雅随和",
       "names": {
         "en": "- Julia.",
-        "es": "- Julia.",
+        "es": "Refinado y afable",
         "ko": "온화한 품격",
         "ja": "温厚で上品"
       },
@@ -83178,7 +83192,7 @@
       "name": "枯树",
       "names": {
         "en": "Dead tree.",
-        "es": "Árbol muerto.",
+        "es": "Árbol seco",
         "ja": "枯れ木",
         "ko": "고목"
       },
@@ -83206,7 +83220,7 @@
       "name": "信号塔展台",
       "names": {
         "en": "Tower stand.",
-        "es": "Torre de pie.",
+        "es": "Expositor de torre de señales",
         "ja": "電波塔の展示台",
         "ko": "신호탑 전시대"
       },
@@ -83220,7 +83234,7 @@
       "name": "瞭望台",
       "names": {
         "en": "Watching table",
-        "es": "Mesa de observación",
+        "es": "Torre de vigilancia",
         "ja": "見張り台",
         "ko": "전망대"
       },
@@ -83234,7 +83248,7 @@
       "name": "矿山展台",
       "names": {
         "en": "Mine stand",
-        "es": "Minería",
+        "es": "Expositor de mina",
         "ja": "鉱山の展示台",
         "ko": "광산 전시대"
       },
@@ -83247,7 +83261,7 @@
       "name": "ELID卵展台",
       "names": {
         "en": "ELID Eggs stand",
-        "es": "ELID Eggs stand",
+        "es": "Expositor de huevos de ELID",
         "ja": "ELIDの卵の展示台",
         "ko": "ELID 알 전시대"
       },
@@ -83260,7 +83274,7 @@
       "name": "工厂设备展台",
       "names": {
         "en": "Plant equipment stand",
-        "es": "Soporte para equipo de planta",
+        "es": "Expositor de maquinaria de fábrica",
         "ja": "工場設備の展示台",
         "ko": "공장 설비 전시대"
       },
@@ -83273,7 +83287,7 @@
       "name": "数据异常区入口展台",
       "names": {
         "en": "Data anomaly entrance counter",
-        "es": "Contrata de entrada de anomalías de datos",
+        "es": "Expositor de entrada a la zona de anomalías de datos",
         "ja": "データ異常区域入口の展示台",
         "ko": "데이터 이상 구역 입구 전시대"
       },
@@ -83286,7 +83300,7 @@
       "name": "生骸残骸矿池展台",
       "names": {
         "en": "The wreckage mine stand.",
-        "es": "El estrado de minas destrozadas.",
+        "es": "Expositor de yacimiento de restos de ELID",
         "ja": "ELID残骸鉱床の展示台",
         "ko": "생해 잔해 광산 전시대"
       },
@@ -83327,7 +83341,7 @@
       "name": "旌野拾获",
       "names": {
         "en": "The Zanino found it.",
-        "es": "El Zanino lo encontró.",
+        "es": "Hallazgos de la expedición",
         "ko": "들판의 수확",
         "ja": "戦野の拾い物"
       },
@@ -87279,7 +87293,7 @@
       "image": "/catalog/items/1620126.webp",
       "names": {
         "en": "Deepwood Brown",
-        "es": "Marrón de bosque profundo",
+        "es": "Susurros del bosque en tonos castaños",
         "ko": "깊은 숲의 속삭임",
         "ja": "森のささやき"
       }
@@ -87293,7 +87307,7 @@
       "image": "/catalog/items/1620127.webp",
       "names": {
         "en": "Deepwood Brown",
-        "es": "Marrón de bosque profundo",
+        "es": "Susurros del bosque en tonos castaños",
         "ko": "깊은 숲의 속삭임",
         "ja": "森のささやき"
       }
@@ -87307,7 +87321,7 @@
       "image": "/catalog/items/1620128.webp",
       "names": {
         "en": "Deepwood Brown",
-        "es": "Marrón de bosque profundo",
+        "es": "Susurros del bosque en tonos castaños",
         "ko": "깊은 숲의 속삭임",
         "ja": "森のささやき"
       }
@@ -87321,7 +87335,7 @@
       "image": "/catalog/items/1620129.webp",
       "names": {
         "en": "Deepwood Brown",
-        "es": "Marrón de bosque profundo",
+        "es": "Susurros del bosque en tonos castaños",
         "ko": "깊은 숲의 속삭임",
         "ja": "森のささやき"
       }
@@ -87335,7 +87349,7 @@
       "image": "/catalog/items/1620130.webp",
       "names": {
         "en": "Deepwood Brown",
-        "es": "Marrón de bosque profundo",
+        "es": "Susurros del bosque en tonos castaños",
         "ko": "깊은 숲의 속삭임",
         "ja": "森のささやき"
       }
@@ -89221,7 +89235,7 @@
       "name": "鎏金之夜-转角墙",
       "names": {
         "en": "Golden Night - Round Wall",
-        "es": "Noche de Oro - Muro redondo",
+        "es": "Noche de Oro - Pared esquinera",
         "ko": "황금빛 밤-모서리 벽",
         "ja": "黄金の夜-コーナー壁"
       },
@@ -89235,7 +89249,7 @@
       "name": "鎏金之夜-舞台",
       "names": {
         "en": "Golden Night - Stage",
-        "es": "Noche de Oro - Etapa",
+        "es": "Noche de Oro - Escenario",
         "ko": "황금빛 밤-무대",
         "ja": "黄金の夜-舞台"
       },
@@ -89263,7 +89277,7 @@
       "name": "鎏金之夜-摆件",
       "names": {
         "en": "Golden Night -- Scroll",
-        "es": "Noche de Oro...",
+        "es": "Noche de Oro - Adorno",
         "ko": "황금빛 밤-장식품",
         "ja": "黄金の夜-置物"
       },
@@ -89277,7 +89291,7 @@
       "name": "鎏金之夜-地砖",
       "names": {
         "en": "Golden Night - Ground Brick",
-        "es": "Noche de Oro - El ladrillo de tierra",
+        "es": "Noche de Oro - Baldosa",
         "ko": "황금빛 밤-바닥 타일",
         "ja": "黄金の夜-床タイル"
       },
@@ -89291,7 +89305,7 @@
       "name": "鎏金之夜-双人沙发",
       "names": {
         "en": "Golden Night - Double Sofa",
-        "es": "Noche de Oro - Sofa doble",
+        "es": "Noche de Oro - Sofá de dos plazas",
         "ko": "황금빛 밤-2인용 소파",
         "ja": "黄金の夜-二人掛けソファ"
       },
@@ -89725,7 +89739,7 @@
       "name": "昙花踪迹·一",
       "names": {
         "en": "Epiphyllum Trail I",
-        "es": "Rastro de epífilo I",
+        "es": "Rastro de Epiphyllum - 1",
         "ja": "月下美人の痕跡 I",
         "ko": "월하미인의 흔적 I"
       },
@@ -89739,7 +89753,7 @@
       "name": "昙花踪迹·二",
       "names": {
         "en": "Epiphyllum Trail II",
-        "es": "Rastro de epífilo II",
+        "es": "Rastro de Epiphyllum - 2",
         "ja": "月下美人の痕跡 II",
         "ko": "월하미인의 흔적 II"
       },
@@ -89753,7 +89767,7 @@
       "name": "昙花踪迹·三",
       "names": {
         "en": "Epiphyllum Trail III",
-        "es": "Rastro de epífilo III",
+        "es": "Rastro de Epiphyllum - 3",
         "ja": "月下美人の痕跡 III",
         "ko": "월하미인의 흔적 III"
       },
@@ -90845,7 +90859,7 @@
       "name": "同心勋章",
       "names": {
         "en": "The Order of Concertation",
-        "es": "La Orden de Concierto",
+        "es": "Medalla de unidad",
         "ja": "団結勲章",
         "ko": "한마음 훈장"
       },
@@ -90859,7 +90873,7 @@
       "name": "一级暗夜奖章",
       "names": {
         "en": "First-class night medal",
-        "es": "Medalla de primera clase nocturna",
+        "es": "Medalla de la noche oscura de primera clase",
         "ja": "一級暗夜勲章",
         "ko": "1급 암야 훈장"
       },
@@ -90873,7 +90887,7 @@
       "name": "二级暗夜奖章",
       "names": {
         "en": "Second-class night medal",
-        "es": "Medalla de noche de segunda clase",
+        "es": "Medalla de la noche oscura de segunda clase",
         "ja": "二級暗夜勲章",
         "ko": "2급 암야 훈장"
       },
@@ -90887,7 +90901,7 @@
       "name": "三级暗夜奖章",
       "names": {
         "en": "Third-level Night Medal",
-        "es": "Medalla nocturna de tercer nivel",
+        "es": "Medalla de la noche oscura de tercera clase",
         "ja": "三級暗夜勲章",
         "ko": "3급 암야 훈장"
       },
@@ -90901,7 +90915,7 @@
       "name": "一级旌野奖章",
       "names": {
         "en": "First-degree medals",
-        "es": "medallas de primer grado",
+        "es": "Medalla de expedición de primera clase",
         "ja": "一級戦野勲章",
         "ko": "1급 들판 훈장"
       },
@@ -90915,7 +90929,7 @@
       "name": "二级旌野奖章",
       "names": {
         "en": "Second-degree medals",
-        "es": "medallas de segundo grado",
+        "es": "Medalla de expedición de segunda clase",
         "ja": "二級戦野勲章",
         "ko": "2급 들판 훈장"
       },
@@ -90929,7 +90943,7 @@
       "name": "三级旌野奖章",
       "names": {
         "en": "Third-level medals for the Zenino.",
-        "es": "medallas de tercer nivel para el Zenino.",
+        "es": "Medalla de expedición de tercera clase",
         "ja": "三級戦野勲章",
         "ko": "3급 들판 훈장"
       },
@@ -90943,7 +90957,7 @@
       "name": "一级远望者奖章",
       "names": {
         "en": "First-degree lookers medal",
-        "es": "medalla de los primeros en degradar",
+        "es": "Medalla del vigía de primera clase",
         "ja": "一級遠望者勲章",
         "ko": "1급 전망대원 훈장"
       },
@@ -90957,7 +90971,7 @@
       "name": "二级远望者奖章",
       "names": {
         "en": "Second-level lookout medal",
-        "es": "medalla de vigilancia de segundo nivel",
+        "es": "Medalla del vigía de segunda clase",
         "ja": "二級遠望者勲章",
         "ko": "2급 전망대원 훈장"
       },
@@ -90971,7 +90985,7 @@
       "name": "三级远望者奖章",
       "names": {
         "en": "The third-level Vision Award",
-        "es": "El Premio Visión de tercer nivel",
+        "es": "Medalla del vigía de tercera clase",
         "ja": "三級遠望者勲章",
         "ko": "3급 전망대원 훈장"
       },
@@ -91237,7 +91251,7 @@
       "name": "军用级赋能元件随机箱",
       "names": {
         "en": "Military-grade enabling components random box",
-        "es": "Componentes de apoyo a nivel militar caja al azar",
+        "es": "Caja aleatoria de amplificadores Apex de grado militar",
         "ja": "軍用級強化パーツランダム箱",
         "ko": "군용급 강화 부품 랜덤 상자"
       },
@@ -91251,7 +91265,7 @@
       "name": "精密级赋能元件随机箱",
       "names": {
         "en": "Precision-grade enabling component random box",
-        "es": "Caja de habilitación de componentes de precisión",
+        "es": "Caja aleatoria de amplificadores Apex de precisión",
         "ja": "精密級強化パーツランダム箱",
         "ko": "정밀급 강화 부품 랜덤 상자"
       },
@@ -95885,7 +95899,7 @@
       "name": "军用螺丝",
       "names": {
         "en": "Military Screws",
-        "es": "Tornillos militars",
+        "es": "Tornillos militares",
         "ja": "軍用・ネジ",
         "ko": "군용 나사"
       },
@@ -96109,7 +96123,7 @@
       "name": "废旧火药",
       "names": {
         "en": "Scrap Gunpowder",
-        "es": "Pólvora reciclado",
+        "es": "Pólvora reciclada",
         "ja": "廃・火薬",
         "ko": "폐 화약"
       },
@@ -96151,7 +96165,7 @@
       "name": "初级弹头",
       "names": {
         "en": "Basic Bullet Tip",
-        "es": "Punta de bala básico",
+        "es": "Punta de bala básica",
         "ja": "初級・弾頭",
         "ko": "초급 탄두"
       },
@@ -96165,7 +96179,7 @@
       "name": "中级弹头",
       "names": {
         "en": "Intermediate Bullet Tip",
-        "es": "Punta de bala intermedio",
+        "es": "Punta de bala intermedia",
         "ja": "中級・弾頭",
         "ko": "중급 탄두"
       },
@@ -96179,7 +96193,7 @@
       "name": "高级弹头",
       "names": {
         "en": "Advanced Bullet Tip",
-        "es": "Punta de bala avanzado",
+        "es": "Punta de bala avanzada",
         "ja": "上級・弾頭",
         "ko": "상급 탄두"
       },
@@ -96221,7 +96235,7 @@
       "name": "污染晶屑",
       "names": {
         "en": "Contaminated Shards",
-        "es": "Fragmentos contaminados",
+        "es": "Fragmentos de cristal contaminados",
         "ja": "汚染結晶片",
         "ko": "오염 결정 조각"
       },
@@ -96333,7 +96347,7 @@
       "name": "高密度能量单元",
       "names": {
         "en": "High-density Cell",
-        "es": "Celda de alta densidad",
+        "es": "Celda de energía de alta densidad",
         "ja": "高密度エネルギーセル",
         "ko": "고밀도 에너지 유닛"
       },
@@ -96375,7 +96389,7 @@
       "name": "复合装甲板",
       "names": {
         "en": "Composite Armor",
-        "es": "Blindaje compuesto",
+        "es": "Placa de blindaje compuesto",
         "ja": "複合装甲板",
         "ko": "복합 장갑판"
       },
@@ -96445,7 +96459,7 @@
       "name": "一坛精酿米酒",
       "names": {
         "en": "Rice Wine Jar",
-        "es": "Jarra de vino de arroz",
+        "es": "Tinaja de vino de arroz artesanal",
         "ja": "醸造米酒1瓶",
         "ko": "쌀술 한 항아리"
       },
@@ -96515,7 +96529,7 @@
       "name": "一盒坍塌晶条",
       "names": {
         "en": "Collapse Piece Box",
-        "es": "Caja de piezas de colapso",
+        "es": "Caja de piezas de Colapso",
         "ja": "崩壊晶片1箱",
         "ko": "붕괴 결정 한 상자"
       },
@@ -96529,7 +96543,7 @@
       "name": "一箱薯泥罐头",
       "names": {
         "en": "Canned Mash Case",
-        "es": "Caja de puré en lata",
+        "es": "Caja de puré de patata en conserva",
         "ja": "マッシュポテト缶1箱",
         "ko": "감자 퓌레 통조림 상자"
       },
@@ -96543,7 +96557,7 @@
       "name": "一箱烩豆罐头",
       "names": {
         "en": "Canned Beans Case",
-        "es": "Caja de frijoles en lata",
+        "es": "Caja de alubias guisadas en conserva",
         "ja": "煮豆缶1箱",
         "ko": "콩 통조림 상자"
       },
@@ -96557,7 +96571,7 @@
       "name": "一箱牛肉罐头",
       "names": {
         "en": "Canned Beef Case",
-        "es": "Caja de carne en lata",
+        "es": "Caja de carne de vacuno en conserva",
         "ja": "牛肉缶1箱",
         "ko": "쇠고기 통조림 상자"
       },
@@ -96617,7 +96631,7 @@
       "image": "/catalog/items/3024304.webp",
       "names": {
         "en": "HMG Remote",
-        "es": "Control de ametralladora",
+        "es": "Control remoto de ametralladora pesada",
         "ja": "重機関銃遠隔操作装置",
         "ko": "중기관총 원격 조종기"
       }
@@ -96627,7 +96641,7 @@
       "name": "锈蚀身份牌",
       "names": {
         "en": "Rusty Dog Tag",
-        "es": "Placa oxidada",
+        "es": "Placa de identificación oxidada",
         "ja": "錆びた認識票",
         "ko": "녹슨 인식표"
       },
@@ -96641,7 +96655,7 @@
       "name": "枪械组件",
       "names": {
         "en": "Gun Parts",
-        "es": "Piezas de arma",
+        "es": "Componentes de arma de fuego",
         "ja": "銃器部品",
         "ko": "총기 부품"
       },
@@ -96655,7 +96669,7 @@
       "name": "精准火控方案",
       "names": {
         "en": "Fire Control Plan",
-        "es": "Plan de tiro preciso",
+        "es": "Plan de control de tiro de precisión",
         "ja": "精密射撃管制案",
         "ko": "정밀 사격 통제안"
       },
@@ -96711,7 +96725,7 @@
       "name": "深度重构方案",
       "names": {
         "en": "Deep Rebuild Plan",
-        "es": "Plan de reconstrucción",
+        "es": "Plan de reconstrucción profunda",
         "ja": "深層再構築案",
         "ko": "심층 재구성안"
       },
@@ -96767,7 +96781,7 @@
       "name": "高能燃料棒",
       "names": {
         "en": "High-energy Fuel Rod",
-        "es": "Barra de combustible",
+        "es": "Barra de combustible de alta energía",
         "ja": "高エネルギー燃料棒",
         "ko": "고에너지 연료봉"
       },
@@ -96837,7 +96851,7 @@
       "name": "赛季库扩容凭证",
       "names": {
         "en": "Season Storage Ticket",
-        "es": "Vale de ampliación de temporada",
+        "es": "Vale de ampliación del almacén de temporada",
         "ja": "シーズン倉庫拡張券",
         "ko": "시즌 창고 확장권"
       },
@@ -96851,7 +96865,7 @@
       "name": "遗失物回收信标",
       "names": {
         "en": "Recovery Beacon",
-        "es": "Baliza de recuperación",
+        "es": "Baliza de recuperación de objetos perdidos",
         "ja": "遺失物回収ビーコン",
         "ko": "분실물 회수 비콘"
       },
@@ -96869,7 +96883,7 @@
       "image": "/catalog/items/3041005.webp",
       "names": {
         "en": "Deep Zone Token",
-        "es": "Ficha de zona profunda",
+        "es": "Ficha de canje de la zona profunda",
         "ja": "深域交換チップ",
         "ko": "심층 교환 칩"
       }
@@ -97453,7 +97467,7 @@
       "name": "瓦良格伪装面罩",
       "names": {
         "en": "Varyag Disguise",
-        "es": "Máscara de Varyag",
+        "es": "Máscara de camuflaje de los Varyag",
         "ja": "ヴァリャーグ変装マスク",
         "ko": "바랴그 위장 가면"
       },
@@ -97467,7 +97481,7 @@
       "name": "生骸拟态面具",
       "names": {
         "en": "Mimic Mask",
-        "es": "Máscara mimética",
+        "es": "Máscara de camuflaje de ELID",
         "ja": "擬態マスク",
         "ko": "의태 가면"
       },
@@ -97481,7 +97495,7 @@
       "name": "铁血识别面甲",
       "names": {
         "en": "Sangvis Visor",
-        "es": "Visor de Sangvis",
+        "es": "Visor de identificación de Sangvis",
         "ja": "鉄血識別マスク",
         "ko": "철혈 식별 가면"
       },
@@ -97551,7 +97565,7 @@
       "name": "王牌轻型弹",
       "names": {
         "en": "Ace Light Ammo",
-        "es": "Munición ligera élite",
+        "es": "Munición ligera de élite",
         "ja": "エース・軽弾",
         "ko": "에이스 경량 탄"
       },
@@ -97565,7 +97579,7 @@
       "name": "普通轻型穿甲弹",
       "names": {
         "en": "Standard Light AP Rounds",
-        "es": "Balas perforantes ligeras estándars",
+        "es": "Balas perforantes ligeras estándar",
         "ja": "標準・軽徹甲弾",
         "ko": "일반 경량 철갑탄"
       },
@@ -97635,7 +97649,7 @@
       "name": "普通轻型破甲弹",
       "names": {
         "en": "Standard Light Armor Breakers",
-        "es": "Balas rompeblindaje ligeras estándars",
+        "es": "Balas rompeblindaje ligeras estándar",
         "ja": "標準・軽破甲弾",
         "ko": "일반 경량 파갑탄"
       },
@@ -97761,7 +97775,7 @@
       "name": "王牌中型弹",
       "names": {
         "en": "Ace Medium Ammo",
-        "es": "Munición media élite",
+        "es": "Munición media de élite",
         "ja": "エース・中弾",
         "ko": "에이스 중형 탄"
       },
@@ -97775,7 +97789,7 @@
       "name": "普通中型穿甲弹",
       "names": {
         "en": "Standard Medium AP Rounds",
-        "es": "Balas perforantes medias estándars",
+        "es": "Balas perforantes medias estándar",
         "ja": "標準・中徹甲弾",
         "ko": "일반 중형 철갑탄"
       },
@@ -97845,7 +97859,7 @@
       "name": "普通中型破甲弹",
       "names": {
         "en": "Standard Medium Armor Breakers",
-        "es": "Balas rompeblindaje medias estándars",
+        "es": "Balas rompeblindaje medias estándar",
         "ja": "標準・中破甲弾",
         "ko": "일반 중형 파갑탄"
       },
@@ -97971,7 +97985,7 @@
       "name": "王牌重型弹",
       "names": {
         "en": "Ace Heavy Ammo",
-        "es": "Munición pesada élite",
+        "es": "Munición pesada de élite",
         "ja": "エース・重弾",
         "ko": "에이스 중량 탄"
       },
@@ -97985,7 +97999,7 @@
       "name": "普通重型穿甲弹",
       "names": {
         "en": "Standard Heavy AP Rounds",
-        "es": "Balas perforantes pesadas estándars",
+        "es": "Balas perforantes pesadas estándar",
         "ja": "標準・重徹甲弾",
         "ko": "일반 중량 철갑탄"
       },
@@ -98055,7 +98069,7 @@
       "name": "普通重型破甲弹",
       "names": {
         "en": "Standard Heavy Armor Breakers",
-        "es": "Balas rompeblindaje pesadas estándars",
+        "es": "Balas rompeblindaje pesadas estándar",
         "ja": "標準・重破甲弾",
         "ko": "일반 중량 파갑탄"
       },
@@ -98125,7 +98139,7 @@
       "name": "普通霰弹",
       "names": {
         "en": "Standard Shells",
-        "es": "Cartuchos estándars",
+        "es": "Cartuchos estándar",
         "ja": "標準・散弾",
         "ko": "일반 산탄"
       },
@@ -98195,7 +98209,7 @@
       "name": "普通穿甲霰弹",
       "names": {
         "en": "Standard AP Shells",
-        "es": "Cartuchos perforantes estándars",
+        "es": "Cartuchos perforantes estándar",
         "ja": "標準・徹甲散弾",
         "ko": "일반 철갑 산탄"
       },
@@ -98265,7 +98279,7 @@
       "name": "普通破甲霰弹",
       "names": {
         "en": "Standard Armor-breaking Shells",
-        "es": "Cartuchos rompeblindaje estándars",
+        "es": "Cartuchos rompeblindaje estándar",
         "ja": "標準・破甲散弾",
         "ko": "일반 파갑 산탄"
       },
@@ -98349,7 +98363,7 @@
       "name": "前沿应急储备",
       "names": {
         "en": "Frontline Reserve",
-        "es": "Reserva de emergencia",
+        "es": "Reserva de emergencia de primera línea",
         "ja": "前線緊急備蓄",
         "ko": "전선 비상 물자"
       },
@@ -99495,7 +99509,7 @@
       "name": "涂装·因戈尔夫50",
       "names": {
         "en": "Skin - .50BMG Anti-Materiel Rifle",
-        "es": "Aspecto - Fusil antimaterial .50BMG",
+        "es": "Aspecto: Fusil antimaterial .50BMG",
         "ko": "스킨 · .50 BMG 대물소총",
         "ja": "スキン・イングルフ50"
       },
@@ -99716,7 +99730,7 @@
       "name": "涂装·旧式因戈尔夫50",
       "names": {
         "en": "Skin - Retired .50BMG Anti-Materiel Rifle",
-        "es": "Aspecto - Fusil antimaterial .50BMG retirado",
+        "es": "Aspecto: Fusil antimaterial .50BMG retirado",
         "ko": "스킨 · 구형 .50 BMG 대물소총",
         "ja": "スキン・旧式イングルフ50"
       },
@@ -100340,7 +100354,7 @@
       "name": "涂装·阈限风暴",
       "names": {
         "en": "Skin - Liminal Storm",
-        "es": "Aspecto - Tormenta liminal",
+        "es": "Aspecto - Tormenta umbral",
         "ko": "스킨 · 경계의 폭풍",
         "ja": "スキン・境界の嵐"
       },
@@ -100886,7 +100900,7 @@
       "name": "涂装·旧式铁鬣",
       "names": {
         "en": "Skin - Retired Iron Mane",
-        "es": "Aspecto - Melena de hierro retirada",
+        "es": "Aspecto - Melena de Hierro retirada",
         "ko": "스킨 · 구형 강철 갈기",
         "ja": "スキン・旧式鉄のたてがみ"
       },
@@ -101140,7 +101154,7 @@
       "name": "初级医疗补充包",
       "names": {
         "en": "Basic Medical Refill",
-        "es": "Recarga médica básico",
+        "es": "Recarga médica básica",
         "ja": "初級・医療補給パック",
         "ko": "초급 의료 보급팩"
       },
@@ -101154,7 +101168,7 @@
       "name": "高级医疗补充包",
       "names": {
         "en": "Advanced Medical Refill",
-        "es": "Recarga médica avanzado",
+        "es": "Recarga médica avanzada",
         "ja": "上級・医療補給パック",
         "ko": "상급 의료 보급팩"
       },
@@ -101364,7 +101378,7 @@
       "name": "隔热涂料",
       "names": {
         "en": "Thermal Coating",
-        "es": "Capa térmica",
+        "es": "Capa aislante",
         "ja": "断熱塗料",
         "ko": "단열 도료"
       },
@@ -101378,7 +101392,7 @@
       "name": "绝缘涂料",
       "names": {
         "en": "Insulating Coating",
-        "es": "Capa aislante",
+        "es": "Capa de aislamiento eléctrico",
         "ja": "絶縁塗料",
         "ko": "절연 도료"
       },
@@ -101546,7 +101560,7 @@
       "name": "折光匿踪剂",
       "names": {
         "en": "Cloaking Agent",
-        "es": "Agente de camuflaje",
+        "es": "Agente de camuflaje por refracción",
         "ja": "屈折隠蔽剤",
         "ko": "굴절 은폐제"
       },
@@ -101574,7 +101588,7 @@
       "name": "加厚头部组件",
       "names": {
         "en": "Padded Helmet Mod",
-        "es": "Acolchado de casco",
+        "es": "Acolchado para casco",
         "ja": "頭部増厚パーツ",
         "ko": "두부 보강 모듈"
       },
@@ -101588,7 +101602,7 @@
       "name": "普通加厚头部组件",
       "names": {
         "en": "Standard Padded Helmet Mod",
-        "es": "Acolchado de casco estándar",
+        "es": "Acolchado para casco (estándar)",
         "ja": "標準・頭部増厚パーツ",
         "ko": "일반 두부 보강 모듈"
       },
@@ -101602,7 +101616,7 @@
       "name": "优质加厚头部组件",
       "names": {
         "en": "Fine Padded Helmet Mod",
-        "es": "Acolchado de casco superior",
+        "es": "Acolchado para casco (superior)",
         "ja": "上質・頭部増厚パーツ",
         "ko": "고급 두부 보강 모듈"
       },
@@ -101616,7 +101630,7 @@
       "name": "强化加厚头部组件",
       "names": {
         "en": "Enhanced Padded Helmet Mod",
-        "es": "Acolchado de casco reforzado",
+        "es": "Acolchado para casco (reforzado)",
         "ja": "強化・頭部増厚パーツ",
         "ko": "강화 두부 보강 모듈"
       },
@@ -101630,7 +101644,7 @@
       "name": "特种加厚头部组件",
       "names": {
         "en": "Special Padded Helmet Mod",
-        "es": "Acolchado de casco especial",
+        "es": "Acolchado para casco (especial)",
         "ja": "特殊・頭部増厚パーツ",
         "ko": "특수 두부 보강 모듈"
       },
@@ -101644,7 +101658,7 @@
       "name": "钢化头部组件",
       "names": {
         "en": "Hardened Helmet Mod",
-        "es": "Refuerzo de casco",
+        "es": "Refuerzo endurecido para casco",
         "ja": "頭部硬化パーツ",
         "ko": "두부 경화 모듈"
       },
@@ -101658,7 +101672,7 @@
       "name": "普通钢化头部组件",
       "names": {
         "en": "Standard Hardened Helmet Mod",
-        "es": "Refuerzo de casco estándar",
+        "es": "Refuerzo endurecido para casco (estándar)",
         "ja": "標準・頭部硬化パーツ",
         "ko": "일반 두부 경화 모듈"
       },
@@ -101672,7 +101686,7 @@
       "name": "优质钢化头部组件",
       "names": {
         "en": "Fine Hardened Helmet Mod",
-        "es": "Refuerzo de casco superior",
+        "es": "Refuerzo endurecido para casco (superior)",
         "ja": "上質・頭部硬化パーツ",
         "ko": "고급 두부 경화 모듈"
       },
@@ -101686,7 +101700,7 @@
       "name": "强化钢化头部组件",
       "names": {
         "en": "Enhanced Hardened Helmet Mod",
-        "es": "Refuerzo de casco reforzado",
+        "es": "Refuerzo endurecido para casco (reforzado)",
         "ja": "強化・頭部硬化パーツ",
         "ko": "강화 두부 경화 모듈"
       },
@@ -101700,7 +101714,7 @@
       "name": "特种钢化头部组件",
       "names": {
         "en": "Special Hardened Helmet Mod",
-        "es": "Refuerzo de casco especial",
+        "es": "Refuerzo endurecido para casco (especial)",
         "ja": "特殊・頭部硬化パーツ",
         "ko": "특수 두부 경화 모듈"
       },
@@ -101714,7 +101728,7 @@
       "name": "头部隔热组件",
       "names": {
         "en": "Heatproof Helmet Mod",
-        "es": "Casco anticalor",
+        "es": "Aislante térmico para casco",
         "ja": "頭部断熱パーツ",
         "ko": "두부 단열 모듈"
       },
@@ -101728,7 +101742,7 @@
       "name": "普通头部隔热组件",
       "names": {
         "en": "Standard Heatproof Helmet Mod",
-        "es": "Casco anticalor estándar",
+        "es": "Aislante térmico para casco (estándar)",
         "ja": "標準・頭部断熱パーツ",
         "ko": "일반 두부 단열 모듈"
       },
@@ -101742,7 +101756,7 @@
       "name": "优质头部隔热组件",
       "names": {
         "en": "Fine Heatproof Helmet Mod",
-        "es": "Casco anticalor superior",
+        "es": "Aislante térmico para casco (superior)",
         "ja": "上質・頭部断熱パーツ",
         "ko": "고급 두부 단열 모듈"
       },
@@ -101756,7 +101770,7 @@
       "name": "强化头部隔热组件",
       "names": {
         "en": "Enhanced Heatproof Helmet Mod",
-        "es": "Casco anticalor reforzado",
+        "es": "Aislante térmico para casco (reforzado)",
         "ja": "強化・頭部断熱パーツ",
         "ko": "강화 두부 단열 모듈"
       },
@@ -101770,7 +101784,7 @@
       "name": "特种头部隔热组件",
       "names": {
         "en": "Special Heatproof Helmet Mod",
-        "es": "Casco anticalor especial",
+        "es": "Aislante térmico para casco (especial)",
         "ja": "特殊・頭部断熱パーツ",
         "ko": "특수 두부 단열 모듈"
       },
@@ -101784,7 +101798,7 @@
       "name": "头部疏水组件",
       "names": {
         "en": "Waterproof Helmet Mod",
-        "es": "Casco hidrófugo",
+        "es": "Revestimiento hidrófugo para casco",
         "ja": "頭部撥水パーツ",
         "ko": "두부 발수 모듈"
       },
@@ -101798,7 +101812,7 @@
       "name": "普通头部疏水组件",
       "names": {
         "en": "Standard Waterproof Helmet Mod",
-        "es": "Casco hidrófugo estándar",
+        "es": "Revestimiento hidrófugo para casco (estándar)",
         "ja": "標準・頭部撥水パーツ",
         "ko": "일반 두부 발수 모듈"
       },
@@ -101812,7 +101826,7 @@
       "name": "优质头部疏水组件",
       "names": {
         "en": "Fine Waterproof Helmet Mod",
-        "es": "Casco hidrófugo superior",
+        "es": "Revestimiento hidrófugo para casco (superior)",
         "ja": "上質・頭部撥水パーツ",
         "ko": "고급 두부 발수 모듈"
       },
@@ -101826,7 +101840,7 @@
       "name": "强化头部疏水组件",
       "names": {
         "en": "Enhanced Waterproof Helmet Mod",
-        "es": "Casco hidrófugo reforzado",
+        "es": "Revestimiento hidrófugo para casco (reforzado)",
         "ja": "強化・頭部撥水パーツ",
         "ko": "강화 두부 발수 모듈"
       },
@@ -101840,7 +101854,7 @@
       "name": "特种头部疏水组件",
       "names": {
         "en": "Special Waterproof Helmet Mod",
-        "es": "Casco hidrófugo especial",
+        "es": "Revestimiento hidrófugo para casco (especial)",
         "ja": "特殊・頭部撥水パーツ",
         "ko": "특수 두부 발수 모듈"
       },
@@ -101854,7 +101868,7 @@
       "name": "头部抗冻组件",
       "names": {
         "en": "Frostproof Helmet Mod",
-        "es": "Casco anticongelante",
+        "es": "Protector contra el frío para casco",
         "ja": "頭部防凍パーツ",
         "ko": "두부 방한 모듈"
       },
@@ -101868,7 +101882,7 @@
       "name": "普通头部抗冻组件",
       "names": {
         "en": "Standard Frostproof Helmet Mod",
-        "es": "Casco anticongelante estándar",
+        "es": "Protector contra el frío para casco (estándar)",
         "ja": "標準・頭部防凍パーツ",
         "ko": "일반 두부 방한 모듈"
       },
@@ -101882,7 +101896,7 @@
       "name": "优质头部抗冻组件",
       "names": {
         "en": "Fine Frostproof Helmet Mod",
-        "es": "Casco anticongelante superior",
+        "es": "Protector contra el frío para casco (superior)",
         "ja": "上質・頭部防凍パーツ",
         "ko": "고급 두부 방한 모듈"
       },
@@ -101896,7 +101910,7 @@
       "name": "强化头部抗冻组件",
       "names": {
         "en": "Enhanced Frostproof Helmet Mod",
-        "es": "Casco anticongelante reforzado",
+        "es": "Protector contra el frío para casco (reforzado)",
         "ja": "強化・頭部防凍パーツ",
         "ko": "강화 두부 방한 모듈"
       },
@@ -101910,7 +101924,7 @@
       "name": "特种头部抗冻组件",
       "names": {
         "en": "Special Frostproof Helmet Mod",
-        "es": "Casco anticongelante especial",
+        "es": "Protector contra el frío para casco (especial)",
         "ja": "特殊・頭部防凍パーツ",
         "ko": "특수 두부 방한 모듈"
       },
@@ -101924,7 +101938,7 @@
       "name": "头部防腐组件",
       "names": {
         "en": "Anticorrosion Helmet Mod",
-        "es": "Casco anticorrosión",
+        "es": "Revestimiento anticorrosión para casco",
         "ja": "頭部防食パーツ",
         "ko": "두부 방식 모듈"
       },
@@ -101938,7 +101952,7 @@
       "name": "普通头部防腐组件",
       "names": {
         "en": "Standard Anticorrosion Helmet Mod",
-        "es": "Casco anticorrosión estándar",
+        "es": "Revestimiento anticorrosión para casco (estándar)",
         "ja": "標準・頭部防食パーツ",
         "ko": "일반 두부 방식 모듈"
       },
@@ -101952,7 +101966,7 @@
       "name": "优质头部防腐组件",
       "names": {
         "en": "Fine Anticorrosion Helmet Mod",
-        "es": "Casco anticorrosión superior",
+        "es": "Revestimiento anticorrosión para casco (superior)",
         "ja": "上質・頭部防食パーツ",
         "ko": "고급 두부 방식 모듈"
       },
@@ -101966,7 +101980,7 @@
       "name": "强化头部防腐组件",
       "names": {
         "en": "Enhanced Anticorrosion Helmet Mod",
-        "es": "Casco anticorrosión reforzado",
+        "es": "Revestimiento anticorrosión para casco (reforzado)",
         "ja": "強化・頭部防食パーツ",
         "ko": "강화 두부 방식 모듈"
       },
@@ -101980,7 +101994,7 @@
       "name": "特种头部防腐组件",
       "names": {
         "en": "Special Anticorrosion Helmet Mod",
-        "es": "Casco anticorrosión especial",
+        "es": "Revestimiento anticorrosión para casco (especial)",
         "ja": "特殊・頭部防食パーツ",
         "ko": "특수 두부 방식 모듈"
       },
@@ -101994,7 +102008,7 @@
       "name": "头部绝缘组件",
       "names": {
         "en": "Insulated Helmet Mod",
-        "es": "Aislante de casco",
+        "es": "Aislante eléctrico para casco",
         "ja": "頭部絶縁パーツ",
         "ko": "두부 절연 모듈"
       },
@@ -102008,7 +102022,7 @@
       "name": "普通头部绝缘组件",
       "names": {
         "en": "Standard Insulated Helmet Mod",
-        "es": "Aislante de casco estándar",
+        "es": "Aislante eléctrico para casco (estándar)",
         "ja": "標準・頭部絶縁パーツ",
         "ko": "일반 두부 절연 모듈"
       },
@@ -102022,7 +102036,7 @@
       "name": "优质头部绝缘组件",
       "names": {
         "en": "Fine Insulated Helmet Mod",
-        "es": "Aislante de casco superior",
+        "es": "Aislante eléctrico para casco (superior)",
         "ja": "上質・頭部絶縁パーツ",
         "ko": "고급 두부 절연 모듈"
       },
@@ -102036,7 +102050,7 @@
       "name": "强化头部绝缘组件",
       "names": {
         "en": "Enhanced Insulated Helmet Mod",
-        "es": "Aislante de casco reforzado",
+        "es": "Aislante eléctrico para casco (reforzado)",
         "ja": "強化・頭部絶縁パーツ",
         "ko": "강화 두부 절연 모듈"
       },
@@ -102050,7 +102064,7 @@
       "name": "特种头部绝缘组件",
       "names": {
         "en": "Special Insulated Helmet Mod",
-        "es": "Aislante de casco especial",
+        "es": "Aislante eléctrico para casco (especial)",
         "ja": "特殊・頭部絶縁パーツ",
         "ko": "특수 두부 절연 모듈"
       },
@@ -102064,7 +102078,7 @@
       "name": "加厚防护组件",
       "names": {
         "en": "Padded Armor Mod",
-        "es": "Acolchado de armadura",
+        "es": "Acolchado para blindaje",
         "ja": "装甲増厚パーツ",
         "ko": "방어구 보강 모듈"
       },
@@ -102078,7 +102092,7 @@
       "name": "普通加厚防护组件",
       "names": {
         "en": "Standard Padded Armor Mod",
-        "es": "Acolchado de armadura estándar",
+        "es": "Acolchado para blindaje (estándar)",
         "ja": "標準・装甲増厚パーツ",
         "ko": "일반 방어구 보강 모듈"
       },
@@ -102092,7 +102106,7 @@
       "name": "优质加厚防护组件",
       "names": {
         "en": "Fine Padded Armor Mod",
-        "es": "Acolchado de armadura superior",
+        "es": "Acolchado para blindaje (superior)",
         "ja": "上質・装甲増厚パーツ",
         "ko": "고급 방어구 보강 모듈"
       },
@@ -102106,7 +102120,7 @@
       "name": "强化加厚防护组件",
       "names": {
         "en": "Enhanced Padded Armor Mod",
-        "es": "Acolchado de armadura reforzado",
+        "es": "Acolchado para blindaje (reforzado)",
         "ja": "強化・装甲増厚パーツ",
         "ko": "강화 방어구 보강 모듈"
       },
@@ -102120,7 +102134,7 @@
       "name": "特种加厚防护组件",
       "names": {
         "en": "Special Padded Armor Mod",
-        "es": "Acolchado de armadura especial",
+        "es": "Acolchado para blindaje (especial)",
         "ja": "特殊・装甲増厚パーツ",
         "ko": "특수 방어구 보강 모듈"
       },
@@ -102134,7 +102148,7 @@
       "name": "钢化防护组件",
       "names": {
         "en": "Hardened Armor Mod",
-        "es": "Refuerzo de armadura",
+        "es": "Refuerzo endurecido para blindaje",
         "ja": "装甲硬化パーツ",
         "ko": "방어구 경화 모듈"
       },
@@ -102148,7 +102162,7 @@
       "name": "普通钢化防护组件",
       "names": {
         "en": "Standard Hardened Armor Mod",
-        "es": "Refuerzo de armadura estándar",
+        "es": "Refuerzo endurecido para blindaje (estándar)",
         "ja": "標準・装甲硬化パーツ",
         "ko": "일반 방어구 경화 모듈"
       },
@@ -102162,7 +102176,7 @@
       "name": "优质钢化防护组件",
       "names": {
         "en": "Fine Hardened Armor Mod",
-        "es": "Refuerzo de armadura superior",
+        "es": "Refuerzo endurecido para blindaje (superior)",
         "ja": "上質・装甲硬化パーツ",
         "ko": "고급 방어구 경화 모듈"
       },
@@ -102176,7 +102190,7 @@
       "name": "强化钢化防护组件",
       "names": {
         "en": "Enhanced Hardened Armor Mod",
-        "es": "Refuerzo de armadura reforzado",
+        "es": "Refuerzo endurecido para blindaje (reforzado)",
         "ja": "強化・装甲硬化パーツ",
         "ko": "강화 방어구 경화 모듈"
       },
@@ -102190,7 +102204,7 @@
       "name": "特种钢化防护组件",
       "names": {
         "en": "Special Hardened Armor Mod",
-        "es": "Refuerzo de armadura especial",
+        "es": "Refuerzo endurecido para blindaje (especial)",
         "ja": "特殊・装甲硬化パーツ",
         "ko": "특수 방어구 경화 모듈"
       },
@@ -102204,7 +102218,7 @@
       "name": "防护隔热组件",
       "names": {
         "en": "Heatproof Armor Mod",
-        "es": "Blindaje anticalor",
+        "es": "Aislante térmico para blindaje",
         "ja": "装甲断熱パーツ",
         "ko": "방어구 단열 모듈"
       },
@@ -102218,7 +102232,7 @@
       "name": "普通防护隔热组件",
       "names": {
         "en": "Standard Heatproof Armor Mod",
-        "es": "Blindaje anticalor estándar",
+        "es": "Aislante térmico para blindaje (estándar)",
         "ja": "標準・装甲断熱パーツ",
         "ko": "일반 방어구 단열 모듈"
       },
@@ -102232,7 +102246,7 @@
       "name": "优质防护隔热组件",
       "names": {
         "en": "Fine Heatproof Armor Mod",
-        "es": "Blindaje anticalor superior",
+        "es": "Aislante térmico para blindaje (superior)",
         "ja": "上質・装甲断熱パーツ",
         "ko": "고급 방어구 단열 모듈"
       },
@@ -102246,7 +102260,7 @@
       "name": "强化防护隔热组件",
       "names": {
         "en": "Enhanced Heatproof Armor Mod",
-        "es": "Blindaje anticalor reforzado",
+        "es": "Aislante térmico para blindaje (reforzado)",
         "ja": "強化・装甲断熱パーツ",
         "ko": "강화 방어구 단열 모듈"
       },
@@ -102260,7 +102274,7 @@
       "name": "特种防护隔热组件",
       "names": {
         "en": "Special Heatproof Armor Mod",
-        "es": "Blindaje anticalor especial",
+        "es": "Aislante térmico para blindaje (especial)",
         "ja": "特殊・装甲断熱パーツ",
         "ko": "특수 방어구 단열 모듈"
       },
@@ -102274,7 +102288,7 @@
       "name": "防护疏水组件",
       "names": {
         "en": "Waterproof Armor Mod",
-        "es": "Blindaje hidrófugo",
+        "es": "Revestimiento hidrófugo para blindaje",
         "ja": "装甲撥水パーツ",
         "ko": "방어구 발수 모듈"
       },
@@ -102288,7 +102302,7 @@
       "name": "普通防护疏水组件",
       "names": {
         "en": "Standard Waterproof Armor Mod",
-        "es": "Blindaje hidrófugo estándar",
+        "es": "Revestimiento hidrófugo para blindaje (estándar)",
         "ja": "標準・装甲撥水パーツ",
         "ko": "일반 방어구 발수 모듈"
       },
@@ -102302,7 +102316,7 @@
       "name": "优质防护疏水组件",
       "names": {
         "en": "Fine Waterproof Armor Mod",
-        "es": "Blindaje hidrófugo superior",
+        "es": "Revestimiento hidrófugo para blindaje (superior)",
         "ja": "上質・装甲撥水パーツ",
         "ko": "고급 방어구 발수 모듈"
       },
@@ -102316,7 +102330,7 @@
       "name": "强化防护疏水组件",
       "names": {
         "en": "Enhanced Waterproof Armor Mod",
-        "es": "Blindaje hidrófugo reforzado",
+        "es": "Revestimiento hidrófugo para blindaje (reforzado)",
         "ja": "強化・装甲撥水パーツ",
         "ko": "강화 방어구 발수 모듈"
       },
@@ -102330,7 +102344,7 @@
       "name": "特种防护疏水组件",
       "names": {
         "en": "Special Waterproof Armor Mod",
-        "es": "Blindaje hidrófugo especial",
+        "es": "Revestimiento hidrófugo para blindaje (especial)",
         "ja": "特殊・装甲撥水パーツ",
         "ko": "특수 방어구 발수 모듈"
       },
@@ -102344,7 +102358,7 @@
       "name": "防护抗冻组件",
       "names": {
         "en": "Frostproof Armor Mod",
-        "es": "Blindaje anticongelante",
+        "es": "Protector contra el frío para blindaje",
         "ja": "装甲防凍パーツ",
         "ko": "방어구 방한 모듈"
       },
@@ -102358,7 +102372,7 @@
       "name": "普通防护抗冻组件",
       "names": {
         "en": "Standard Frostproof Armor Mod",
-        "es": "Blindaje anticongelante estándar",
+        "es": "Protector contra el frío para blindaje (estándar)",
         "ja": "標準・装甲防凍パーツ",
         "ko": "일반 방어구 방한 모듈"
       },
@@ -102372,7 +102386,7 @@
       "name": "优质防护抗冻组件",
       "names": {
         "en": "Fine Frostproof Armor Mod",
-        "es": "Blindaje anticongelante superior",
+        "es": "Protector contra el frío para blindaje (superior)",
         "ja": "上質・装甲防凍パーツ",
         "ko": "고급 방어구 방한 모듈"
       },
@@ -102386,7 +102400,7 @@
       "name": "强化防护抗冻组件",
       "names": {
         "en": "Enhanced Frostproof Armor Mod",
-        "es": "Blindaje anticongelante reforzado",
+        "es": "Protector contra el frío para blindaje (reforzado)",
         "ja": "強化・装甲防凍パーツ",
         "ko": "강화 방어구 방한 모듈"
       },
@@ -102400,7 +102414,7 @@
       "name": "特种防护抗冻组件",
       "names": {
         "en": "Special Frostproof Armor Mod",
-        "es": "Blindaje anticongelante especial",
+        "es": "Protector contra el frío para blindaje (especial)",
         "ja": "特殊・装甲防凍パーツ",
         "ko": "특수 방어구 방한 모듈"
       },
@@ -102414,7 +102428,7 @@
       "name": "防护防腐组件",
       "names": {
         "en": "Anticorrosion Armor Mod",
-        "es": "Blindaje anticorrosión",
+        "es": "Revestimiento anticorrosión para blindaje",
         "ja": "装甲防食パーツ",
         "ko": "방어구 방식 모듈"
       },
@@ -102428,7 +102442,7 @@
       "name": "普通防护防腐组件",
       "names": {
         "en": "Standard Anticorrosion Armor Mod",
-        "es": "Blindaje anticorrosión estándar",
+        "es": "Revestimiento anticorrosión para blindaje (estándar)",
         "ja": "標準・装甲防食パーツ",
         "ko": "일반 방어구 방식 모듈"
       },
@@ -102442,7 +102456,7 @@
       "name": "优质防护防腐组件",
       "names": {
         "en": "Fine Anticorrosion Armor Mod",
-        "es": "Blindaje anticorrosión superior",
+        "es": "Revestimiento anticorrosión para blindaje (superior)",
         "ja": "上質・装甲防食パーツ",
         "ko": "고급 방어구 방식 모듈"
       },
@@ -102456,7 +102470,7 @@
       "name": "强化防护防腐组件",
       "names": {
         "en": "Enhanced Anticorrosion Armor Mod",
-        "es": "Blindaje anticorrosión reforzado",
+        "es": "Revestimiento anticorrosión para blindaje (reforzado)",
         "ja": "強化・装甲防食パーツ",
         "ko": "강화 방어구 방식 모듈"
       },
@@ -102470,7 +102484,7 @@
       "name": "特种防护防腐组件",
       "names": {
         "en": "Special Anticorrosion Armor Mod",
-        "es": "Blindaje anticorrosión especial",
+        "es": "Revestimiento anticorrosión para blindaje (especial)",
         "ja": "特殊・装甲防食パーツ",
         "ko": "특수 방어구 방식 모듈"
       },
@@ -102484,7 +102498,7 @@
       "name": "防护绝缘组件",
       "names": {
         "en": "Insulated Armor Mod",
-        "es": "Aislante de armadura",
+        "es": "Aislante eléctrico para blindaje",
         "ja": "装甲絶縁パーツ",
         "ko": "방어구 절연 모듈"
       },
@@ -102498,7 +102512,7 @@
       "name": "普通防护绝缘组件",
       "names": {
         "en": "Standard Insulated Armor Mod",
-        "es": "Aislante de armadura estándar",
+        "es": "Aislante eléctrico para blindaje (estándar)",
         "ja": "標準・装甲絶縁パーツ",
         "ko": "일반 방어구 절연 모듈"
       },
@@ -102512,7 +102526,7 @@
       "name": "优质防护绝缘组件",
       "names": {
         "en": "Fine Insulated Armor Mod",
-        "es": "Aislante de armadura superior",
+        "es": "Aislante eléctrico para blindaje (superior)",
         "ja": "上質・装甲絶縁パーツ",
         "ko": "고급 방어구 절연 모듈"
       },
@@ -102526,7 +102540,7 @@
       "name": "强化防护绝缘组件",
       "names": {
         "en": "Enhanced Insulated Armor Mod",
-        "es": "Aislante de armadura reforzado",
+        "es": "Aislante eléctrico para blindaje (reforzado)",
         "ja": "強化・装甲絶縁パーツ",
         "ko": "강화 방어구 절연 모듈"
       },
@@ -102540,7 +102554,7 @@
       "name": "特种防护绝缘组件",
       "names": {
         "en": "Special Insulated Armor Mod",
-        "es": "Aislante de armadura especial",
+        "es": "Aislante eléctrico para blindaje (especial)",
         "ja": "特殊・装甲絶縁パーツ",
         "ko": "특수 방어구 절연 모듈"
       },
@@ -102610,7 +102624,7 @@
       "name": "火力单元·小",
       "names": {
         "en": "Firepower Unit S",
-        "es": "Unidad de potencia P",
+        "es": "Unidad de potencia de fuego P",
         "ja": "火力ユニット・小",
         "ko": "화력 유닛 소형"
       },
@@ -102624,7 +102638,7 @@
       "name": "火力单元·大",
       "names": {
         "en": "Firepower Unit L",
-        "es": "Unidad de potencia G",
+        "es": "Unidad de potencia de fuego G",
         "ja": "火力ユニット・大",
         "ko": "화력 유닛 대형"
       },
@@ -102638,7 +102652,7 @@
       "name": "火力单元·极",
       "names": {
         "en": "Firepower Unit EX",
-        "es": "Unidad de potencia EX",
+        "es": "Unidad de potencia de fuego EX",
         "ja": "火力ユニット・極",
         "ko": "화력 유닛 극"
       },
@@ -103271,7 +103285,7 @@
       "name": "涂装·试作型·银铁血狐",
       "names": {
         "en": "Skin - Prototype Silver Fox",
-        "es": "Aspecto - Prototipo de zorro plateado",
+        "es": "Aspecto - Prototipo de Zorro de Plata",
         "ko": "스킨 · 시제형 은빛 철혈 여우",
         "ja": "スキン・試作型・銀色の鉄血狐"
       },
@@ -103284,7 +103298,7 @@
       "name": "危区涂装·试作型·银铁血狐",
       "names": {
         "en": "Darkov Skin - Prototype Silver Fox",
-        "es": "Aspecto de Darkov - Prototipo de zorro plateado",
+        "es": "Aspecto de Darkov - Prototipo de Zorro de Plata",
         "ja": "塗装・試作型銀鉄血狐",
         "ko": "스킨 · 시제형 은빛 철혈 여우"
       },
@@ -106653,7 +106667,7 @@
       "name": "涂装·狄安娜之弩瞄准",
       "names": {
         "en": "The coating of Diana's crossbow.",
-        "es": "El revestimiento del arco cruzado de Diana.",
+        "es": "Aspecto - Mira de Ballesta de Diana",
         "ja": "スキン・ディアナの弩・サイト",
         "ko": "스킨 · 디아나의 석궁 조준경"
       },
@@ -106666,7 +106680,7 @@
       "name": "涂装·金色乐章瞄准",
       "names": {
         "en": "- I'm gonna get a coat of gold.",
-        "es": "- Voy a conseguir un abrigo de oro.",
+        "es": "Aspecto - Mira de Movimiento dorado",
         "ja": "スキン・金色の楽章・サイト",
         "ko": "스킨 · 황금 악장 조준경"
       },
@@ -106744,7 +106758,7 @@
       "name": "涂装·朱金执礼瞄准",
       "names": {
         "en": "Painting Jukin's aim.",
-        "es": "Pintura el objetivo de Jukin.",
+        "es": "Aspecto - Mira de Carmesí y oro",
         "ja": "スキン・朱金の礼節・サイト",
         "ko": "스킨 · 주홍빛 예식 조준경"
       },
@@ -106784,7 +106798,7 @@
       "name": "涂装·高能预警瞄准",
       "names": {
         "en": "Painting. High-energy alert sighting.",
-        "es": "Pintura. Avistamiento de alerta de alta energía.",
+        "es": "Aspecto - Mira de Alerta de alta energía",
         "ja": "スキン・高エネルギー警報・サイト",
         "ko": "스킨 · 고에너지 경보 조준경"
       },
@@ -107850,7 +107864,7 @@
       "name": "涂装·月下侍从",
       "names": {
         "en": "\"Small the month's waiter.\"",
-        "es": "\"Llama al camarero del mes.\"",
+        "es": "Aspecto - Ayudante bajo la luna",
         "ja": "スキン・月下の従者",
         "ko": "스킨 · 달빛 아래의 시종"
       },
@@ -107863,7 +107877,7 @@
       "name": "涂装·狂猎魔犬",
       "names": {
         "en": "Dressed rabies.",
-        "es": "Rabia vestida.",
+        "es": "Aspecto - Sabueso de la Cacería Salvaje",
         "ja": "スキン・狂猟の魔犬",
         "ko": "스킨 · 광란의 사냥개"
       },
@@ -107876,7 +107890,7 @@
       "name": "涂装·奔涌霓虹",
       "names": {
         "en": "Painting. Run-in Neon.",
-        "es": "Pintura, en Neon.",
+        "es": "Aspecto - Neón desbordante",
         "ja": "スキン・疾走するネオン",
         "ko": "스킨 · 넘치는 네온"
       },
@@ -108022,7 +108036,7 @@
       ],
       "names": {
         "en": "Skin - Silver-Trimmed Violets Muzzle",
-        "es": "Aspecto - Boca de Violetas plateadas",
+        "es": "Aspecto - Boca de cañón de Violetas plateadas",
         "ja": "スキン・銀を飾る紫の花・マズル",
         "ko": "스킨 · 은빛 자주꽃 총구"
       }
@@ -108071,7 +108085,7 @@
       "name": "涂装·朱金执礼枪口",
       "names": {
         "en": "The coating of the Junkin gun.",
-        "es": "El recubrimiento del arma de Junkin.",
+        "es": "Aspecto - Boca de cañón de Carmesí y oro",
         "ja": "スキン・朱金の礼節・マズル",
         "ko": "스킨 · 주홍빛 예식 총구"
       },
@@ -108127,7 +108141,7 @@
       ],
       "names": {
         "en": "Skin - Medal Ceremony Muzzle",
-        "es": "Aspecto - Boca de Ceremonia de condecoración",
+        "es": "Aspecto - Boca de cañón de Ceremonia de condecoración",
         "ja": "スキン・授勲式・マズル",
         "ko": "스킨 · 훈장 수여식 총구"
       }
@@ -108735,7 +108749,7 @@
       "name": "涂装·狄安娜之弩枪口",
       "names": {
         "en": "The crossbow of the coat of arms of Diana.",
-        "es": "El arco cruzado del escudo de los brazos de Diana.",
+        "es": "Aspecto - Boca de cañón de Ballesta de Diana",
         "ja": "スキン・ディアナの弩・マズル",
         "ko": "스킨 · 디아나의 석궁 총구"
       },
@@ -108761,7 +108775,7 @@
       "name": "涂装·金色乐章枪口",
       "names": {
         "en": "The gun in the coat of gold.",
-        "es": "El arma en el abrigo de oro.",
+        "es": "Aspecto - Boca de cañón de Movimiento dorado",
         "ja": "スキン・金色の楽章・マズル",
         "ko": "스킨 · 황금 악장 총구"
       },
@@ -108813,7 +108827,7 @@
       "name": "涂装·高能预警下挂",
       "names": {
         "en": "Wearing a coat, high-power alert.",
-        "es": "Usando un abrigo, alerta de alta potencia.",
+        "es": "Aspecto - Accesorio bajo el cañón de Alerta de alta energía",
         "ja": "スキン・高エネルギー警報・アンダーバレル",
         "ko": "스킨 · 고에너지 경보 하단"
       },
@@ -109255,7 +109269,7 @@
       "name": "涂装·狄安娜之弩下挂",
       "names": {
         "en": "\"The coated Diana crossbow hanging.\"",
-        "es": "\"El arco cruzado de Diana cubierto.\"",
+        "es": "Aspecto - Accesorio bajo el cañón de Ballesta de Diana",
         "ja": "スキン・ディアナの弩・アンダーバレル",
         "ko": "스킨 · 디아나의 석궁 하단"
       },
@@ -109294,7 +109308,7 @@
       "name": "涂装·金色乐章下挂",
       "names": {
         "en": "\"The painting of the gold band.\"",
-        "es": "\"La pintura de la banda de oro.\"",
+        "es": "Aspecto - Accesorio bajo el cañón de Movimiento dorado",
         "ja": "スキン・金色の楽章・アンダーバレル",
         "ko": "스킨 · 황금 악장 하단"
       },
@@ -109323,7 +109337,7 @@
       ],
       "names": {
         "en": "Skin - Silver-Trimmed Violets Underbarrel",
-        "es": "Aspecto - Bajo Cañón de Violetas plateadas",
+        "es": "Aspecto - Accesorio bajo el cañón de Violetas plateadas",
         "ja": "スキン・銀を飾る紫の花・アンダーバレル",
         "ko": "스킨 · 은빛 자주꽃 하단"
       }
@@ -109333,7 +109347,7 @@
       "name": "涂装·宣誓新生刀刃",
       "names": {
         "en": "Painting. Swearing a fresh blade.",
-        "es": "Pintura, ropa de una hoja fresca.",
+        "es": "Aspecto - Filo de Juramento de renacimiento",
         "ja": "スキン・新生の誓いの刃",
         "ko": "스킨 · 새 삶의 맹세 칼날"
       },
@@ -109619,7 +109633,7 @@
       "name": "涂装·宣誓新生握把",
       "names": {
         "en": "Painting. Pledged a new-born handshake.",
-        "es": "Pintar. Prometió un nuevo apretón de manos.",
+        "es": "Aspecto - Empuñadura de Juramento de renacimiento",
         "ja": "スキン・新生の誓い・グリップ",
         "ko": "스킨 · 새 삶의 맹세 손잡이"
       },
@@ -110022,7 +110036,7 @@
       "name": "涂装·狄安娜之弩握把",
       "names": {
         "en": "The coating of the Dianna's crossbow.",
-        "es": "El revestimiento del arco cruzado de la Dianna.",
+        "es": "Aspecto - Empuñadura de Ballesta de Diana",
         "ja": "スキン・ディアナの弩・グリップ",
         "ko": "스킨 · 디아나의 석궁 손잡이"
       },
@@ -110204,7 +110218,7 @@
       "name": "涂装·金色乐章脚架",
       "names": {
         "en": "The coating of the gold plaque.",
-        "es": "El revestimiento de la placa de oro.",
+        "es": "Aspecto - Bípode de Movimiento dorado",
         "ja": "スキン・金色の楽章のバイポッド",
         "ko": "스킨 · 황금 악장 양각대"
       },
@@ -110451,7 +110465,7 @@
       "name": "特别情报",
       "names": {
         "en": "Special Intel",
-        "es": "Intel especial",
+        "es": "Información especial",
         "ja": "特別情報",
         "ko": "특별 정보"
       },
@@ -110479,7 +110493,7 @@
       "name": "特别情报",
       "names": {
         "en": "Special Intel",
-        "es": "Intel especial",
+        "es": "Información especial",
         "ja": "特別情報",
         "ko": "특별 정보"
       },
@@ -110507,7 +110521,7 @@
       "name": "特别情报",
       "names": {
         "en": "Special Intel",
-        "es": "Intel especial",
+        "es": "Información especial",
         "ja": "特別情報",
         "ko": "특별 정보"
       },
@@ -122774,7 +122788,7 @@
       "name": "背包扩容模块",
       "names": {
         "en": "Bag Expansion",
-        "es": "Ampliación de mochila",
+        "es": "Módulo de ampliación de mochila",
         "ja": "バッグ拡張モジュール",
         "ko": "가방 확장 모듈"
       },
@@ -122788,7 +122802,7 @@
       "name": "仓储扩容模块",
       "names": {
         "en": "Storage Expansion",
-        "es": "Ampliación de almacén",
+        "es": "Módulo de ampliación de almacén",
         "ja": "倉庫拡張モジュール",
         "ko": "창고 확장 모듈"
       },
@@ -122830,7 +122844,7 @@
       "name": "幸运体验卡",
       "names": {
         "en": "Luck Trial Card",
-        "es": "Tarjeta de suerte de prueba",
+        "es": "Tarjeta de prueba de la suerte",
         "ja": "幸運体験カード",
         "ko": "행운 체험 카드"
       },
@@ -124594,7 +124608,9 @@
         "0",
         "[48]"
       ],
-      "names": {}
+      "names": {
+        "es": "Sin nombre"
+      }
     },
     {
       "id": 52040102,
@@ -124617,7 +124633,9 @@
         "0",
         "[48]"
       ],
-      "names": {}
+      "names": {
+        "es": "Sin nombre"
+      }
     },
     {
       "id": 52040202,
@@ -127062,7 +127080,9 @@
         "0",
         "[48]"
       ],
-      "names": {}
+      "names": {
+        "es": "Sin nombre"
+      }
     },
     {
       "id": 72010402,
@@ -131202,7 +131222,7 @@
       "name": "基础通讯材料",
       "names": {
         "en": "Basic Comms Supplies",
-        "es": "Material de comunicación",
+        "es": "Material básico de comunicaciones",
         "ja": "基礎通信資材",
         "ko": "기초 통신 자재"
       },
@@ -131216,7 +131236,7 @@
       "name": "瓦良格帮据点钥匙",
       "names": {
         "en": "Varyag Base Key",
-        "es": "Llave de la base Varyag",
+        "es": "Llave de la base de los Varyag",
         "ja": "ヴァリャーグ拠点の鍵",
         "ko": "바랴그 기지 열쇠"
       },
@@ -131230,7 +131250,7 @@
       "name": "信号塔维修方案",
       "names": {
         "en": "Tower Repair Plan",
-        "es": "Plan de reparación de antena",
+        "es": "Plan de reparación de la torre de señales",
         "ja": "電波塔修理計画",
         "ko": "송신탑 수리 계획"
       },
@@ -131244,7 +131264,7 @@
       "name": "巢心堡大门钥匙",
       "names": {
         "en": "Nest Fortress Key",
-        "es": "Llave de la fortaleza",
+        "es": "Llave de la puerta de la fortaleza del nido",
         "ja": "巣心砦の門の鍵",
         "ko": "둥지 요새 정문 열쇠"
       },
@@ -131300,7 +131320,7 @@
       "name": "宿舍2楼钥匙",
       "names": {
         "en": "Dorm 2F Key",
-        "es": "Llave de residencia 2.º",
+        "es": "Llave de la segunda planta de la residencia",
         "ja": "宿舎2階の鍵",
         "ko": "숙소 2층 열쇠"
       },
@@ -131342,7 +131362,7 @@
       "name": "加油站钥匙",
       "names": {
         "en": "Gas Station Key",
-        "es": "Llave de gasolinera",
+        "es": "Llave de la gasolinera",
         "ja": "給油所の鍵",
         "ko": "주유소 열쇠"
       },
@@ -132665,7 +132685,7 @@
       "name": "跃行脱兔",
       "names": {
         "en": "Prancing Bunny",
-        "es": "Prancing Bunny",
+        "es": "Conejita Saltarín",
         "ko": "뛰어오른 토끼",
         "ja": "跳ねる脱兎"
       },
@@ -132682,7 +132702,7 @@
       "name": "克罗丽科的训练服",
       "names": {
         "en": "Krolik's Training Outfit",
-        "es": "Krolik's Training Outfit",
+        "es": "Traje de entrenamiento de Krolik",
         "ko": "캐롤릭의 훈련복",
         "ja": "キャロリックの訓練服"
       },
@@ -132699,7 +132719,7 @@
       "name": "测试人员",
       "names": {
         "en": "Tester",
-        "es": "Tester",
+        "es": "Personaje de prueba",
         "ko": "테스트 요원",
         "ja": "テスター"
       },
@@ -132712,7 +132732,7 @@
       "name": "测试人员",
       "names": {
         "en": "Tester",
-        "es": "Tester",
+        "es": "Personaje de prueba",
         "ko": "테스트 요원",
         "ja": "テスター"
       },
@@ -132725,7 +132745,7 @@
       "name": "测试人员",
       "names": {
         "en": "Tester",
-        "es": "Tester",
+        "es": "Personaje de prueba",
         "ko": "테스트 요원",
         "ja": "テスター"
       },
@@ -132738,7 +132758,7 @@
       "name": "测试人员",
       "names": {
         "en": "Tester",
-        "es": "Tester",
+        "es": "Personaje de prueba",
         "ko": "테스트 요원",
         "ja": "テスター"
       },
@@ -132751,7 +132771,7 @@
       "name": "测试人员",
       "names": {
         "en": "Tester",
-        "es": "Tester",
+        "es": "Personaje de prueba",
         "ko": "테스트 요원",
         "ja": "テスター"
       },
@@ -132764,7 +132784,7 @@
       "name": "测试人员",
       "names": {
         "en": "Tester",
-        "es": "Tester",
+        "es": "Personaje de prueba",
         "ko": "테스트 요원",
         "ja": "テスター"
       },
@@ -132794,7 +132814,7 @@
       "name": "纳美西丝的训练服",
       "names": {
         "en": "Nemesis' Training Outfit",
-        "es": "Nemesis' Training Outfit",
+        "es": "Traje de entrenamiento de Nemesis",
         "ko": "네메시스의 훈련복",
         "ja": "ネメシスの訓練服"
       },
@@ -132862,7 +132882,7 @@
       "name": "静默心声",
       "names": {
         "en": "Silent Heart",
-        "es": "Corazón silencioso",
+        "es": "Sentimientos no expresados",
         "ko": "고요한 마음",
         "ja": "静かな心の声"
       },
@@ -132879,7 +132899,7 @@
       "name": "寇尔芙的训练服",
       "names": {
         "en": "Colphne's Training Outfit",
-        "es": "El equipo de entrenamiento de Colphne",
+        "es": "Traje de entrenamiento de Colphne",
         "ko": "콜펜의 훈련복",
         "ja": "コルフェンの訓練服"
       },
@@ -132896,7 +132916,7 @@
       "name": "测试人员",
       "names": {
         "en": "Tester",
-        "es": "Tester",
+        "es": "Personaje de prueba",
         "ko": "테스트 요원",
         "ja": "テスター"
       },
@@ -132960,7 +132980,7 @@
       "name": "测试人员",
       "names": {
         "en": "Tester",
-        "es": "Tester",
+        "es": "Personaje de prueba",
         "ko": "테스트 요원",
         "ja": "テスター"
       },
@@ -133024,7 +133044,7 @@
       "name": "测试人员",
       "names": {
         "en": "Tester",
-        "es": "Tester",
+        "es": "Personaje de prueba",
         "ko": "테스트 요원",
         "ja": "テスター"
       },
@@ -133089,7 +133109,7 @@
       "name": "闪电的训练服",
       "names": {
         "en": "Groza's Training Outfit",
-        "es": "El equipo de entrenamiento de Groza",
+        "es": "Traje de entrenamiento de Groza",
         "ko": "그로자의 훈련복",
         "ja": "グローザの訓練服"
       },
@@ -133123,7 +133143,7 @@
       "name": "测试人员",
       "names": {
         "en": "Tester",
-        "es": "Tester",
+        "es": "Personaje de prueba",
         "ko": "테스트 요원",
         "ja": "テスター"
       },
@@ -133340,7 +133360,7 @@
       "name": "晴空巡航",
       "names": {
         "en": "Horizon Cruise",
-        "es": "Horizonte",
+        "es": "Crucero horizonte",
         "ko": "맑은 하늘의 순항",
         "ja": "晴天クルーズ"
       },
@@ -133374,7 +133394,7 @@
       "name": "夏日投手",
       "names": {
         "en": "Summer Pitcher",
-        "es": "Carnicero de verano",
+        "es": "Lanzador de Verano",
         "ko": "여름의 투수",
         "ja": "夏のピッチャー"
       },
@@ -133408,7 +133428,7 @@
       "name": "义薄云天",
       "names": {
         "en": "Pinnacle of Virtue",
-        "es": "Pinnacle de Virtud",
+        "es": "Cima de la virtud",
         "ko": "하늘을 찌르는 의기",
         "ja": "義気天を衝く"
       },
@@ -133561,7 +133581,7 @@
       "name": "御雪凌霜",
       "names": {
         "en": "Siberian Slide",
-        "es": "Siberian Slide",
+        "es": "Deslizamiento siberiano",
         "ko": "눈서리를 넘어",
         "ja": "雪と霜を越えて"
       },
@@ -133612,7 +133632,7 @@
       "name": "花影重",
       "names": {
         "en": "Embroidered Bamboo, Blooming Shadows",
-        "es": "Bambú bordado, sombras en flor",
+        "es": "Sombras en flor",
         "ko": "겹꽃 그림자",
         "ja": "幾重の花影"
       },
@@ -133884,7 +133904,7 @@
       "name": "疾风裂焰",
       "names": {
         "en": "Flurry Crimson",
-        "es": "Flurry Crimson",
+        "es": "Ráfaga carmesí",
         "ko": "질풍과 화염",
         "ja": "疾風と烈火"
       },
@@ -133934,7 +133954,7 @@
       "name": "学府风尚",
       "names": {
         "en": "Vivi Sometimes Hides Her Molotovs",
-        "es": "Vivi A veces esconde a sus molotovs",
+        "es": "Estilo académico",
         "ko": "학원의 유행",
         "ja": "キャンパススタイル"
       },
@@ -134036,7 +134056,7 @@
       "name": "睡醒的人鱼",
       "names": {
         "en": "Stirring Mermaid",
-        "es": "Sirena agitada",
+        "es": "Sirena cautivadora",
         "ko": "잠에서 깬 인어",
         "ja": "目覚めた人魚"
       },
@@ -134360,7 +134380,7 @@
       "name": "甜心奇迹",
       "names": {
         "en": "Miracle Sweetheart",
-        "es": "Corazón de Milagro",
+        "es": "Milagro Dulce",
         "ko": "달콤한 기적",
         "ja": "スイートミラクル"
       },
@@ -134394,7 +134414,7 @@
       "name": "骄阳般起舞",
       "names": {
         "en": "Dance Like the Blazing Sun",
-        "es": "Baile como el sol que apasiona",
+        "es": "Baila como el sol llameante",
         "ko": "태양처럼 춤추며",
         "ja": "太陽のように踊れ"
       },
@@ -134462,7 +134482,7 @@
       "name": "钻石之花",
       "names": {
         "en": "Diamond Flower",
-        "es": "Diamante de flores",
+        "es": "Flor de diamante",
         "ko": "다이아몬드 꽃",
         "ja": "ダイヤの花"
       },
@@ -134615,7 +134635,7 @@
       "name": "太阳永不升起",
       "names": {
         "en": "The Sun Never Rises",
-        "es": "El Sol nunca se levanta",
+        "es": "El sol nunca sale",
         "ko": "태양은 뜨지 않는다",
         "ja": "太陽は昇らない"
       },
@@ -134785,7 +134805,7 @@
       "name": "奇妙山药饼",
       "names": {
         "en": "Magical Yam Cakes",
-        "es": "Pastelitos de ñame mágicos",
+        "es": "Delicioso pastel de ñame",
         "ko": "신비한 참마전",
         "ja": "不思議な山芋餅"
       },
@@ -134937,7 +134957,7 @@
       "name": "星夜华尔兹",
       "names": {
         "en": "Starlit Waltz",
-        "es": "Starlit Waltz",
+        "es": "Vals iluminado por estrellas",
         "ko": "별밤의 왈츠",
         "ja": "星夜のワルツ"
       },
@@ -135552,7 +135572,7 @@
       "name": "断奏华彩",
       "names": {
         "en": "Breaks the radiance",
-        "es": "Rompe el resplandor",
+        "es": "Cadencia en staccato",
         "ko": "끊어진 카덴차",
         "ja": "スタッカートの彩り"
       },
@@ -135646,7 +135666,7 @@
       "image": "/catalog/costumes/1108901.webp",
       "names": {
         "en": "Banquet Observer",
-        "es": "Observadora del banquete",
+        "es": "Observadora de la recepción",
         "ko": "연회 관찰자",
         "ja": "パーティーの観測者"
       }
@@ -137143,7 +137163,7 @@
       "name": "涂装·因戈尔夫50",
       "names": {
         "en": "Skin - .50BMG Anti-Materiel Rifle",
-        "es": "Aspecto - Fusil antimaterial .50BMG",
+        "es": "Aspecto: Fusil antimaterial .50BMG",
         "ko": "스킨 · .50 BMG 대물소총",
         "ja": "スキン・イングルフ50"
       },
@@ -137426,7 +137446,7 @@
       "name": "涂装·旧式因戈尔夫50",
       "names": {
         "en": "Skin - Retired .50BMG Anti-Materiel Rifle",
-        "es": "Aspecto - Fusil antimaterial .50BMG retirado",
+        "es": "Aspecto: Fusil antimaterial .50BMG retirado",
         "ko": "스킨 · 구형 .50 BMG 대물소총",
         "ja": "スキン・旧式イングルフ50"
       },
@@ -138227,7 +138247,7 @@
       "image": "/catalog/weapons/10893.webp",
       "names": {
         "en": "Skin - Liminal Storm",
-        "es": "Aspecto - Tormenta liminal",
+        "es": "Aspecto - Tormenta umbral",
         "ko": "스킨 · 경계의 폭풍",
         "ja": "スキン・境界の嵐"
       }
@@ -138919,7 +138939,7 @@
       "name": "涂装·旧式铁鬣",
       "names": {
         "en": "Skin - Retired Iron Mane",
-        "es": "Aspecto - Melena de hierro retirada",
+        "es": "Aspecto - Melena de Hierro retirada",
         "ko": "스킨 · 구형 강철 갈기",
         "ja": "スキン・旧式鉄のたてがみ"
       },
@@ -139627,7 +139647,7 @@
       "name": "涂装·试作型·银铁血狐",
       "names": {
         "en": "Skin - Prototype Silver Fox",
-        "es": "Aspecto - Prototipo de zorro plateado",
+        "es": "Aspecto - Prototipo de Zorro de Plata",
         "ko": "스킨 · 시제형 은빛 철혈 여우",
         "ja": "スキン・試作型・銀色の鉄血狐"
       },
@@ -139639,7 +139659,7 @@
       "name": "危区涂装·试作型·银铁血狐",
       "names": {
         "en": "Darkov Skin - Prototype Silver Fox",
-        "es": "Aspecto de Darkov - Prototipo de zorro plateado",
+        "es": "Aspecto de Darkov - Prototipo de Zorro de Plata",
         "ko": "스킨 · 탐사 · 시제형 은빛 철혈 여우",
         "ja": "危険区域スキン・試作型・銀色の鉄血狐"
       },

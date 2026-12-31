@@ -24,7 +24,7 @@ for (const row of outfits.values()) {
 export const referencePrice = {
   zh: '同价档参考，未收录该衣装的国际服原价',
   en: 'Same-tier reference. Global list price unavailable for this outfit.',
-  es: 'Referencia del mismo precio. Falta el precio global de este traje.',
+  es: 'Precio orientativo de la misma categoría. No se conoce el precio original del atuendo en el servidor global.',
   ko: '같은 티어의 참고 가격입니다. 이 의상의 글로벌 서버 정가는 등록되지 않았습니다.',
   ja: '同価格帯の参考値。この衣装のグローバル版定価は未収録です。',
 };
