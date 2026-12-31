@@ -23,8 +23,12 @@ namespace Griffin.GameServer.Services.Darkov
             Medical,
             Grenade,
             Material,
+            AdvMaterial,
+            AmmoMaterial,
+            SupplyMaterial,
             Blueprint,
             Valuable,
+            DogTag,
             TacticalUnit,
         }
 
@@ -66,6 +70,7 @@ namespace Griffin.GameServer.Services.Darkov
                 if (id is >= 3_000_000u and <= 400_000_000u)
                     rankById[id] = (int)row.U(9);
             }
+            var esItems = RawTables.ById("EsItemData");
 
             // Dedup identical (cat, rank, cfg, count) pairs while keeping their max official weight
             var dedup = new Dictionary<(LootCat, int, uint, uint), int>();
@@ -73,7 +78,7 @@ namespace Griffin.GameServer.Services.Darkov
             {
                 foreach (var (cfg, count, weight) in Entries(row.Str(2)))
                 {
-                    if (!TryClassify(cfg, out LootCat lootCat))
+                    if (!TryClassify(cfg, esItems, out LootCat lootCat))
                         continue;
                     int rank = rankById.GetValueOrDefault(cfg, 0);
                     if (rank is < 1 or > 6)
@@ -110,7 +115,7 @@ namespace Griffin.GameServer.Services.Darkov
             return cat;
         }
 
-        private static bool TryClassify(uint cfg, out LootCat category)
+        private static bool TryClassify(uint cfg, IReadOnlyDictionary<ulong, PbMsg> esItems, out LootCat category)
         {
             // Exclude quest-exclusive, mission-only, and boss-proof items from generic/tiered loot pools
             if (cfg / 1000u == 302255u || cfg == 3024304u)
@@ -138,9 +143,26 @@ namespace Griffin.GameServer.Services.Darkov
                     category = cfg / 1000u == 3054u ? LootCat.ArmorAccessory : LootCat.Armor;
                     return true;
                 case 302:
+                    // Official EsItemData classification (verified across all 14 captures & EsItemData f25/f26):
+                    //   - 30253xx: Blueprints (方案)
+                    //   - 3024401: DogTag (锈蚀身份牌, enemy-corpse exclusive)
+                    //   - f26 == 1 (30240xx 酒 / 30241xx 矿石宝石黄金晶条 / 30242xx 罐头): true sellable Valuables
+                    //   - 30219xx 火药 / 30220xx 弹头: AmmoMaterial (弹药箱 / 敌人盒子 / 材料箱)
+                    //   - 30229xx 注射液 / 30231xx 能量单元 / 30235xx 装甲板 / 3025405 碳纤维: SupplyMaterial (补给箱 / 杂物箱)
+                    //   - f25 == 1 (30252xx 枪械组件 / 30254xx 光导纤维束等 / 30202xx 玻璃 / 30204xx 防弹板): AdvMaterial (材料箱 / 杂物箱III / 敌人盒子)
+                    //   - remaining 302xx (塑料/螺丝/金属管/传感器/结构件/电路板/特种化工): Material
                     uint sub = cfg / 100u;
                     if (sub == 30253u) { category = LootCat.Blueprint; return true; }
-                    if (sub is >= 30240u and <= 30244u or 30252u or 30254u) { category = LootCat.Valuable; return true; }
+                    if (sub == 30244u) { category = LootCat.DogTag; return true; }
+                    PbMsg? row = esItems.GetValueOrDefault(cfg);
+                    if (row is not null && row.U(26) == 1) { category = LootCat.Valuable; return true; }
+                    if (sub is 30219u or 30220u) { category = LootCat.AmmoMaterial; return true; }
+                    if (sub is 30229u or 30231u or 30235u || cfg == 3025405u) { category = LootCat.SupplyMaterial; return true; }
+                    if ((row is not null && row.U(25) == 1) || sub is 30202u or 30204u or 30252u or 30254u)
+                    {
+                        category = LootCat.AdvMaterial;
+                        return true;
+                    }
                     category = LootCat.Material;
                     return true;
                 default:
@@ -241,46 +263,47 @@ namespace Griffin.GameServer.Services.Darkov
             int sourceTier;
             int minRolls, maxRolls;
             (LootCat Cat, int Weight)[] profileWeights;
+            LootCat[] guaranteedCats = [];
 
             if (corpse)
             {
                 if (enemyRank >= 3)
                 {
-                    // T6: Boss corpse
+                    // T6: Boss corpse (Cfg=1005, kind=405)
                     sourceTier = 6;
                     minRolls = 4; maxRolls = 6;
                     profileWeights =
                     [
-                        (LootCat.Armor, 24), (LootCat.WeaponMod, 22), (LootCat.Valuable, 20),
-                        (LootCat.TacticalUnit, 14), (LootCat.Ammo, 14), (LootCat.ArmorPlugin, 10), (LootCat.Medical, 8),
+                        (LootCat.Armor, 24), (LootCat.WeaponMod, 20), (LootCat.Valuable, 18),
+                        (LootCat.TacticalUnit, 14), (LootCat.Ammo, 12), (LootCat.ArmorPlugin, 8), (LootCat.Blueprint, 4),
                     ];
                 }
                 else if (enemyRank == 2)
                 {
-                    // T4: Elite enemy corpse
+                    // T4: Elite enemy corpse (Cfg=1004, kind=404; verified across official captures: Blueprint + AdvMaterial + Mod + Armor + Ammo + Grenade)
                     sourceTier = 4;
                     minRolls = 3; maxRolls = 4;
                     profileWeights =
                     [
-                        (LootCat.Ammo, 24), (LootCat.Armor, 20), (LootCat.WeaponMod, 16),
-                        (LootCat.Medical, 16), (LootCat.Valuable, 14), (LootCat.ArmorPlugin, 10), (LootCat.Material, 10),
+                        (LootCat.Blueprint, 24), (LootCat.AdvMaterial, 24), (LootCat.WeaponMod, 16),
+                        (LootCat.Armor, 14), (LootCat.Ammo, 12), (LootCat.ArmorPlugin, 6), (LootCat.Grenade, 4),
                     ];
                 }
                 else
                 {
-                    // T0: Normal enemy corpse
+                    // T0: Normal enemy corpse (Cfg=1001, kind=401; verified across 94 official corpses: DogTag + AmmoMaterial + AdvMaterial + Ammo + Armor, 0% Medical)
                     sourceTier = 0;
-                    minRolls = 2; maxRolls = 3;
+                    minRolls = 2; maxRolls = 4;
                     profileWeights =
                     [
-                        (LootCat.Ammo, 30), (LootCat.Material, 24), (LootCat.Valuable, 16),
-                        (LootCat.Medical, 14), (LootCat.Armor, 10), (LootCat.Grenade, 4), (LootCat.ArmorPlugin, 2),
+                        (LootCat.DogTag, 24), (LootCat.AmmoMaterial, 22), (LootCat.Ammo, 22),
+                        (LootCat.AdvMaterial, 22), (LootCat.Armor, 10),
                     ];
                 }
             }
             else
             {
-                (sourceTier, minRolls, maxRolls, profileWeights) = ContainerProfile(kind);
+                (sourceTier, minRolls, maxRolls, profileWeights, guaranteedCats) = ContainerProfile(kind);
             }
 
             // Base 5%-quantized probability table [R1..R6] (sum = 100) for (effectiveWl, sourceTier)
@@ -296,7 +319,7 @@ namespace Griffin.GameServer.Services.Darkov
             if (bonusShifts > 0)
                 ApplyFivePercentShift(rankProbs, bonusShifts);
 
-            int rollCount = rng.Next(minRolls, maxRolls + 1);
+            int rollCount = Math.Max(guaranteedCats.Length, rng.Next(minRolls, maxRolls + 1));
             var catalog = GetCatalog();
             var result = new List<DItem?>(rollCount);
             var pickedUnique = new HashSet<uint>();
@@ -305,12 +328,14 @@ namespace Griffin.GameServer.Services.Darkov
             for (int i = 0; i < rollCount; i++)
             {
                 int targetRank = PickRankFromTable(rng, rankProbs);
-                LootCat chosenCat = PickCategoryForRank(rng, profileWeights, catalog, targetRank);
+                LootCat chosenCat = i < guaranteedCats.Length
+                    ? guaranteedCats[i]
+                    : PickCategoryForRank(rng, profileWeights, catalog, targetRank);
                 int actualRank = HighestRankAtOrBelow(catalog.AvailableRanks[chosenCat], targetRank);
                 if (!catalog.Buckets.TryGetValue((chosenCat, actualRank), out var bucket) || bucket.Count == 0)
                     continue;
                 DropEntry entry = PickEntry(rng, bucket, pickedUnique);
-                if (entry.Count == 1)
+                if (entry.Count == 1 || i < guaranteedCats.Length)
                     pickedUnique.Add(entry.Cfg);
                 if (entry.Rank > maxRankSeen)
                     maxRankSeen = entry.Rank;
@@ -416,85 +441,118 @@ namespace Griffin.GameServer.Services.Darkov
             }
         }
 
-        private static (int Tier, int MinRolls, int MaxRolls, (LootCat, int)[] Weights) ContainerProfile(uint kind) => kind switch
+        /// <summary>
+        /// Container-specific loot pools calibrated against all 14 official CN captures (225 real-raid boxes + 97 corpses):
+        /// each crate type only drops items belonging to its official theme (e.g. 杂物箱I/II = materials + valuables + grenades, 0% ammo/meds;
+        /// 弹药箱 = 2 guaranteed ammo + ammo materials/grenades, 0% meds/armor/valuables; 补给箱 = 3..6 stacks of meds + supply materials + grenades;
+        /// 材料箱 = craft materials + blueprints, 0% sellable valuables/ammo/meds; 密藏箱 = 4..7 stacks of meds + ammo + blueprints + gear).
+        /// </summary>
+        private static (int Tier, int MinRolls, int MaxRolls, (LootCat, int)[] Weights, LootCat[] Guaranteed) ContainerProfile(uint kind) => kind switch
         {
-            // T1: 杂物箱I / 杂物I (Tier 1 common junk)
-            144 or 147 => (1, 2, 3,
+            // T1: 杂物箱I / 杂物I / 通用杂物箱 (n=61 official: SupplyMaterial/Material ~57%, Valuable ~31%, Grenade ~8%; 0% Ammo/Medical/Armor/Mod)
+            122 or 123 or 124 or 140 or 144 or 147 => (1, 2, 3,
             [
-                (LootCat.Material, 46), (LootCat.Valuable, 30), (LootCat.Medical, 14),
-                (LootCat.Ammo, 10),
-            ]),
+                (LootCat.SupplyMaterial, 30), (LootCat.Material, 30), (LootCat.Valuable, 30), (LootCat.Grenade, 10),
+            ], []),
 
-            // T2: 杂物箱II / 杂物II / 损毁的好兵 (Tier 2 mid containers)
-            105 or 119 or 145 or 148 or 197 or 198 => (2, 2, 3,
+            // T2: 杂物箱II / 杂物II / 损毁的好兵 (n=30 official: Material/SupplyMaterial ~53%, Valuable ~32%, Grenade ~15%; 0% Ammo/Medical/Armor/Mod)
+            105 or 119 or 145 or 148 or 197 or 198 => (2, 2, 4,
             [
-                (LootCat.Material, 32), (LootCat.Valuable, 28), (LootCat.Medical, 14),
-                (LootCat.Ammo, 10), (LootCat.ArmorPlugin, 6), (LootCat.Armor, 6), (LootCat.Blueprint, 4),
-            ]),
+                (LootCat.Material, 30), (LootCat.SupplyMaterial, 26), (LootCat.Valuable, 32), (LootCat.Grenade, 12),
+            ], []),
 
-            // T3: 杂物箱III / 杂物III / 重要杂物 (Tier 3 common high-value crates; below Vaults)
-            112 or 146 or 149 or 154 or 155 or 156 or 191 or 192 or 193 => (3, 3, 4,
+            // T3: 杂物箱III / 杂物III / 重要杂物 (n=6 official: AdvMaterial + Valuable + Material + AmmoMaterial + Grenade + rare Blueprint/ArmorPlugin; 0% Ammo/Medical/Armor/Mod)
+            112 or 146 or 149 or 154 or 155 or 156 or 191 or 192 or 193 => (3, 2, 5,
             [
-                (LootCat.Valuable, 32), (LootCat.Material, 26), (LootCat.ArmorPlugin, 12),
-                (LootCat.WeaponMod, 10), (LootCat.Blueprint, 10), (LootCat.TacticalUnit, 6), (LootCat.ArmorAccessory, 4),
-            ]),
+                (LootCat.AdvMaterial, 34), (LootCat.Valuable, 28), (LootCat.Material, 14),
+                (LootCat.AmmoMaterial, 8), (LootCat.Grenade, 8), (LootCat.Blueprint, 4), (LootCat.ArmorPlugin, 4),
+            ], []),
 
-            // T5: 密藏箱 / 密码密藏箱 / 被封锁宝箱 / 被封锁密藏箱 (High-tier Vaults & Safes!)
-            111 or 113 or 126 or 152 or 153 or 183 => (5, 3, 5,
+            // T5: 被封锁密藏箱 / 被封锁宝箱 (n=2 official: 5..7 stacks, Medical + Ammo + Blueprint + Armor + WeaponMod + Valuable)
+            126 or 153 => (5, 5, 7,
             [
-                (LootCat.Valuable, 30), (LootCat.Armor, 18), (LootCat.WeaponMod, 18),
-                (LootCat.TacticalUnit, 14), (LootCat.ArmorPlugin, 12), (LootCat.ArmorAccessory, 8),
-            ]),
+                (LootCat.Medical, 20), (LootCat.Ammo, 20), (LootCat.Blueprint, 16),
+                (LootCat.Armor, 14), (LootCat.WeaponMod, 12), (LootCat.Valuable, 10),
+                (LootCat.TacticalUnit, 4), (LootCat.ArmorPlugin, 4),
+            ], [LootCat.Medical, LootCat.Ammo]),
 
-            // T6: 空投物资箱 / 武造储藏箱 (Top-tier Airdrops & Weapon Vaults!)
+            // T5: 密藏箱 / 密码密藏箱 (n=4 official: 4..5 stacks, Medical + Ammo + Blueprint + Armor + WeaponMod + Valuable)
+            111 or 113 or 152 or 183 => (5, 4, 5,
+            [
+                (LootCat.Medical, 20), (LootCat.Ammo, 20), (LootCat.Blueprint, 16),
+                (LootCat.Armor, 14), (LootCat.WeaponMod, 12), (LootCat.Valuable, 10),
+                (LootCat.TacticalUnit, 4), (LootCat.ArmorPlugin, 4),
+            ], [LootCat.Medical, LootCat.Ammo]),
+
+            // T6: 空投物资箱 / 武造储藏箱 (Top-tier Airdrops & Weapon Vaults)
             110 or 159 or 195 or 196 => (6, 4, 6,
             [
-                (LootCat.Armor, 24), (LootCat.WeaponMod, 24), (LootCat.Ammo, 18),
-                (LootCat.TacticalUnit, 14), (LootCat.Valuable, 12), (LootCat.Medical, 8),
-            ]),
+                (LootCat.Armor, 24), (LootCat.WeaponMod, 22), (LootCat.Ammo, 18),
+                (LootCat.TacticalUnit, 14), (LootCat.Valuable, 12), (LootCat.Medical, 6), (LootCat.Blueprint, 4),
+            ], []),
 
-            // T3: 装备箱 (Armor / Helmet / Backpack crates)
-            107 or 121 or 139 or 141 or 182 or 184 => (3, 2, 3,
+            // T3: 装备箱 / 特殊装备箱 (Armor / Helmet / Backpack + ArmorPlugin / ArmorAccessory / Armor craft materials; 0% Ammo/Medical/Mod/Valuable)
+            107 or 121 or 139 or 141 or 182 or 184 or 902 => (3, 2, 3,
             [
-                (LootCat.Armor, 60), (LootCat.ArmorPlugin, 26), (LootCat.ArmorAccessory, 14),
-            ]),
+                (LootCat.Armor, 48), (LootCat.ArmorPlugin, 22), (LootCat.ArmorAccessory, 12),
+                (LootCat.SupplyMaterial, 10), (LootCat.Material, 8),
+            ], [LootCat.Armor]),
 
-            // T3: 配件箱 (Weapon attachment crates)
-            143 or 185 => (3, 2, 3,
+            // T3: 配件箱 / 武器箱 / 特殊配件箱 (WeaponMod + Blueprint + industrial materials + small Grenade; 0% Ammo/Medical/Armor/Valuable)
+            134 or 143 or 185 or 903 => (3, 2, 3,
             [
-                (LootCat.WeaponMod, 75), (LootCat.Blueprint, 25),
-            ]),
+                (LootCat.WeaponMod, 52), (LootCat.Blueprint, 22), (LootCat.Material, 18), (LootCat.Grenade, 8),
+            ], [LootCat.WeaponMod]),
 
-            // T1: 弹药箱 / 投掷箱 (Ammo & Grenade crates)
-            106 or 120 or 127 or 138 or 150 or 180 or 186 or 187 => (1, 2, 3,
+            // T1: 弹药箱 / 特殊弹药箱 (n=16 official: 16/16 gave 2 Ammo stacks + optional AmmoMaterial 弹头/火药 + small Grenade; 0% Medical/Armor/Valuable/Mod)
+            106 or 120 or 127 or 138 or 150 or 180 or 186 or 901 => (1, 2, 4,
             [
-                (LootCat.Ammo, 82), (LootCat.Grenade, 18),
-            ]),
+                (LootCat.Ammo, 35), (LootCat.AmmoMaterial, 45), (LootCat.Grenade, 20),
+            ], [LootCat.Ammo, LootCat.Ammo]),
 
-            // T1: 补给箱 / 修理箱 (Medical, Repair plates, Stims, Radiators)
-            103 or 104 or 117 or 118 or 136 or 137 or 151 or 181 or 188 => (1, 2, 4,
+            // T1: 投掷箱 (kind 187, EsInterMainData f3=301: 100% pure Grenades)
+            187 => (1, 2, 3,
             [
-                (LootCat.Medical, 82), (LootCat.Grenade, 18),
-            ]),
+                (LootCat.Grenade, 100),
+            ], []),
 
-            // T1: 材料箱 (Crafting materials)
-            102 or 116 or 142 => (1, 3, 4,
+            // T1: 补给箱 / 补给 (n=11 official: 3..7 stacks avg 4.5 — MORE items! Guaranteed 2 Medical + SupplyMaterial 碳纤维/装甲板/能量单元/注射液 + small Grenade; 0% Ammo/Armor/Mod/Valuable)
+            103 or 104 or 117 or 118 or 151 or 181 or 188 or 906 => (1, 3, 6,
             [
-                (LootCat.Material, 84), (LootCat.Blueprint, 16),
-            ]),
+                (LootCat.SupplyMaterial, 65), (LootCat.Medical, 25), (LootCat.Grenade, 10),
+            ], [LootCat.Medical, LootCat.Medical]),
+
+            // T1: 修理箱 / 维修箱 / 特殊药品箱 (Medical + SupplyMaterial; 0% Ammo/Armor/Mod/Valuable/Grenade)
+            136 or 137 or 904 => (1, 2, 4,
+            [
+                (LootCat.Medical, 70), (LootCat.SupplyMaterial, 30),
+            ], [LootCat.Medical]),
+
+            // T1: 材料箱 / 特殊材料箱 (n=10 official: 3..5 stacks avg 4.0, AdvMaterial 光导纤维束/枪械组件 + AmmoMaterial/Material + Blueprint + tiny Grenade; 0% Sellable Valuable/Ammo/Medical/Armor/Mod)
+            102 or 116 or 142 or 905 => (1, 3, 5,
+            [
+                (LootCat.AdvMaterial, 38), (LootCat.AmmoMaterial, 24), (LootCat.Material, 14),
+                (LootCat.Blueprint, 20), (LootCat.Grenade, 4),
+            ], [LootCat.AdvMaterial]),
 
             // T3: 装备插件箱 (kind 189)
             189 => (3, 2, 3,
             [
                 (LootCat.ArmorPlugin, 85), (LootCat.ArmorAccessory, 15),
-            ]),
+            ], []),
+
+            // T4: 名枪插件道具 (kind 190)
+            190 => (4, 2, 3,
+            [
+                (LootCat.WeaponMod, 70), (LootCat.Blueprint, 30),
+            ], []),
 
             // T1: Default fallback (misc boxes, cargo 161, quest boxes 125/157/407)
             _ => (1, 2, 3,
             [
-                (LootCat.Material, 32), (LootCat.Valuable, 26), (LootCat.Ammo, 18),
-                (LootCat.Medical, 14), (LootCat.Armor, 6), (LootCat.WeaponMod, 4),
-            ]),
+                (LootCat.Material, 30), (LootCat.SupplyMaterial, 25), (LootCat.Valuable, 25),
+                (LootCat.AdvMaterial, 12), (LootCat.Grenade, 8),
+            ], []),
         };
 
         /// <summary>Rolls a rarity rank (1..6) directly from the 5%-quantized percentage table (sum = 100).</summary>
@@ -539,10 +597,8 @@ namespace Griffin.GameServer.Services.Darkov
                             return c;
                     }
                 }
-                // Even if a specialized crate (e.g. Material/Medical/Mod) has no R6 in its own categories,
-                // award a Red Valuable (一袋黄金 / 一盒坍塌晶条) so a Red roll always feels like a real Red drop.
-                if (cat.Buckets.TryGetValue((LootCat.Valuable, 6), out var redVal) && redVal.Count > 0)
-                    return LootCat.Valuable;
+                // Preserve strict container category purity: never leak Red Valuables (黄金/晶条) into
+                // specialized crates (Material/Medical/Mod/Grenade) whose profile does not include Valuable.
             }
             int total = 0;
             foreach (var (c, w) in weights)

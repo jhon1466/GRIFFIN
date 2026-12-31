@@ -32,6 +32,7 @@ namespace Griffin.GameServer.Services.Darkov
     public sealed class DarkovRawHandler(IAccountStateService accountState, ConnectionManager connections, IRewardService? rewardService = null, IDarkovSeasonService? darkovSeason = null, IItemUseService? itemUseService = null) : IRawPacketHandler
     {
         private const ushort GetInfo = 26000, GetInfoReply = 26001;
+        private const ushort GetReconnectInfo = 26060, GetReconnectInfoReply = 26061;
         private const ushort March = 26002, Exit = 26004, Start = 26006, Loaded = 26008, Heartbeat = 26010, Op = 26012, RoomEnd = 26114;
         private const ushort ExitReply = 26005, RoomEndReply = 26115;
 
@@ -40,8 +41,12 @@ namespace Griffin.GameServer.Services.Darkov
         {
             if (connection.Account is null)
                 return;
-            DarkovProfile profile = DarkovProfiles.Load(accountState, connection.Account.Uid);
-            connection.SendRawPacketsWith(DarkovWire.LobbyPackets(profile));
+            uint uid = connection.Account.Uid;
+            DarkovProfile profile = DarkovProfiles.Load(accountState, uid);
+            if (DarkovRooms.Active.TryGetValue(uid, out DarkovRoom? active) && !active.Finished)
+                connection.SendRawPacketsWith(DarkovWire.LobbyPackets(profile, active.RoomId, active.Stage, active.SquadHeroIds));
+            else
+                connection.SendRawPacketsWith(DarkovWire.LobbyPackets(profile));
         }
 
         // Dual-channel dispatch contract:
@@ -57,6 +62,18 @@ namespace Griffin.GameServer.Services.Darkov
                 if (connection.Account is null)
                     return false;
                 SendInfo(accountState, connection);
+                return true;
+            }
+
+            if (rawMsgId == GetReconnectInfo)
+            {
+                if (connection.Account is null)
+                    return false;
+                uint uid = connection.Account.Uid;
+                byte[] reply = DarkovRooms.Active.TryGetValue(uid, out DarkovRoom? active) && !active.Finished
+                    ? active.ReconnectInfo(connection.LocalAddress)
+                    : [];
+                connection.SendRawPacketsWith([(GetReconnectInfoReply, reply)]);
                 return true;
             }
 
@@ -118,6 +135,19 @@ namespace Griffin.GameServer.Services.Darkov
                     if (connection.Account is null)
                         return false;
                     uint uid = connection.Account.Uid;
+                    uint reconnectType = (uint)request.U(3);
+                    if (reconnectType != 0)
+                    {
+                        if (DarkovRooms.Active.TryGetValue(uid, out DarkovRoom? existing) && !existing.Finished)
+                        {
+                            room = existing;
+                            packets = room.March(connection.LocalAddress, isReconnect: true);
+                            Log.Information("Darkov: reconnecting account {Uid} to active room {Room} on stage {Stage}.", uid, room.RoomId, room.Stage);
+                            break;
+                        }
+                        connection.SendRawPacketsWith([(DarkovHub.ReportError, new PbW().V(1, March).S(2, -10008).ToArray())]);
+                        return true;
+                    }
                     DarkovProfile profile = DarkovProfiles.Load(accountState, uid);
                     uint stage = (uint)request.U(1);
                     uint poi = (uint)request.U(6);
@@ -141,7 +171,7 @@ namespace Griffin.GameServer.Services.Darkov
                     if (room is null)
                         return false;
                     DarkovRooms.ByConnection[connection.Id] = room;
-                    packets = room.Start();
+                    packets = room.Start(isReconnect: request.U(2) == 2);
                     break;
                 case Loaded:
                     room = Find(connection, request.U(1));
@@ -233,7 +263,8 @@ namespace Griffin.GameServer.Services.Darkov
             {
                 if (profile.EffectiveBagSlots() != bagBefore)
                     main.SendRawPacketsWith([DarkovHub.ContainerCapSync(0, profile)]);
-                if (room.Win && room.Preset == 0)
+                // Verified Mobile #15 seq=34526: SC 26030 (Profile.Exp sync) is pushed on BOTH extraction win AND defeat!
+                if (room.Preset == 0 && room.Stage != 9002)
                     main.SendRawPacketsWith([(26030, new PbW().V(1, profile.Exp).ToArray())]);
                 main.SendRawPacketsWith([(DarkovQuests.GetReply, new PbW().B(1, DarkovQuests.List(profile)).ToArray())]);
                 main.SendRawPacketsWith([(DarkovHub.ExplorationReply, DarkovHub.ExplorationList(profile))]);
@@ -245,6 +276,9 @@ namespace Griffin.GameServer.Services.Darkov
                 main.SendRawPacketsWith(upgrades);
                 darkovSeason?.PushTaskSync(main, room.Uid);
             }
+
+            DarkovRooms.Active.TryRemove(new KeyValuePair<uint, DarkovRoom>(room.Uid, room));
+            DarkovRooms.ById.TryRemove(room.RoomId, out _);
 
             Log.Information("Darkov: room {Room} of account {Uid} finished ({Result}), exp now {Exp}.", room.RoomId, room.Uid, room.Win ? "won" : "lost", profile.Exp);
         }

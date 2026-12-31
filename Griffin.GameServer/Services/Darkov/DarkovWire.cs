@@ -40,19 +40,21 @@ namespace Griffin.GameServer.Services.Darkov
         }
 
         /// <summary>Lobby entry / post-settlement snapshot (<c>26001 SC_GetDarkovInfo</c> + <c>26111</c> daily quick-supply indicator).</summary>
-        internal static List<(ushort, byte[])> LobbyPackets(DarkovProfile profile, ulong finishedRoomId = 0, uint finishedStage = 0) =>
+        internal static List<(ushort, byte[])> LobbyPackets(DarkovProfile profile, ulong roomId = 0, uint roomStage = 0, IReadOnlyList<uint>? activeFormation = null) =>
         [
-            (26001, Info(profile, finishedRoomId, finishedStage)),
+            (26001, Info(profile, roomId, roomStage, activeFormation)),
             DarkovHub.QuickSupplyClaimedPacket(profile.QuickSupplyDay == DarkovHub.CurrentQuickSupplyDay()),
         ];
 
         /// <summary><c>SC_GetDarkovInfo</c>: storage, backpack, heroes, progress and the stages the account may enter.</summary>
-        public static byte[] Info(DarkovProfile profile, ulong finishedRoomId = 0, uint finishedStage = 0)
+        public static byte[] Info(DarkovProfile profile, ulong roomId = 0, uint roomStage = 0, IReadOnlyList<uint>? activeFormation = null)
         {
             profile.Normalize();
             var roomStatus = new PbW();
-            if (finishedRoomId != 0)
-                roomStatus.V(1, finishedRoomId).V(2, finishedStage);
+            if (roomId != 0)
+                roomStatus.V(1, roomId).V(2, roomStage);
+            if (activeFormation is { Count: > 0 })
+                roomStatus.Packed(3, activeFormation.Select(h => (ulong)h));
             roomStatus.V(4, 2);
             var w = new PbW().M(1, roomStatus).M(2, Stash(profile)).M(3, Backpack(profile));
             foreach (DHero hero in profile.Heroes)

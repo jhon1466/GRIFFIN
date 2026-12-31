@@ -95,13 +95,13 @@ namespace Griffin.GameServer.Services.Darkov
                 case Repair:
                     return Mend(request, profile);
                 case Craft:
-                    return StartCraft(request, profile);
+                    return StartCraft(request, profile, spendMain);
                 case CraftPick:
                     return PickCraft(request, profile);
                 case CraftCancel:
                     return CancelCraft(request, profile);
                 case CraftSpeed:
-                    return SpeedCraft(request, profile);
+                    return SpeedCraft(request, profile, spendMain);
                 case WeaponUpgrade:
                     return UpgradeWeaponStar(request, profile);
                 case WeaponSelectSkill:
@@ -420,7 +420,11 @@ namespace Griffin.GameServer.Services.Darkov
                     uint add = Math.Min(left, stackLimit);
                     var fresh = new DItem { Uid = profile.NewUid(), Cfg = cfg, Count = add };
                     if (info is not null && info.U(13) > 0)
+                    {
                         fresh.DurCur = fresh.DurMax = (uint)info.U(13);
+                        if (cfg / 1000000u == 306u)
+                            fresh.IsModDur = true;
+                    }
                     list[i] = fresh;
                     left -= add;
                     changed.Add(Slot(type, i, fresh));
@@ -455,7 +459,11 @@ namespace Griffin.GameServer.Services.Darkov
                 uint add = Math.Min(left, stackLimit);
                 var fresh = new DItem { Uid = profile.NewUid(), Cfg = cfg, Count = add };
                 if (info is not null && info.U(13) > 0)
+                {
                     fresh.DurCur = fresh.DurMax = (uint)info.U(13);
+                    if (cfg / 1000000u == 306u)
+                        fresh.IsModDur = true;
+                }
                 profile.Stash[i] = fresh;
                 left -= add;
                 changed.Add(Slot(3, i, fresh));
@@ -484,7 +492,11 @@ namespace Griffin.GameServer.Services.Darkov
                 uint add = Math.Min(left, stackLimit);
                 var fresh = new DItem { Uid = profile.NewUid(), Cfg = cfg, Count = add };
                 if (info is not null && info.U(13) > 0)
+                {
                     fresh.DurCur = fresh.DurMax = (uint)info.U(13);
+                    if (cfg / 1000000u == 306u)
+                        fresh.IsModDur = true;
+                }
                 profile.Bag[i] = fresh;
                 left -= add;
                 changed.Add(Slot(0, i, fresh));

@@ -117,9 +117,39 @@ namespace Griffin.GameServer.Services.Darkov
         public uint PoiId { get; init; }
         public uint Template { get; init; }
         public uint TriggerCfg { get; init; }
+        /// <summary>Wave-arrival beacon cue state from <c>f8[0]</c> for templates 2001/2004 (e.g. 284 on 100121002, 432 on 100121001).</summary>
+        public uint WaveCueState { get; init; }
         public List<uint> RewardCfgs { get; init; } = [];
         public List<uint> WaveGroups { get; init; } = [];
         public List<uint> TargetStates { get; init; } = [];
+    }
+
+    /// <summary>An in-raid NPC (<c>EsNpcDepotV1Data</c>, e.g. the Black Market bottle-cap merchant <c>10010002</c> / <c>10022001</c>, or story NPCs), broadcast via <c>Comp 27</c>.</summary>
+    public sealed class DNpc
+    {
+        public uint Id { get; set; }
+        public uint Cfg { get; set; }
+        public uint Yaw { get; set; }
+        public long X { get; set; }
+        public long Y { get; set; }
+        public long Z { get; set; }
+        public ulong V1 { get; set; }
+        public uint NpcKind { get; set; }
+        public string Condition { get; set; } = "";
+        public string Talks { get; set; } = "";
+
+        public bool IsBlackstore => NpcKind == 1004
+            || Talks.Split(',', StringSplitOptions.RemoveEmptyEntries).Contains("1004");
+
+        /// <summary>Encodes one NPC entry for <c>Comp 27</c> (verified in Capture #13 L883 &amp; Mobile #14/#15): <c>{1: id, 2: cfg, 3: {3?: yaw, 4: x, 5: y, 6: z}, 6: v1}</c>.</summary>
+        public PbW WriteNpc()
+        {
+            var pos = new PbW();
+            if (Yaw != 0)
+                pos.V(3, Yaw);
+            pos.S(4, X).S(5, Y).S(6, Z);
+            return new PbW().V(1, Id).V(2, Cfg).M(3, pos).V(6, V1);
+        }
     }
 
     /// <summary>
@@ -131,6 +161,7 @@ namespace Griffin.GameServer.Services.Darkov
         public uint Stage { get; init; }
         public uint Variant { get; init; }
         public List<DUnit> Units { get; } = [];
+        public List<DNpc> Npcs { get; } = [];
         public List<(ulong V1, uint Poi)> Pois { get; } = [];
         public List<(ulong V1, uint Poi)> AlwaysActivePois { get; } = [];
         public List<DPoiSpawner> Spawners { get; } = [];
@@ -153,14 +184,18 @@ namespace Griffin.GameServer.Services.Darkov
                     depotGroup[depot] = ((uint)group.U(2), (uint)group.U(8), (uint)group.U(10));
 
             // EsStageLevelData f8 lists the initial interactive objects of the level (excluding quest-spawned objects, challenge phantoms, and event objects).
+            // f14 lists the initial NPC depot configs (e.g. Black Market merchant 10010002 on Stage 1001 WL2..6, 10022001/10022002 on Stage 1002 WL3..6).
             // For training stages (2001..2018), f9 also defines the initial enemy groups while script effects spawn later waves.
             HashSet<ulong>? initialIobjCfgs = null;
+            HashSet<ulong>? initialNpcCfgs = null;
             HashSet<ulong>? initialEnemyGroups = null;
             PbMsg? levelRow = RawTables.Rows("EsStageLevelData").FirstOrDefault(r => r.U(2) == stage && r.U(3) == variant);
             if (levelRow is not null)
             {
                 var f8 = levelRow.Nums(8);
                 if (f8.Count > 0) initialIobjCfgs = [.. f8];
+                var f14 = levelRow.Nums(14);
+                if (f14.Count > 0) initialNpcCfgs = [.. f14];
                 if (stage is >= 2001 and <= 2018)
                     initialEnemyGroups = [.. levelRow.Nums(9)];
             }
@@ -274,10 +309,36 @@ namespace Griffin.GameServer.Services.Darkov
                 world.Units.Add(unit);
             }
 
-            // the official rooms number the objects first (in depot order) and the enemies after them
+            // in-raid NPCs (EsNpcDepotV1Data, e.g. Black Market bottle-cap merchant 10010002 on Stage 1001 WL2..6, 10022001 on Stage 1002 WL3..6, 11013001 on Stage 1101)
+            foreach (PbMsg npcRow in RawTables.Rows("EsNpcDepotV1Data"))
+            {
+                ulong npcV1 = npcRow.U(1);
+                string v1Str = npcV1.ToString();
+                bool stageMatch = v1Str.StartsWith(prefix, StringComparison.Ordinal)
+                    || (npcRow.U(3) == 0 && v1Str.StartsWith(stage.ToString(), StringComparison.Ordinal));
+                if (!stageMatch)
+                    continue;
+                uint npcCfg = (uint)npcRow.U(2);
+                if (initialNpcCfgs is not null && !initialNpcCfgs.Contains(npcCfg))
+                    continue;
+                long[] pos = RawTables.Numbers(npcRow.Str(5));
+                if (pos.Length < 3)
+                    continue;
+                long[] rot = RawTables.Numbers(npcRow.Str(6));
+                uint yaw = rot.Length >= 2 && rot[1] > 0 ? (uint)rot[1] : 0u;
+                world.Npcs.Add(new DNpc
+                {
+                    Cfg = npcCfg, Yaw = yaw, X = pos[0], Y = pos[1], Z = pos[2],
+                    V1 = npcV1, NpcKind = (uint)npcRow.U(4), Condition = npcRow.Str(7), Talks = npcRow.Str(8),
+                });
+            }
+
+            // the official rooms number the objects first (in depot order), then NPCs, and the enemies after them
             uint next = 1002;
             foreach (DUnit unit in world.Units.Where(u => !u.Enemy).OrderBy(u => u.V1))
                 unit.Id = next++;
+            foreach (DNpc npc in world.Npcs.OrderBy(n => n.V1))
+                npc.Id = next++;
             foreach (DUnit unit in world.Units.Where(u => u.Enemy).OrderBy(u => u.V1))
                 unit.Id = next++;
             world.NextId = next;
@@ -320,7 +381,8 @@ namespace Griffin.GameServer.Services.Darkov
                         : (tpl == 1006 && p8.Length >= 1
                             ? p8[0].Split(',', StringSplitOptions.RemoveEmptyEntries).Select(s => uint.TryParse(s, out uint v) ? v : 0u).Where(v => v != 0).ToList()
                             : []);
-                    world.WaveEvents.Add(new DPoiWaveEvent { PoiV1 = row.U(1), PoiId = (uint)row.U(2), Template = tpl, TriggerCfg = (uint)row.U(5), RewardCfgs = rewCfgs, WaveGroups = waves, TargetStates = targetStates });
+                    uint waveCue = (tpl is 2001 or 2004) && p8.Length >= 1 && uint.TryParse(p8[0], out uint wc) ? wc : 0u;
+                    world.WaveEvents.Add(new DPoiWaveEvent { PoiV1 = row.U(1), PoiId = (uint)row.U(2), Template = tpl, TriggerCfg = (uint)row.U(5), WaveCueState = waveCue, RewardCfgs = rewCfgs, WaveGroups = waves, TargetStates = targetStates });
                     continue;
                 }
                 if (tpl != 1005)

@@ -10,10 +10,17 @@ namespace Griffin.GameServer.Services.Darkov
         public uint DurMax { get; set; }
         /// <summary>True for weapon attachments/mods whose durability uses field 10 instead of armor field 11.</summary>
         public bool IsModDur { get; set; }
+        /// <summary>Armor/helmet embedded chip sockets (<c>f11.f3</c>, e.g. <c>3161088</c>/<c>3161006</c> from <c>EsEquipAttachmentData</c>).</summary>
+        public List<uint> Sockets { get; set; } = [];
 
         public bool HasDur => DurMax > 0;
 
-        public DItem Clone() => (DItem)MemberwiseClone();
+        public DItem Clone()
+        {
+            var copy = (DItem)MemberwiseClone();
+            copy.Sockets = [.. Sockets];
+            return copy;
+        }
 
         public PbW Write()
         {
@@ -29,7 +36,7 @@ namespace Griffin.GameServer.Services.Darkov
                 if (IsModDur || Cfg / 1000000 == 306)
                     w.M(10, new PbW().V(1, DurCur).V(2, DurMax));
                 else
-                    w.M(11, new PbW().V(1, DurCur).V(2, DurMax).Packed(3, [0UL]));
+                    w.M(11, new PbW().V(1, DurCur).V(2, DurMax).Packed(3, Sockets.Count > 0 ? Sockets.Select(s => (ulong)s) : [0UL]));
             }
             return w;
         }
@@ -49,6 +56,7 @@ namespace Griffin.GameServer.Services.Darkov
             {
                 item.DurCur = (uint)dur.U(1);
                 item.DurMax = (uint)dur.U(2);
+                item.Sockets = dur.Nums(3).Select(s => (uint)s).ToList();
             }
 
             return item;
@@ -66,8 +74,10 @@ namespace Griffin.GameServer.Services.Darkov
         public uint Bosses { get; set; }
         /// <summary><c>EsExplorationEnumData</c> 2: 迁移点.</summary>
         public uint Teleports { get; set; }
-        /// <summary><c>EsExplorationEnumData</c> 3/6: 挑战/谜题.</summary>
+        /// <summary><c>EsExplorationEnumData</c> 3: 挑战 (限时射击等 template 1001).</summary>
         public uint Puzzles { get; set; }
+        /// <summary><c>EsExplorationEnumData</c> 6: 谜题 (按顺序踩踏板等 template 1002).</summary>
+        public uint Riddles { get; set; }
         /// <summary><c>EsExplorationEnumData</c> 4: 据点.</summary>
         public uint Strongholds { get; set; }
         /// <summary><c>EsExplorationEnumData</c> 5: 区域事务.</summary>
@@ -179,6 +189,8 @@ namespace Griffin.GameServer.Services.Darkov
         public long WeekQuestResetAt { get; set; }
         public Dictionary<uint, List<uint>> WeekQuestGroups { get; set; } = [];
         public List<DCraft?> Crafts { get; set; } = [null, null, null];
+        /// <summary>Per-department craft queues (<c>depart 1..3 -> 0-based queue slots</c>, verified Mobile #17 L28495/L41693).</summary>
+        public Dictionary<uint, List<DCraft?>> CraftQueues { get; set; } = [];
         public Dictionary<uint, DQuest> Quests { get; set; } = [];
         public Dictionary<string, uint> Settings { get; set; } = [];
         /// <summary>Darkov settings per platform (<c>CS_DarkovSetSetting</c> 26086: platform -> (settingId -> base64 raw value bytes)).</summary>
@@ -311,6 +323,34 @@ namespace Griffin.GameServer.Services.Darkov
             return Math.Clamp(3 + techBonus, 3, 9);
         }
 
+        /// <summary>Returns the normalized craft queue for crafting station <paramref name="depart"/> (1..3).</summary>
+        public List<DCraft?> CraftQueue(uint depart)
+        {
+            if (depart is not (1 or 2 or 3))
+                return [];
+            int target = Math.Max(1, DarkovTables.TechCraftSlotsForDepart(this, depart));
+            if (!CraftQueues.TryGetValue(depart, out List<DCraft?>? queue) || queue is null)
+            {
+                queue = [];
+                CraftQueues[depart] = queue;
+            }
+            while (queue.Count < target)
+                queue.Add(null);
+            int legacyIdx = (int)depart - 1;
+            if (queue[0] is null && legacyIdx < Crafts.Count && Crafts[legacyIdx] is not null)
+                queue[0] = Crafts[legacyIdx];
+            return queue;
+        }
+
+        /// <summary>Mirrors slot 0 of departments 1..3 back to legacy <see cref="Crafts"/> for save/test compatibility.</summary>
+        public void SyncLegacyCrafts()
+        {
+            while (Crafts.Count < 3)
+                Crafts.Add(null);
+            for (uint d = 1; d <= 3; d++)
+                Crafts[(int)d - 1] = CraftQueues.TryGetValue(d, out var q) && q.Count > 0 ? q[0] : null;
+        }
+
         /// <summary>Default weapon and ammo configuration for a doll from <c>DarkovCharacterConfigData</c> / <c>DarkovGunConfigData</c>.</summary>
         public static (uint WeaponCfg, uint AmmoCfg, uint MagSize) DefaultGearForHero(uint heroId)
         {
@@ -328,12 +368,12 @@ namespace Griffin.GameServer.Services.Darkov
         {
             if (RawTables.ById("DarkovGunConfigData").TryGetValue(weaponCfg, out PbMsg? gun))
             {
-                // gun type (f3): 1=HG/pistol(3071001), 2=SMG/AR(3072001), 4=AR/SMG(3072001), 3=SG(3073001), 5=SR(3074001)
+                // Verified DarkovGunConfigData f3: 1=HG(1009), 2=SMG(1056) -> 3071001 light; 3=SG(1034) -> 3073001; 4=AR(1017) -> 3072001; 5/6=SR(1015) -> 3074001.
                 uint gunType = (uint)gun.U(3);
-                if (gunType == 1) return 3071001;
+                if (gunType is 1 or 2) return 3071001;
                 if (gunType == 3) return 3073001;
-                if (gunType == 5) return 3074001;
-                if (gunType is 2 or 4) return 3072001;
+                if (gunType == 4) return 3072001;
+                if (gunType is 5 or 6) return 3074001;
             }
             return (weaponCfg / 10 % 1000) switch { 17 => 3072001u, 15 => 3074001u, 34 => 3073001u, _ => 3071001u };
         }
@@ -384,6 +424,9 @@ namespace Griffin.GameServer.Services.Darkov
             int targetCrafts = EffectiveCraftSlots();
             while (Crafts.Count < targetCrafts)
                 Crafts.Add(null);
+            for (uint d = 1; d <= 3; d++)
+                CraftQueue(d);
+            SyncLegacyCrafts();
             while (Equip.Count < 4)
                 Equip.Add(null);
             if (QuickSlots.Length < 6)

@@ -60,13 +60,15 @@ namespace Griffin.GameServer.Services.Darkov
                     entry.M(2, new PbW().V(1, 4).V(2, progress.Strongholds));
                 if (progress.SideQuests > 0)
                     entry.M(2, new PbW().V(1, 5).V(2, progress.SideQuests));
+                if (progress.Riddles > 0)
+                    entry.M(2, new PbW().V(1, 6).V(2, progress.Riddles));
                 if (progress.Bosses > 0)
                     entry.M(2, new PbW().V(1, 7).V(2, progress.Bosses));
                 if (progress.Extractions > 0)
                     entry.M(2, new PbW().V(1, 8).V(2, progress.Extractions));
                 if (progress.GreenBalls > 0)
                     entry.M(2, new PbW().V(1, 9).V(2, progress.GreenBalls));
-                uint total = progress.Supplies + progress.Bosses + progress.Teleports + progress.Puzzles + progress.Strongholds + progress.SideQuests + progress.Extractions + progress.GreenBalls;
+                uint total = progress.Supplies + progress.Bosses + progress.Teleports + progress.Puzzles + progress.Riddles + progress.Strongholds + progress.SideQuests + progress.Extractions + progress.GreenBalls;
                 uint score = Math.Max(total, progress.Flags);
                 if (score != 0)
                     entry.V(3, score);

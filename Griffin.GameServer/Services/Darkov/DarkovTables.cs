@@ -168,7 +168,9 @@ namespace Griffin.GameServer.Services.Darkov
                 310 or 318 or 397 => nextState is 209 or 220 || prevState is 208 or 295, // repairable bridges & map repairs
                 201 or 202 or 206 or 207 or 208 or 210 or 213 or 216 or 220 or 222 => nextState is 297 or 298 or 305 or 306 or 308 or 315,
                 196 => nextState is 119 or 120,               // one-time famous-gun stash
-                501 or 502 or 503 or 507 or 508 => nextState is 605 or 613 or 614 or 615, // green balls
+                329 or 330 or 332 => nextState == 422,        // solved template 1002 pedals
+                333 => nextState == 418,                      // disarmed magnetic fog trap
+                501 or 502 or 503 or 504 or 505 or 507 or 508 => nextState is 602 or 605 or 613 or 614 or 615, // green balls (incl. trapped 504 & hidden 505)
                 _ => false,
             };
         }
@@ -210,6 +212,18 @@ namespace Griffin.GameServer.Services.Darkov
             return (int)Math.Clamp(sum, 0, 200);
         }
 
+        /// <summary>Craft queue slots unlocked for a specific workshop department (<c>EsTechUpgradeData</c> eff=9, param1=depart: 1..2 slots per station).</summary>
+        public static int TechCraftSlotsForDepart(DarkovProfile profile, uint depart)
+        {
+            if (depart is not (1 or 2 or 3))
+                return 0;
+            long sum = 0;
+            foreach (var (eff, param1, val) in ActiveTechUpgrades(profile))
+                if (eff == 9 && param1 == depart && val > 0)
+                    sum += val;
+            return (int)Math.Clamp(sum, 0, 4);
+        }
+
         /// <summary>Total extra workbench craft slots from workshop upgrades (<c>EsTechUpgradeData</c> eff=9).</summary>
         public static int TechCraftSlotBonus(DarkovProfile profile)
         {
@@ -220,12 +234,12 @@ namespace Griffin.GameServer.Services.Darkov
             return (int)Math.Clamp(sum, 0, 6);
         }
 
-        /// <summary>Total crafting speed bonus in permille (<c>EsTechUpgradeData</c> eff=4, e.g. 150 = +15%).</summary>
-        public static long TechCraftSpeedPermille(DarkovProfile profile)
+        /// <summary>Crafting speed bonus in permille (<c>EsTechUpgradeData</c> eff=4, e.g. 150 = +15%); filtered by <paramref name="depart"/> when non-zero.</summary>
+        public static long TechCraftSpeedPermille(DarkovProfile profile, uint depart = 0)
         {
             long sum = 0;
-            foreach (var (eff, _, val) in ActiveTechUpgrades(profile))
-                if (eff == 4 && val > 0)
+            foreach (var (eff, param1, val) in ActiveTechUpgrades(profile))
+                if (eff == 4 && val > 0 && (depart == 0 || param1 == 0 || param1 == depart))
                     sum += val;
             return Math.Clamp(sum, 0, 1500);
         }
