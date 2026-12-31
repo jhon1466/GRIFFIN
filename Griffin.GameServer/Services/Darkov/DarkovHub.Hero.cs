@@ -91,7 +91,10 @@ namespace Griffin.GameServer.Services.Darkov
                     hero.WeaponUid = weaponArg;
                 }
             }
-            return ([(GunSetWeaponReply, echo)], true);
+            var packets = new List<(ushort, byte[])> { (GunSetWeaponReply, echo) };
+            foreach (uint qid in DarkovQuests.SyncLobbyProgress(profile))
+                packets.Add((DarkovQuests.UpdateReply, new PbW().M(1, DarkovQuests.Write(qid, profile.Quests[qid])).ToArray()));
+            return (packets, true);
         }
 
         private static (List<(ushort, byte[])>, bool) SetHeroCostume(PbMsg request, DarkovProfile profile)
@@ -160,6 +163,8 @@ namespace Griffin.GameServer.Services.Darkov
             var packets = new List<(ushort, byte[])> { (WeaponUpgradeReply, new PbW().V(1, heroId).M(2, hero.WriteWeapon()).ToArray()) };
             if (changed.Count > 0)
                 packets.Add((ItemUpdate, Update(changed)));
+            foreach (uint qid in DarkovQuests.SyncLobbyProgress(profile))
+                packets.Add((DarkovQuests.UpdateReply, new PbW().M(1, DarkovQuests.Write(qid, profile.Quests[qid])).ToArray()));
             return (packets, true);
         }
 

@@ -172,16 +172,88 @@ namespace Griffin.GameServer.Services.Darkov
         public uint NextId { get; set; } = 1002;
         public uint SpawnPoi { get; set; }
 
+        /// <summary>
+        /// Verified official Stage 1001 WL1 (<c>variant=1</c>) initial enemy depot V1 rows across 15 fresh official raids:
+        /// 127 always-on (15/15) + 23 optional (~50%, at most 1 per spawn group) -> 133..142 enemies per raid (mean 138.1).
+        /// Excludes disabled WL1 elite/event groups (10010026/28/34/36/38/40/48 and higher-WL reserve slots).
+        /// </summary>
+        private static readonly HashSet<ulong> Stage1001Var1Always =
+        [
+            100110002UL, 100110003UL, 100110004UL, 100110005UL, 100110008UL, 100110009UL, 100110011UL, 100110012UL,
+            100110013UL, 100110015UL, 100110016UL, 100110017UL, 100110020UL, 100110021UL, 100110023UL, 100110024UL,
+            100110025UL, 100110026UL, 100110027UL, 100110028UL, 100110029UL, 100110030UL, 100110031UL, 100110036UL,
+            100110037UL, 100110038UL, 100110039UL, 100110040UL, 100110041UL, 100110042UL, 100110043UL, 100110045UL,
+            100110048UL, 100110049UL, 100110052UL, 100110053UL, 100110060UL, 100110063UL, 100110064UL, 100110065UL,
+            100110066UL, 100110069UL, 100110070UL, 100110071UL, 100110072UL, 100110073UL, 100110074UL, 100110075UL,
+            100110076UL, 100110077UL, 100110078UL, 100110081UL, 100110087UL, 100110090UL, 100110091UL, 100110093UL,
+            100110096UL, 100110098UL, 100110100UL, 100110101UL, 100110108UL, 100110113UL, 100110116UL, 100110117UL,
+            100110118UL, 100110120UL, 100110121UL, 100110124UL, 100110125UL, 100110138UL, 100110140UL, 100110142UL,
+            100110143UL, 100110144UL, 100110145UL, 100110146UL, 100110148UL, 100110150UL, 100110151UL, 100110176UL,
+            100110178UL, 100110190UL, 100110191UL, 100110195UL, 100110198UL, 100110199UL, 100110200UL, 100110205UL,
+            100110206UL, 100110207UL, 100110208UL, 100110209UL, 100110212UL, 100110214UL, 100110218UL, 100110219UL,
+            100110220UL, 100110222UL, 100110223UL, 100110227UL, 100110228UL, 100110229UL, 100110230UL, 100110231UL,
+            100110232UL, 100110233UL, 100110234UL, 100110235UL, 100110239UL, 100110270UL, 100110295UL, 100110296UL,
+            100110297UL, 100110304UL, 100110305UL, 100110306UL, 100110307UL, 100110308UL, 100110309UL, 100110310UL,
+            100110318UL, 100110325UL, 100110328UL, 100110333UL, 100110344UL, 100110345UL, 100110348UL,
+        ];
+
+        private static readonly HashSet<ulong> Stage1001Var1Optional =
+        [
+            100110010UL, 100110035UL, 100110050UL, 100110057UL, 100110061UL, 100110082UL, 100110084UL, 100110092UL,
+            100110102UL, 100110104UL, 100110109UL, 100110122UL, 100110131UL, 100110149UL, 100110152UL, 100110194UL,
+            100110201UL, 100110225UL, 100110311UL, 100110329UL, 100110337UL, 100110349UL, 100110356UL,
+        ];
+
+        /// <summary>
+        /// Verified official Stage 1001 WL2 (<c>variant=2</c>) initial enemy depot V1 rows across 11 fresh official raids (including all 4 mobile captures):
+        /// 151 always-on (11/11) + 19 optional (~50%, at most 1 per spawn group) -> 157..163 enemies per raid (mean 160.0).
+        /// Keeps the southern starter zone (番茄小屋 10010002 / 囤积站 10010003 / 巡逻区 10010001) at Lv.6..7 regular soldiers only
+        /// (excluding disabled 10010040 Lv.9 elite spawns at 番茄小屋/囤积站, 10010036 Lv.9 at 防护工事, 10010028 flash-soldier event, and 2nd elite slots 100120334/100120336),
+        /// while spawning the single Lv.7..8 号令者 at 加油站 (100120335), Lv.9..10 袭击者 at 哨卡 (100120096), Lv.9..10 突进者 at 激战区 (100120340), and Lv.10 掠夺者 at 巢心堡 (100120239).
+        /// </summary>
+        private static readonly HashSet<ulong> Stage1001Var2Always =
+        [
+            100120001UL, 100120002UL, 100120003UL, 100120004UL, 100120005UL, 100120008UL, 100120009UL, 100120010UL,
+            100120011UL, 100120013UL, 100120015UL, 100120016UL, 100120017UL, 100120020UL, 100120021UL, 100120023UL,
+            100120024UL, 100120025UL, 100120026UL, 100120027UL, 100120028UL, 100120029UL, 100120030UL, 100120031UL,
+            100120032UL, 100120033UL, 100120036UL, 100120037UL, 100120038UL, 100120039UL, 100120040UL, 100120041UL,
+            100120042UL, 100120043UL, 100120045UL, 100120047UL, 100120048UL, 100120049UL, 100120050UL, 100120052UL,
+            100120053UL, 100120057UL, 100120060UL, 100120061UL, 100120063UL, 100120064UL, 100120065UL, 100120066UL,
+            100120069UL, 100120070UL, 100120071UL, 100120072UL, 100120073UL, 100120074UL, 100120075UL, 100120076UL,
+            100120077UL, 100120078UL, 100120081UL, 100120082UL, 100120087UL, 100120090UL, 100120091UL, 100120093UL,
+            100120096UL, 100120098UL, 100120100UL, 100120101UL, 100120102UL, 100120104UL, 100120108UL, 100120113UL,
+            100120116UL, 100120117UL, 100120118UL, 100120120UL, 100120122UL, 100120124UL, 100120137UL, 100120138UL,
+            100120140UL, 100120141UL, 100120142UL, 100120143UL, 100120144UL, 100120145UL, 100120146UL, 100120147UL,
+            100120148UL, 100120149UL, 100120150UL, 100120151UL, 100120152UL, 100120173UL, 100120176UL, 100120178UL,
+            100120189UL, 100120190UL, 100120191UL, 100120194UL, 100120195UL, 100120198UL, 100120199UL, 100120200UL,
+            100120201UL, 100120203UL, 100120205UL, 100120206UL, 100120207UL, 100120208UL, 100120209UL, 100120212UL,
+            100120214UL, 100120218UL, 100120219UL, 100120220UL, 100120222UL, 100120223UL, 100120227UL, 100120228UL,
+            100120229UL, 100120230UL, 100120231UL, 100120232UL, 100120233UL, 100120234UL, 100120235UL, 100120239UL,
+            100120270UL, 100120271UL, 100120287UL, 100120295UL, 100120296UL, 100120304UL, 100120305UL, 100120306UL,
+            100120307UL, 100120308UL, 100120309UL, 100120310UL, 100120318UL, 100120324UL, 100120325UL, 100120328UL,
+            100120329UL, 100120335UL, 100120340UL, 100120344UL, 100120345UL, 100120348UL, 100120356UL,
+        ];
+
+        private static readonly HashSet<ulong> Stage1001Var2Optional =
+        [
+            100120034UL, 100120035UL, 100120044UL, 100120051UL, 100120084UL, 100120092UL, 100120105UL, 100120106UL,
+            100120109UL, 100120126UL, 100120131UL, 100120181UL, 100120225UL, 100120292UL, 100120297UL, 100120311UL,
+            100120330UL, 100120337UL, 100120349UL,
+        ];
+
         public static DarkovWorld Build(uint stage, uint variant, uint poi, Random rng)
         {
             var world = new DarkovWorld { Stage = stage, Variant = variant };
             string prefix = $"{stage}{variant}";
 
             var enemyGroupCfg = RawTables.ById("EsEnemyGroupConfigData");
-            var depotGroup = new Dictionary<ulong, (uint Group, uint Cfg, uint Level)>();
+            var depotGroup = new Dictionary<ulong, (uint Group, uint Cfg, uint Level, int Index, int Total)>();
             foreach (PbMsg group in RawTables.Rows("EsEnemySpawnGroupV1Data").Where(r => r.U(1).ToString().StartsWith(prefix)))
-                foreach (ulong depot in group.Nums(4))
-                    depotGroup[depot] = ((uint)group.U(2), (uint)group.U(8), (uint)group.U(10));
+            {
+                var deps = group.Nums(4);
+                for (int i = 0; i < deps.Count; i++)
+                    depotGroup[deps[i]] = ((uint)group.U(2), (uint)group.U(8), (uint)group.U(10), i, deps.Count);
+            }
 
             // EsStageLevelData f8 lists the initial interactive objects of the level (excluding quest-spawned objects, challenge phantoms, and event objects).
             // f14 lists the initial NPC depot configs (e.g. Black Market merchant 10010002 on Stage 1001 WL2..6, 10022001/10022002 on Stage 1002 WL3..6).
@@ -201,11 +273,12 @@ namespace Griffin.GameServer.Services.Darkov
             }
 
             // Exclude dynamically-spawned wave groups (EsTargetEffectData type 4 quest spawns, trigger-activated POI waves,
-            // DarkovGlobalEventData storm/night waves like 10010038 Lv.15, and DarkovSpEventData/DarkovPoiEventData random events) from initial open-world enemy placement
+            // DarkovGlobalEventData storm/night waves like 10010038 Lv.15 and Stage 1002 comma-separated 10020018/10020042..48,
+            // DarkovSpEventData/DarkovPoiEventData random events, flash-soldier anomaly waves 10010028/10020015, and Stage 1001 nest spawner 10010048)
             HashSet<uint>? dynamicEnemyGroups = null;
             if (initialEnemyGroups is null)
             {
-                dynamicEnemyGroups = [];
+                dynamicEnemyGroups = [10010028u, 10010048u, 10020015u];
                 foreach (PbMsg eff in RawTables.Rows("EsTargetEffectData").Where(r => r.U(2) == 4))
                     if (uint.TryParse(eff.Str(3), out uint g) && g != 0)
                         dynamicEnemyGroups.Add(g);
@@ -214,7 +287,7 @@ namespace Griffin.GameServer.Services.Darkov
                         if (uint.TryParse(part, out uint g) && g != 0)
                             dynamicEnemyGroups.Add(g);
                 foreach (PbMsg ge in RawTables.Rows("DarkovGlobalEventData").Where(r => r.U(4) == 1))
-                    foreach (string token in ge.Str(6).Split(':', StringSplitOptions.RemoveEmptyEntries))
+                    foreach (string token in ge.Str(6).Split(new[] { ':', ',' }, StringSplitOptions.RemoveEmptyEntries))
                         if (uint.TryParse(token, out uint g) && g != 0)
                             dynamicEnemyGroups.Add(g);
                 foreach (PbMsg sp in RawTables.Rows("DarkovSpEventData"))
@@ -227,34 +300,96 @@ namespace Griffin.GameServer.Services.Darkov
                             dynamicEnemyGroups.Add(g);
             }
 
-            // enemies: half of the rows of the level (or only initial groups on training stages)
+            // Pre-roll group-level active counts for open-world stages without a capture-verified per-depot manifest
+            // (ordered prefix selection mirrors official WL1/WL2 spawn layout: deterministic base slots + at most 1 optional slot).
+            bool useS1001Manifest = stage == 1001 && variant is 1 or 2;
+            Dictionary<uint, int>? prefixQuota = null;
+            int s1001Group40Chosen = -1;
+            if (!useS1001Manifest && initialEnemyGroups is null && stage is 1001 or 1002 or 1101)
+            {
+                prefixQuota = [];
+                double fillRatio = stage == 1001
+                    ? Math.Min(0.92, 0.72 + Math.Max(0, (int)variant - 3) * 0.06)
+                    : 0.65;
+                foreach (PbMsg group in RawTables.Rows("EsEnemySpawnGroupV1Data").Where(r => r.U(1).ToString().StartsWith(prefix)))
+                {
+                    uint gid = (uint)group.U(2);
+                    int n = group.Nums(4).Count;
+                    if (n <= 1)
+                    {
+                        prefixQuota[gid] = n;
+                        continue;
+                    }
+                    int baseCount = Math.Max(1, (int)Math.Floor(n * fillRatio));
+                    int extra = baseCount < n && rng.NextDouble() < 0.5 ? 1 : 0;
+                    prefixQuota[gid] = Math.Min(n, baseCount + extra);
+                }
+                if (stage == 1001 && variant >= 3 && rng.NextDouble() < 0.5)
+                    s1001Group40Chosen = rng.Next(3);
+            }
+
+            // enemies: capture-verified per-depot placement on Stage 1001 WL1/WL2, ordered prefix placement on WL3..6 / Stage 1002, or initial groups on training stages
             foreach (PbMsg row in RawTables.Rows("EsEnemyDepotV1Data").Where(r => r.U(1).ToString().StartsWith(prefix)))
             {
+                ulong v1 = row.U(1);
                 ulong depot = row.U(2);
                 bool grouped = depotGroup.TryGetValue(depot, out var group);
-                if (initialEnemyGroups is not null && (!grouped || !initialEnemyGroups.Contains(group.Group)))
-                    continue;
-                if (dynamicEnemyGroups is not null && grouped && (dynamicEnemyGroups.Contains(group.Group) || (group.Cfg == 0 && group.Group % 10000 >= 2000)))
-                    continue;
-                if (initialEnemyGroups is null && grouped && group.Cfg != 0 && rng.NextDouble() > 0.5)
-                    continue;
-                // small stages list the enemy configuration on the row itself
-                uint cfg = grouped ? PickEnemy(enemyGroupCfg, group.Cfg, rng) : 0;
-                if (cfg == 0)
-                    cfg = (uint)row.U(6);
+                if (useS1001Manifest)
+                {
+                    HashSet<ulong> alwaysSet = variant == 1 ? Stage1001Var1Always : Stage1001Var2Always;
+                    HashSet<ulong> optSet = variant == 1 ? Stage1001Var1Optional : Stage1001Var2Optional;
+                    if (!alwaysSet.Contains(v1) && !(optSet.Contains(v1) && rng.NextDouble() < 0.5))
+                        continue;
+                }
+                else
+                {
+                    if (initialEnemyGroups is not null && (!grouped || !initialEnemyGroups.Contains(group.Group)))
+                        continue;
+                    if (dynamicEnemyGroups is not null && grouped)
+                    {
+                        bool isDynamicRange = stage is 1001 or 1002 or 1101
+                            ? group.Group % 10000 >= 1000
+                            : (group.Cfg == 0 && group.Group % 10000 >= 2000);
+                        if (dynamicEnemyGroups.Contains(group.Group) || isDynamicRange)
+                            continue;
+                    }
+                    if (prefixQuota is not null && grouped)
+                    {
+                        if (stage == 1001 && group.Group == 10010040)
+                        {
+                            if (group.Index != s1001Group40Chosen)
+                                continue;
+                        }
+                        else if (group.Cfg != 0 && prefixQuota.TryGetValue(group.Group, out int quota) && group.Index >= quota)
+                        {
+                            continue;
+                        }
+                    }
+                    else if (initialEnemyGroups is null && grouped && group.Cfg != 0 && rng.NextDouble() > 0.5)
+                    {
+                        continue;
+                    }
+                }
+                // Verified across 32/32 official depots: fixed depot row.U(6) ALWAYS takes priority over group.Cfg (EsEnemyGroupConfigData)
+                uint cfg = (uint)row.U(6);
+                if (cfg == 0 && grouped)
+                    cfg = PickEnemy(enemyGroupCfg, group.Cfg, rng);
                 if (cfg == 0)
                     continue;
                 long[] pos = RawTables.Numbers(row.Str(4));
                 if (pos.Length < 3)
                     continue;
-                uint enemyLevel = grouped && group.Level > 0 ? group.Level : 1;
+                long fixedLv = row.I(10);
+                uint enemyLevel = fixedLv > 0
+                    ? (uint)fixedLv
+                    : RollEnemyLevel(stage, variant, grouped && group.Level > 0 ? group.Level : 1u, rng);
                 if (stage == 9002)
                 {
                     enemyLevel = cfg switch { 800007 => 5u, 800008 => 15u, 800009 => 25u, _ => enemyLevel };
                 }
                 world.Units.Add(new DUnit
                 {
-                    Id = world.NextId++, Enemy = true, Yaw = (uint)row.U(5), Cfg = cfg, Level = enemyLevel, X = pos[0], Y = pos[1], Z = pos[2], Depot = depot, V1 = row.U(1), Group = group.Group,
+                    Id = world.NextId++, Enemy = true, Yaw = (uint)row.U(5), Cfg = cfg, Level = enemyLevel, X = pos[0], Y = pos[1], Z = pos[2], Depot = depot, V1 = v1, Group = group.Group,
                     Field6 = ComputeEnemyField6(cfg, enemyLevel),
                 });
             }
@@ -395,6 +530,10 @@ namespace Griffin.GameServer.Services.Darkov
                 uint delayMs = parts.Length >= 6 && uint.TryParse(parts[5], out uint dms) ? dms : 500;
                 if (!uint.TryParse(row.Str(7).Split(',')[0], out uint spawnGroup) || spawnGroup == 0)
                     continue;
+                // Stage 1001 POI 10010006 (Elid Nest at 废弃小径) references stale group 10010010 in client DarkovPoiDepotV1Data;
+                // verified across all 26 official Stage 1001 raids, the nest dynamically spawns group 10010048 (621331 冠鼹, maxAlive=3).
+                if (stage == 1001 && row.U(2) == 10010006 && spawnGroup == 10010010)
+                    spawnGroup = 10010048u;
                 var spawner = new DPoiSpawner
                 {
                     PoiV1 = row.U(1),
@@ -420,6 +559,13 @@ namespace Griffin.GameServer.Services.Darkov
                 {
                     enemy.Dynamic = true;
                     spawner.Templates.Add(enemy);
+                }
+                if (spawner.Templates.Count == 0)
+                {
+                    uint savedNext = world.NextId;
+                    foreach (DUnit enemyTpl in world.BuildDynamicEnemyGroup(spawnGroup, 0, rng))
+                        spawner.Templates.Add(enemyTpl);
+                    world.NextId = savedNext;
                 }
                 if (spawner.Templates.Count > 0)
                     world.Spawners.Add(spawner);
@@ -477,15 +623,17 @@ namespace Griffin.GameServer.Services.Darkov
                 ?? RawTables.Rows("EsEnemySpawnGroupV1Data").FirstOrDefault(r => r.U(2) == spawnGroup);
             var depots = groupRow is null ? new HashSet<ulong>() : groupRow.Nums(4).ToHashSet();
             uint groupCfg = groupRow is null ? 0 : (uint)groupRow.U(8);
-            uint level = groupRow is null ? 1 : (uint)Math.Max(1, groupRow.U(10));
+            uint baseLevel = groupRow is null ? 1 : (uint)Math.Max(1, groupRow.U(10));
             var list = new List<DUnit>();
             foreach (PbMsg row in RawTables.Rows("EsEnemyDepotV1Data").Where(r => r.U(1).ToString().StartsWith(prefix) && depots.Contains(r.U(2))))
             {
-                uint cfg = groupCfg != 0 ? PickEnemy(enemyGroupCfg, groupCfg, rng) : 0;
-                if (cfg == 0) cfg = (uint)row.U(6);
+                uint cfg = (uint)row.U(6);
+                if (cfg == 0 && groupCfg != 0) cfg = PickEnemy(enemyGroupCfg, groupCfg, rng);
                 if (cfg == 0) continue;
                 long[] pos = RawTables.Numbers(row.Str(4));
                 if (pos.Length < 3) continue;
+                long fixedLv = row.I(10);
+                uint level = fixedLv > 0 ? (uint)fixedLv : RollEnemyLevel(Stage, Variant, baseLevel, rng);
                 list.Add(new DUnit
                 {
                     Id = NextId++, Enemy = true, Yaw = (uint)row.U(5), Cfg = cfg, Level = level,
@@ -544,12 +692,65 @@ namespace Griffin.GameServer.Services.Darkov
             return ((ulong)lv << 16) | ((ulong)armor << 8) | bullet;
         }
 
+        /// <summary>
+        /// Rolls an enemy's actual level from its spawn group's table level (<c>EsEnemySpawnGroupV1Data.f10</c>) and depth variant.
+        /// Verified across 2,850+ spawns in 26 fresh official raids (Stage 1001 WL1 and WL2):
+        /// WL1 (band 1..5): lv1 -> 1 (100%), lv2 -> 2, lv3 -> 3(60%)/4(40%), lv4 -> 4(60%)/5(40%), lv5 -> 5 (100%).
+        /// WL2..6 (band [5*(v-1)+1..5*v]): bandMin -> bandMin, bandMin+1 -> bandMin(60%)/bandMin+1(40%),
+        /// bandMin+2 -> bandMin+1(60%)/bandMin+2(40%), bandMin+3 -> bandMin+3(60%)/bandMax(40%), bandMax -> bandMax (100%).
+        /// </summary>
+        public static uint RollEnemyLevel(uint stage, uint variant, uint tableLevel, Random rng)
+        {
+            uint lv = Math.Max(1u, tableLevel);
+            if (variant == 0 || stage is 9002 or (>= 2001 and <= 2018))
+                return lv;
+            uint bandMin = (variant - 1) * 5 + 1;
+            uint bandMax = variant * 5;
+            if (lv > bandMax)
+                return lv; // e.g. storm/night GlobalEvent Lv.15 wave
+            if (variant == 1)
+            {
+                return lv switch
+                {
+                    1 or 2 or 5 => lv,
+                    3 => rng.NextDouble() < 0.6 ? 3u : 4u,
+                    4 => rng.NextDouble() < 0.6 ? 4u : 5u,
+                    _ => lv,
+                };
+            }
+            if (lv <= bandMin) return bandMin;
+            if (lv == bandMin + 1) return rng.NextDouble() < 0.6 ? bandMin : bandMin + 1;
+            if (lv == bandMin + 2) return rng.NextDouble() < 0.6 ? bandMin + 1 : bandMin + 2;
+            if (lv == bandMin + 3) return rng.NextDouble() < 0.6 ? bandMin + 3 : bandMax;
+            return bandMax;
+        }
+
+        /// <summary>
+        /// Weighted random enemy selection from <c>EsEnemyGroupConfigData</c>: <c>f2</c> comma-separated cfgs, <c>f7</c> per-entry weights
+        /// (verified on <c>1019</c> and <c>1020</c> across 1,041 official WL2 spawns where 611001/611601 carry weight 2 vs 1 for others).
+        /// </summary>
         private static uint PickEnemy(IReadOnlyDictionary<ulong, PbMsg> groups, uint groupConfig, Random rng)
         {
             if (!groups.TryGetValue(groupConfig, out PbMsg? config))
                 return 0;
             var cfgs = config.Str(2).Split(',', StringSplitOptions.RemoveEmptyEntries).Select(uint.Parse).ToList();
-            return cfgs.Count == 0 ? 0 : cfgs[rng.Next(cfgs.Count)];
+            if (cfgs.Count == 0)
+                return 0;
+            var weights = config.Nums(7);
+            if (weights.Count != cfgs.Count)
+                return cfgs[rng.Next(cfgs.Count)];
+            ulong total = 0;
+            foreach (ulong w in weights)
+                total += w > 0 ? w : 1;
+            ulong roll = (ulong)rng.NextInt64((long)total);
+            ulong acc = 0;
+            for (int i = 0; i < cfgs.Count; i++)
+            {
+                acc += weights[i] > 0 ? weights[i] : 1;
+                if (roll < acc)
+                    return cfgs[i];
+            }
+            return cfgs[^1];
         }
     }
 }

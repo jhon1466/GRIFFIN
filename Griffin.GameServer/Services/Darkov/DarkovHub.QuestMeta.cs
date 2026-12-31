@@ -392,6 +392,7 @@ namespace Griffin.GameServer.Services.Darkov
                 profile.WorldLevel++;
             profile.WeekQuestGroups.Clear();
             EnsureWeeklyQuests(profile);
+            DarkovQuests.SyncLobbyProgress(profile);
             var packets = new List<(ushort, byte[])>
             {
                 (DarkovQuests.GetReply, new PbW().B(1, DarkovQuests.List(profile)).ToArray()),

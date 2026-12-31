@@ -77,6 +77,7 @@ namespace Griffin.GameServer.Services.Darkov
             foreach (uint step in state.Order)
                 state.Steps[step] = 0;
             profile.Quests[questId] = state;
+            SyncLobbyProgress(profile);
         }
 
         /// <summary>Resolves the <c>EsTargetConditionData</c> row for a quest step, honoring <c>EsQuestTargetData.f3</c> indirection (e.g. step 111201 -&gt; cond 111202).</summary>
@@ -97,7 +98,7 @@ namespace Griffin.GameServer.Services.Darkov
 
         public static bool IsStepDone(uint step, uint progress) => progress >= GoalOf(step);
 
-        /// <summary>Synchronizes lobby-completable quest steps (facility upgrades 104, talent nodes 102, crafting 106, store buys 113, equipment repairs 116) and returns progressed quest ids.</summary>
+        /// <summary>Synchronizes lobby-completable quest steps (weapon star 19, talent nodes 102, facility upgrades 104, crafting 106, store buys 113, equipment repairs 116) from current profile state and returns progressed quest ids.</summary>
         public static List<uint> SyncLobbyProgress(DarkovProfile profile, int repairedCount = 0, uint craftedItem = 0, uint craftedCount = 0, uint boughtCount = 0)
         {
             var progressed = new List<uint>();
@@ -112,13 +113,26 @@ namespace Griffin.GameServer.Services.Darkov
                     uint cur = quest.Steps.GetValueOrDefault(step);
                     if (cur >= goal) continue;
                     uint ctype = (uint)c.U(2);
-                    if (ctype == 104)
+                    if (ctype == 19)
+                    {
+                        // Weapon star / weapon cfg breakthrough (e.g. 2-8 火力不足恐惧症 Q1208/Q21208, 3-16 安可曲 Q1316):
+                        // evaluate against current hero weapon state retroactively (verified official Capture #13 L792->L793).
+                        uint matched = CountMatchingWeaponStar(profile, c);
+                        uint next = Math.Min(goal, matched);
+                        if (next > cur)
+                        {
+                            quest.Steps[step] = next;
+                            qChanged = true;
+                        }
+                    }
+                    else if (ctype == 104)
                     {
                         uint depart = (uint)c.U(3);
                         uint lv = profile.TechLevels.GetValueOrDefault(depart);
-                        if (lv >= goal)
+                        uint next = Math.Min(goal, lv);
+                        if (next > cur)
                         {
-                            quest.Steps[step] = goal;
+                            quest.Steps[step] = next;
                             qChanged = true;
                         }
                     }
@@ -151,6 +165,54 @@ namespace Griffin.GameServer.Services.Darkov
                 if (qChanged) progressed.Add(qid);
             }
             return progressed;
+        }
+
+        /// <summary>
+        /// Counts heroes/weapons satisfying an <c>EsTargetConditionData</c> type 19 weapon-star condition (<c>f3</c> = list of <c>EsWeaponStarData</c> weapon cfgs).
+        /// For single-hero conditions (e.g. Q1316 维普蕾 2星: <c>[1010152, 1010153]</c>), requires that hero's weapon to reach the target star tier;
+        /// for multi-hero "any doll" conditions (e.g. Q1208/Q21208 任意一名人形武器至1星), accepts any hero whose weapon has reached at least that minimum star tier.
+        /// </summary>
+        private static uint CountMatchingWeaponStar(DarkovProfile profile, PbMsg cond)
+        {
+            var starTbl = RawTables.ById("EsWeaponStarData");
+            var targetCfgs = new HashSet<uint>();
+            var targetHeroes = new HashSet<uint>();
+            uint minStar = uint.MaxValue;
+            foreach (ulong raw in cond.Nums(3))
+            {
+                if (raw == 0) continue;
+                uint cfg = (uint)raw;
+                targetCfgs.Add(cfg);
+                if (starTbl.TryGetValue(cfg, out PbMsg? sr))
+                {
+                    uint heroId = (uint)sr.U(9);
+                    if (heroId != 0) targetHeroes.Add(heroId);
+                    uint star = (uint)sr.U(2);
+                    if (star > 0 && star < minStar) minStar = star;
+                }
+            }
+            if (minStar == uint.MaxValue) minStar = 1u;
+            bool anyHeroAllowed = targetCfgs.Count == 0 || targetHeroes.Count > 1;
+
+            uint matched = 0;
+            foreach (DHero h in profile.Heroes)
+            {
+                uint tableStar = starTbl.TryGetValue(h.WeaponCfg, out PbMsg? hsr) ? (uint)hsr.U(2) : 0u;
+                uint effectiveStar = Math.Max(h.WeaponStar, tableStar);
+                bool hit = targetCfgs.Contains(h.WeaponCfg)
+                    || (anyHeroAllowed && effectiveStar >= minStar)
+                    || (targetHeroes.Count == 1 && targetHeroes.Contains(h.HeroId) && effectiveStar >= minStar);
+                if (hit) matched++;
+            }
+
+            if (matched == 0 && targetCfgs.Count > 0)
+            {
+                // Fallback: player previously unlocked or owns a matching upgraded weapon cfg in gallery/inventory
+                if (profile.GalleryItems.Any(id => targetCfgs.Contains(id))
+                    || profile.Stash.Concat(profile.Bag).Concat(profile.SafeBox).Any(i => i is not null && targetCfgs.Contains(i.Cfg)))
+                    matched = 1;
+            }
+            return matched;
         }
 
         public static (List<(ushort, byte[])>, bool) Handle(ushort id, PbMsg request, DarkovProfile profile, Action<uint, uint>? grantMain = null)
@@ -332,8 +394,8 @@ namespace Griffin.GameServer.Services.Darkov
                 {
                     PbMsg? cond = ConditionFor(step);
                     uint ctype = (uint)(cond?.U(2) ?? 0);
-                    // Lobby-only conditions (submit item/currency 5, talents 102, tech 104, craft 106, store buy 113, repair 116) are tracked in the hub.
-                    if (ctype is 5 or 102 or 104 or 106 or 113 or 116) continue;
+                    // Lobby-only conditions (submit item/currency 5, weapon star 19, talents 102, tech 104, craft 106, store buy 113, repair 116) are tracked in the hub.
+                    if (ctype is 5 or 19 or 102 or 104 or 106 or 113 or 116) continue;
                     uint goal = (uint)Math.Max(1, cond?.U(7) ?? 1);
                     uint cur = quest.Steps.GetValueOrDefault(step);
                     if (cur >= goal) continue;
@@ -356,6 +418,7 @@ namespace Griffin.GameServer.Services.Darkov
                     quest.Steps[step] = goal;
                 }
             }
+            SyncLobbyProgress(profile);
         }
 
         /// <summary>The quest block of a room update (component 14): emits ALL active unclaimed quests so multi-quest tracking works.</summary>
