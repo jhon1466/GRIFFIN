@@ -123,6 +123,18 @@ namespace Griffin.GameServer.Services.Darkov
                 category = default;
                 return false;
             }
+            // Exclude items absent from EsItemData or marked unreleased / raid-only / unsellable
+            // (f28 != 0, f27 == 0, f9 == 0, or empty f19 store-buyback map — e.g. orphan EsDropItemData 113xxxxx rows
+            // containing 3010205, 3010506..3010906, 3011209..3011211, 3130104, 3130206, 3130620..3130623).
+            if (!esItems.TryGetValue(cfg, out PbMsg? esRow)
+                || esRow.U(28) != 0
+                || esRow.U(27) == 0
+                || esRow.U(9) == 0
+                || !esRow.Has(19))
+            {
+                category = default;
+                return false;
+            }
             if (cfg >= 306_000_000u && cfg < 307_000_000u)
             {
                 category = LootCat.WeaponMod;
@@ -154,11 +166,10 @@ namespace Griffin.GameServer.Services.Darkov
                     uint sub = cfg / 100u;
                     if (sub == 30253u) { category = LootCat.Blueprint; return true; }
                     if (sub == 30244u) { category = LootCat.DogTag; return true; }
-                    PbMsg? row = esItems.GetValueOrDefault(cfg);
-                    if (row is not null && row.U(26) == 1) { category = LootCat.Valuable; return true; }
+                    if (esRow.U(26) == 1) { category = LootCat.Valuable; return true; }
                     if (sub is 30219u or 30220u) { category = LootCat.AmmoMaterial; return true; }
                     if (sub is 30229u or 30231u or 30235u || cfg == 3025405u) { category = LootCat.SupplyMaterial; return true; }
-                    if ((row is not null && row.U(25) == 1) || sub is 30202u or 30204u or 30252u or 30254u)
+                    if (esRow.U(25) == 1 || sub is 30202u or 30204u or 30252u or 30254u)
                     {
                         category = LootCat.AdvMaterial;
                         return true;
