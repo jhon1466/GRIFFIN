@@ -1,0 +1,164 @@
+.local-ops .lo-layout:is([data-page=weapons],[data-page=weaponSkins]) .lo-grid {
+  grid-template-columns:repeat(auto-fill,minmax(clamp(198px,9.5cqw,220px),1fr));
+  gap:clamp(9px,.75cqw,14px);
+}
+.local-ops :is(.lo-weapon-tile,.lo-look-tile) .lo-id {
+  position:absolute; top:5px; right:5px; font:600 11px Consolas,monospace; color:white;
+  padding:2px 5px; border-radius:5px; background:#0d151be8; border:1px solid var(--line);
+}
+.local-ops :is(.lo-weapon-tile,.lo-look-tile)[aria-pressed=true] code.lo-id { background:var(--accent); color:#201812; }
+.local-ops .lo-weapon-name,.local-ops .lo-weapon-stats {
+  display:flex; align-items:center; justify-content:space-between; gap:6px; min-width:0;
+}
+.local-ops .lo-weapon-name { padding:9px 10px 0; }
+.local-ops .lo-weapon-name strong {
+  min-width:0; color:#f1f2f0; font-size:clamp(14px,.86cqw,17px); line-height:1.3;
+  overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden;
+}
+.local-ops .lo-weapon-tile[aria-pressed=true] strong { color:var(--accent); }
+.local-ops .lo-owner-names { max-width:56%; flex:none; text-align:right; }
+.local-ops .lo-owner-names .lo-relation {
+  display:block; font-size:clamp(12px,.7cqw,14px); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+}
+.local-ops .lo-relation[data-kind="烙印"] b { color:#cdb2ff; }
+.local-ops .lo-relation[data-kind="契合"] b { color:#86debf; }
+.local-ops .lo-relation[data-kind="初始"] b { color:#a6d5f9; }
+.local-ops .lo-weapon-tile .lo-weapon-stats { margin-top:auto; padding:5px 10px 9px; font-size:13px; color:var(--sub); }
+.local-ops .lo-weapon-stats .lo-stars { font-size:11px; }
+.local-ops .lo-skin-tile { justify-content:flex-start; }
+.local-ops .lo-skin-tile .lo-art {
+  flex:none; min-height:95px; aspect-ratio:2.1; padding-top:16px;
+}
+.local-ops .lo-skin-tile .lo-art img { inset:17px 0 0; width:100%; height:calc(100% - 17px); }
+.local-ops [data-page=weaponSkins] .lo-hero-info h2 { text-wrap:balance; }
+.local-ops [data-page=weaponSkins] .lo-hero-art img[src*="/weapon-skins/"] { height:98%; width:98%; }
+.local-ops .lo-skin-tile .lo-placeholder { flex-direction:row; gap:6px; }
+.local-ops .lo-skin-kind {
+  flex:none; font-size:11px; font-weight:600; color:var(--group,var(--sub)); padding:2px 5px;
+  border-radius:4px; background:color-mix(in srgb,currentColor 9%,transparent);
+}
+.local-ops .lo-skin-tile .lo-weapon-stats > :last-child {
+  color:var(--muted); text-overflow:ellipsis; overflow:hidden; white-space:nowrap;
+}
+.local-ops .lo-skin-info { --space:9px; }
+.local-ops .lo-skin-info dt { flex:none; }
+.local-ops .lo-skin-info dd { overflow-wrap:anywhere; }
+.local-ops [data-page=weapons] .lo-edit {
+  container:weapon / inline-size; display:flex; flex-direction:column; gap:0;
+}
+.local-ops [data-page=weapons] .lo-edit > :is(section,.lo-related) {
+  --size:clamp(13px,2.35cqw,15px); --space:clamp(9px,1.75cqw,13px);
+  font-size:var(--size); padding-block:clamp(13px,2.6cqw,19px); border-top:1px solid var(--line);
+}
+.local-ops [data-page=weapons] .lo-edit > .lo-weapon-info { border-top:none; padding-top:0; }
+.local-ops [data-page=weapons] .lo-edit h3,.local-ops .lo-edit .lo-item-kind {
+  display:flex; align-items:center; gap:8px; color:#ebeff2; font-size:clamp(15px,2.7cqw,18px); margin-bottom:var(--space);
+}
+.local-ops [data-page=weapons] .lo-edit h3 svg,.local-ops .lo-item-kind svg { color:var(--accent); }
+.local-ops [data-page=weapons] .lo-edit h3 code { color:var(--accent); font-size:13px; }
+.local-ops .lo-weapon-info .lo-weapon-stats {
+  padding:10px 13px; border-radius:6px; background:var(--field); color:var(--sub); margin-bottom:16px;
+}
+.local-ops .lo-weapon-info .lo-stars { font-size:14px; }
+.local-ops .lo-weapon-info h3 span { margin-left:auto; color:var(--muted); font:500 var(--size)/1.4 "Segoe UI","Microsoft YaHei UI",sans-serif; }
+.local-ops .lo-weapon-info h3:last-child { margin-bottom:0; }
+.local-ops .lo-weapon-owners,.local-ops [data-page=weapons] .lo-related > div {
+  display:grid; gap:var(--space); grid-template-columns:repeat(auto-fit,minmax(min(215px,100%),1fr));
+  overflow:visible; max-height:none;
+}
+.local-ops .lo-owner,.local-ops [data-page=weapons] .lo-related button {
+  display:flex; justify-content:flex-start; align-items:center; gap:10px; padding:7px 12px 7px 7px;
+  background:var(--panel); min-width:0; border:1px solid var(--line); border-radius:6px;
+  line-height:1.4; font-size:var(--size); color:var(--sub); font-weight:600; text-align:left; overflow-wrap:anywhere;
+}
+.local-ops .lo-owner .lo-art {
+  width:clamp(44px,8cqw,58px); aspect-ratio:1; flex:none; background:var(--chip); border-radius:5px;
+}
+.local-ops .lo-owner img[data-icon=true] { width:100%; left:0; }
+.local-ops .lo-owner code { display:block; font:12px/1.5 Consolas,monospace; color:var(--muted); }
+.local-ops .lo-owner .lo-relation {
+  margin-left:auto; padding:3px 7px; color:var(--sub); font-size:var(--size); background:var(--field); border-radius:4px; white-space:nowrap;
+}
+.local-ops [data-page=weapons] .lo-edit .lo-presets { grid-template-columns:repeat(4,minmax(0,1fr)); }
+.local-ops [data-page=weapons] .lo-presets :is(button,input) {
+  height:clamp(34px,6.2cqw,42px); font-size:var(--size); font-weight:600; border-radius:6px;
+}
+.local-ops [data-page=weapons] .lo-related .lo-art {
+  flex:none; aspect-ratio:2.78; width:min(45%,175px); border-radius:4px; background:var(--field);
+}
+.local-ops [data-page=weapons] .lo-related .lo-art img { width:100%; height:100%; }
+.local-ops [data-page=weapons] .lo-related button > span:last-child { padding:0; white-space:normal; }
+.local-ops [data-page=weapons] .lo-related button:hover { border-color:var(--tint); }
+.local-ops [data-page=weapons] .lo-edit > .lo-apply { margin-top:6px; }
+@container weapon (max-width:360px) {
+  .local-ops [data-page=weapons] .lo-presets button { font-size:12px; gap:3px; }
+}
+
+/* The overview samples each category. A category opens in one scrollable grid. */
+.local-ops [data-page=items] .lo-toolbar { container:items / inline-size; }
+.local-ops .lo-item-tabs {
+  display:flex; gap:4px; align-items:center; overflow-x:auto; scrollbar-width:thin;
+  min-width:0; flex:1 1 0; padding-block:2px;
+}
+.local-ops .lo-item-tabs button {
+  flex:none; background:var(--panel); border:1px solid var(--line); padding:5px 9px;
+  font-size:13px; font-weight:550; min-height:32px; color:var(--sub); border-radius:5px;
+}
+.local-ops .lo-item-tabs button:is(:hover,[aria-pressed=true]) {
+  color:var(--tint); border-color:color-mix(in srgb,var(--tint) 64%,transparent);
+  background:color-mix(in srgb,var(--tint) 11%,transparent);
+}
+@container items (max-width:990px) {
+  .local-ops .lo-toolbar .lo-item-tabs { order:1; flex:1 0 100%; max-width:100%; }
+  .local-ops .lo-item-tabs button { font-size:12px; padding-inline:7px; }
+}
+@container items (max-width: 560px) {
+  .local-ops .lo-item-breadcrumb button { font-size:12px; gap:4px; padding-inline:7px; margin:0; }
+  .local-ops .lo-toolbar .lo-item-picker { flex:1 1 125px; }
+  .local-ops [data-page=items] .lo-toolbar .lo-item-picker select { width:100%; }
+}
+.local-ops .lo-item-picker { display:flex; position:relative; align-items:center; min-width:0; }
+.local-ops .lo-item-picker svg { position:absolute; left:10px; pointer-events:none; color:var(--tint); }
+.local-ops .lo-toolbar .lo-item-picker select { width:clamp(148px,15cqw,235px); max-width:100%; padding-left:31px; }
+.local-ops .lo-item-picker select option { color:var(--sub); background:var(--field); }
+.local-ops .lo-item-breadcrumb {
+  display:flex; flex:none;
+}
+.local-ops .lo-item-breadcrumb button {
+  flex:none; gap:7px; min-height:35px; padding:0 13px; margin-right:4px; font-size:14px; font-weight:650;
+  color:var(--tint); border:1px solid color-mix(in srgb,var(--tint) 65%,transparent);
+  background:color-mix(in srgb,var(--tint) 14%,var(--card));
+}
+.local-ops .lo-item-breadcrumb button:is(:hover,:focus-visible) { background:var(--tint); color:var(--field); }
+.local-ops .lo-goods:not(.lo-item-overview) .lo-item-tile {
+  content-visibility:auto; height:calc(clamp(65px,10cqw,87px) + 74px);
+}
+.local-ops .lo-grid.lo-goods { grid-template-columns:repeat(auto-fill,minmax(110px,1fr)); grid-auto-rows:max-content; }
+.local-ops .lo-grid.lo-item-overview { grid-template-columns:repeat(auto-fit,minmax(min(100%,609px),1fr)); gap:14px; }
+.local-ops .lo-item-section {
+  min-width:0; border:1px solid var(--keyline); border-radius:10px; padding:13px;
+  background:color-mix(in srgb,var(--field) 42%,transparent); container:shelf / inline-size;
+}
+.local-ops .lo-item-section h3 {
+  display:flex; align-items:center; color:#eef2f4; font-size:clamp(15px,2.35cqw,17px);
+  font-weight:650; gap:8px; margin-bottom:11px; min-height:27px;
+}
+.local-ops .lo-item-section h3 > svg,.local-ops .lo-item-section h3 button { color:var(--tint); }
+.local-ops .lo-item-section h3 code {
+  font:600 12px/1.4 Consolas,monospace; padding:2px 6px; background:var(--chip); color:var(--sub); border-radius:5px;
+}
+.local-ops .lo-item-section h3 button { margin-left:auto; font-weight:500; font-size:13px; padding:4px; gap:4px; flex:none; }
+.local-ops .lo-item-row { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:clamp(6px,1.25cqw,10px); }
+.local-ops .lo-goods .lo-item-tile { min-width:0; justify-content:flex-start; }
+.local-ops .lo-item-tile .lo-art { height:clamp(65px,10cqw,87px); aspect-ratio:auto; color:var(--muted); }
+.local-ops .lo-item-tile .lo-art img { width:92%; height:88%; object-fit:contain; }
+.local-ops .lo-item-tile .lo-tile-name {
+  color:#edf1f3; padding:0; margin:7px 7px 4px; font-size:13px; line-height:1.4; overflow-wrap:anywhere;
+  display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; white-space:normal;
+}
+.local-ops .lo-item-tile > code { margin-top:auto; padding:0 7px 7px; color:var(--muted); font-size:11px; }
+.local-ops .lo-item-tile .lo-have { left:3px; top:3px; font-weight:600; }
+.local-ops .lo-item-tile:has(.lo-have) i { top:auto; bottom:0; border-radius:7px 0 0; }
+@container shelf (max-width:560px) {
+  .local-ops .lo-item-row { grid-template-columns:repeat(3,minmax(0,1fr)); }
+}

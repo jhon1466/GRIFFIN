@@ -7,6 +7,7 @@ use tauri::State;
 use url::Url;
 
 mod apk_patcher;
+mod inventory_window;
 mod manager;
 
 pub(crate) const GM_TOKEN_TARGET: &str = "Griffin.GMTools.AdminToken";
@@ -439,6 +440,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            inventory_window::inventory_window,
             gm_request,
             gm_server_fingerprint,
             save_gm_token,
@@ -462,6 +464,14 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building Griffin GM Tools")
         .run(|app, event| {
+            if let tauri::RunEvent::WindowEvent {
+                label, event: tauri::WindowEvent::Destroyed, ..
+            } = &event
+            {
+                if label == "main" {
+                    inventory_window::close(app);
+                }
+            }
             if let tauri::RunEvent::Exit = event {
                 use tauri::Manager;
                 manager::shutdown(&app.state::<manager::Manager>());

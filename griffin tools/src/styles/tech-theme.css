@@ -1,0 +1,100 @@
+/* Keep typography and geometry in the shared components. Theme changes only repaint them. */
+.gm-theme {
+  display: grid; grid-template-columns: 1fr 1fr; flex: none;
+  padding: 3px; gap: 3px; margin: 3px 0 13px;
+  background: var(--color-ink-950); border: 1px solid #ffffff1a; border-radius: 8px;
+}
+.gm-theme button {
+  display: flex; align-items: center; justify-content: center; gap: 7px;
+  height: 31px; cursor: pointer; color: var(--color-ice-300); font-size: 12px;
+  font-weight: 600; border: 1px solid transparent; border-radius: 5px;
+}
+.gm-theme button:hover { background: #ffffff0b; }
+.gm-theme button[aria-pressed=true] {
+  color: var(--color-aqua-300);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  border-color: color-mix(in srgb, currentColor 30%, transparent);
+}
+.app-shell[data-theme=tech] {
+  --color-ink-950: #0c1b25;
+  --color-ink-900: #122631;
+  --color-ice-100: #edf5ff;
+  --color-ice-300: #d4e6ef;
+  --color-ice-500: #a6bfce;
+  --color-aqua-300: #89dbf4;
+  --color-aqua-400: #60c4e6;
+  --gm-line: #95cce036;
+  --gm-warm: #ffae76;
+  color: var(--color-ice-100);
+  background: var(--color-ink-950);
+  accent-color: var(--color-aqua-300);
+
+  & * { scrollbar-color: #446679 transparent; }
+  & ::selection { background: #66bcdb55; }
+  & .sidebar { background: linear-gradient(#162d3b,#10222d 75%); border-color: var(--gm-line); }
+  & .brand-mark { background: #254353; box-shadow: none; }
+  & .brand-mark::after { border-color: #79cae444; }
+  & .topbar { background: #10232ef5; border-color: var(--gm-line); }
+  & .main-canvas { background: radial-gradient(ellipse at 70% 0,#1a364655, transparent 58%); }
+  & .nav-item.active-nav {
+    background: linear-gradient(90deg,#2a4c60,#1d3949);
+    box-shadow: inset 3px 0 var(--gm-warm); border-color: var(--gm-line); color: #f7fcff;
+  }
+  & .nav-item.active-nav > svg:first-child { color: var(--gm-warm); }
+  & :is(.surface-card,.stat-card,.connect-card,.toast,.catalog-dropdown) {
+    background: linear-gradient(120deg,#1b3341,#152b38); color: var(--color-ice-100);
+    border-color: var(--gm-line); box-shadow: 0 8px 18px #0001;
+  }
+  & .connect-card::before { border-color: #89dbf428; }
+  & :is(.section-title,.operation-heading h3,.card-title,.quick-row b,.command-row b,.metric-tile b,.skin-name,.catalog-option-copy b) {
+    color: var(--color-ice-100);
+  }
+  & :is(.section-subtitle,.card-caption,.operation-heading p,.account-row small,.metric-tile span,
+        .command-row small,.quick-row small,.inv-label,.selection-summary,.catalog-option-copy small,
+        .slot-core,.trait-level,.empty-log,.empty-state,.inv-tabs button b,.catalog-empty) {
+    color: var(--color-ice-500);
+  }
+  & .field-label { color: var(--color-ice-300); }
+  & :is(.input-field,.input-field option,.search-field,.catalog-input-wrap,.command-input-wrap,
+        .command-output,.language-select,.trait-select,.skin-gallery,.skin-art,.catalog-option-image,
+        .slot-card,.inv-editor,.inv-image,.inv-item,[class*="bg-[#14"],[class*="bg-[#13"],[class*="bg-[#12"]) {
+    background: #0e202b; color: var(--color-ice-300); border-color: var(--gm-line);
+  }
+  & :is(.search-field input,.catalog-input-wrap input,.command-input-wrap input) { color: var(--color-ice-100); }
+  & :is(.input-field,.catalog-input-wrap input,.search-field input)::placeholder { color: #90aab9; }
+  & :is(.input-field,.trait-select):focus, & :is(.search-field,.catalog-input-wrap,.command-input-wrap,.operation-card):focus-within {
+    border-color: #7bcee6; box-shadow: 0 0 0 2px #7bcee621;
+  }
+  & .primary-button { color: #1a2028; background: var(--gm-warm); border-color: #ffb987; box-shadow: none; }
+  & .primary-button:hover:not(:disabled) { background: #ffc599; }
+  & :is(.secondary-button,.quiet-button,.icon-button,.inv-tabs button,.skin-tile,.metric-tile,.muted-chip,[class*="bg-[#19"]) {
+    background: #203a4a; border-color: var(--gm-line); color: var(--color-ice-300);
+  }
+  & :is(.icon-button,.quiet-button,.secondary-button,.skin-tile,.inv-tabs button):hover:not(:disabled) {
+    background: #2f5061; color: #f4fbff; border-color: #71c8df80;
+  }
+  & :is(.command-row,.quick-row,.account-row,.detail-row,.catalog-option) { color: var(--color-ice-300); border-color: var(--gm-line); }
+  & :is(.quick-row,.account-row,.command-row,.catalog-option):hover, & .catalog-option.keyboard-active {
+    background: #8bdaff12;
+  }
+  & :is(.account-row.selected,.inv-tabs button.active,.skin-tile.chosen,.catalog-option.selected) {
+    color: var(--gm-warm); background: #ffae7614; border-color: #ffae7670; box-shadow: inset 2px 0 var(--gm-warm);
+  }
+  & :is(.stat-icon.aqua,.operation-icon.aqua,.command-mark,.activity-icon,.quick-icon,.avatar,.tiny-chip:not(.muted-chip),.result-banner:not(.error-banner)) {
+    color: var(--color-aqua-300); background: #88d7ef0c; border-color: #88d7ef38;
+  }
+  & :is(.text-button,.slot-num,.trait-name,.trait-id,.trait-input label,.catalog-toggle,.catalog-option code) { color: var(--color-aqua-300); }
+  & .stat-signal i { background: var(--color-aqua-400); }
+  & .operation-number { color: #7d9eb1; }
+  & .toast:not(.toast-error) .toast-icon { background: var(--color-aqua-300); }
+  & :is(.danger-card,.toast-error) { border-color: #e6786e68; }
+  & .toast-error { color: #ffb6ab; }
+}
+
+@media (max-height:850px) {
+  .sidebar .brand { padding-bottom:15px; }
+  .sidebar .nav-item { height:38px; }
+  .sidebar nav + div { margin-top:16px; }
+  .sidebar .gm-theme { margin-bottom:8px; }
+}
+
