@@ -29,6 +29,7 @@ namespace Griffin.GameServer.Handlers
         IGuideQuestService guideQuests,
         INrtPvpService nrtPvp,
         ILobbyGardenService garden,
+        ILobbyChallengeService challenges,
         ILobbyCookingService cooking,
         TreasureHandler treasure, Services.Darkov.IDarkovSeasonService? darkovSeason = null, IControlRoomExamineService? gunExamine = null) : CommonQuestHandlerBase
     {
@@ -46,7 +47,7 @@ namespace Griffin.GameServer.Handlers
                 var ids = request.Type switch
                 {
                     CommonQuestCounters.Types.Type.LobbyPlant => garden.ClaimTasks(connection.Account.Uid, request.QuestId, updates),
-                    CommonQuestCounters.Types.Type.AchievementChallenge => cooking.ClaimCafeChallenges(connection.Account.Uid, request.QuestId, updates),
+                    CommonQuestCounters.Types.Type.AchievementChallenge => challenges.Claim(connection.Account.Uid, request.QuestId, updates),
                     _ => cooking.ClaimCafeTasks(connection.Account.Uid, connection.GameClockSeconds(), request.QuestId, updates)
                 };
                 if (ids.Count == 0)

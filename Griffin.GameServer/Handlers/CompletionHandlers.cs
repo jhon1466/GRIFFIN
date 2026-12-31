@@ -105,6 +105,7 @@ namespace Griffin.GameServer.Handlers
     public sealed class MultiQuestTypeHandler(
         IDailyQuestProgressService questProgress,
         IDailyQuestRewardService dailyRewards,
+        ILobbyChallengeService challenges,
         ILobbyCookingService cooking,
         ILobbyGardenService garden,
         IControlRoomExamineService? gunExamine = null) : MultiQuestTypeHandlerBase
@@ -139,7 +140,7 @@ namespace Griffin.GameServer.Handlers
                 // Keep the challenge drop source separate from other types claimed in the same request.
                 List<IMessage> topics = [];
                 using var drops = RewardDrops.Begin();
-                cooking.ClaimCafeChallenges(uid, null, topics);
+                challenges.Claim(uid, null, topics);
                 drops.Finish(topics);
                 messages.AddRange(CommonQuestHandler.OfficialOrder(topics, CommonQuestCounters.Types.Type.AchievementChallenge));
             }

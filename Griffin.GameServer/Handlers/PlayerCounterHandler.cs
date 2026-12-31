@@ -8,7 +8,7 @@ using Griffin.Common.Table;
 
 namespace Griffin.GameServer.Handlers
 {
-    public sealed class PlayerCounterHandler(IGunService gunService, ITableService tableService, IAchievementService achievements, ILobbyMiniGameService miniGames, ILoadingPictureService loadingPictures, IEventTaskService eventTasks, IBeginnerLevelService beginnerLevel, ICommanderLevelService commanderLevel, INewbeeQuestService newbee, IGuideQuestService guideQuests, IAccountStateService accountState, TreasureHandler treasure, ILobbyCookingService cooking, ILobbyGardenService garden, IControlRoomExamineService? gunExamine = null) : PlayerCounterHandlerBase
+    public sealed class PlayerCounterHandler(IGunService gunService, ITableService tableService, IAchievementService achievements, ILobbyMiniGameService miniGames, ILoadingPictureService loadingPictures, IEventTaskService eventTasks, IBeginnerLevelService beginnerLevel, ICommanderLevelService commanderLevel, INewbeeQuestService newbee, IGuideQuestService guideQuests, IAccountStateService accountState, TreasureHandler treasure, ILobbyChallengeService challenges, ILobbyGardenService garden, IControlRoomExamineService? gunExamine = null) : PlayerCounterHandlerBase
     {
         public override void HandlePlayerCounterSync(CS_PlayerCounterSync request, Connection connection)
         {
@@ -2498,7 +2498,7 @@ namespace Griffin.GameServer.Handlers
                           PhaseRewards = { },
                           JGOJBNHMJJH = { },
                       },
-                      cooking.CafeChallenges(connection.Account.Uid),
+                      challenges.Counters(connection.Account.Uid),
                       loadingPictures.Counters(connection.Account.Uid),
                       new CommonQuestCounters
                       {
