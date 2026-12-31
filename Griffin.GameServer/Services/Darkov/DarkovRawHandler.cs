@@ -255,6 +255,7 @@ namespace Griffin.GameServer.Services.Darkov
                 profile = DarkovProfiles.Clone(DarkovProfiles.Load(accountState, room.Uid));
                 bagBefore = profile.EffectiveBagSlots();
                 room.Settle(profile);
+                DarkovQuests.SyncLobbyProgress(profile);
                 DarkovProfiles.Save(accountState, room.Uid, profile);
                 room.Committed = true;
             }
