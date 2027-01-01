@@ -9,6 +9,7 @@ use url::Url;
 mod apk_patcher;
 mod inventory_window;
 mod manager;
+mod darkov_story;
 
 pub(crate) const GM_TOKEN_TARGET: &str = "Griffin.GMTools.AdminToken";
 
@@ -446,6 +447,7 @@ pub fn run() {
             save_gm_token,
             load_saved_gm_token,
             manager::manager_status,
+            manager::darkov_story,
             manager::manager_update,
             manager::manager_start,
             manager::manager_stop,

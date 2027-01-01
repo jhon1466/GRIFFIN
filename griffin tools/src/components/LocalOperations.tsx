@@ -977,6 +977,7 @@ export default function LocalOperations(props: Props) {
         </Show>
         <Show when={kind() === 'darkov'}>
           <DarkovOpsPanel
+            local={props.local}
             language={props.language}
             connected={connected()}
             busy={props.busy}

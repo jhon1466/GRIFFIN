@@ -1,3 +1,4 @@
+import DarkovStoryControl from './DarkovStoryControl';
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js';
 import {
   Boxes, Check, Coins, Gift, LoaderCircle, Package, PanelsTopLeft, Plus, RefreshCw, Search, Shield, Sparkles, Trash2, Wrench, Zap,
@@ -65,11 +66,11 @@ const text = {
     profileHeading: '档案与补给',
     inventoryHeading: '库存与编辑',
     accountBarTitle: '危区探遗 · 目标账号',
-    accountBarHint: '输入 UID 并加载危区探遗存档后，下方道具发放、货币与库存编辑均会实时生效（离线或大厅内均支持）',
+    accountBarHint: '输入 UID 并加载存档以关联目标账号。',
     uidLabel: '账号 UID',
     loadProfile: '加载存档',
     reloadCatalog: '刷新道具目录',
-    inRaidWarn: '账号正在战斗，保存的修改将在撤离返回大厅后生效。',
+    inRaidWarn: '战斗中可随时切换剧情测试。存档修改将在撤离回到大厅后生效。',
     onlineHint: '在线（大厅）：修改后将实时同步到游戏内。',
     offlineHint: '账号离线，保存的修改将在下次登录时生效。',
     grantTitle: '发放危区探遗道具',
@@ -158,7 +159,7 @@ const text = {
     uidLabel: 'Account UID',
     loadProfile: 'Load profile',
     reloadCatalog: 'Reload catalog',
-    inRaidWarn: 'Player is currently in a raid. Changes are saved to DB and apply after extraction.',
+    inRaidWarn: 'Story switches work during raids. Profile edits take effect on return to the lobby.',
     onlineHint: 'Online (Lobby): changes sync live to the client.',
     offlineHint: 'Offline: changes are persisted for next login.',
     grantTitle: 'Grant Darkov item',
@@ -247,7 +248,7 @@ const text = {
     uidLabel: 'UID de la cuenta',
     loadProfile: 'Cargar perfil',
     reloadCatalog: 'Recargar catálogo',
-    inRaidWarn: 'La cuenta está en una incursión. Los cambios guardados se aplicarán al volver a la sala.',
+    inRaidWarn: 'Los controles de prueba funcionan durante la incursión. Los cambios del perfil se aplican al volver a la sala.',
     onlineHint: 'En línea, en la sala. Los cambios se sincronizan al instante.',
     offlineHint: 'Sin conexión. Los cambios se aplicarán al iniciar sesión.',
     grantTitle: 'Entregar objeto de Darkov',
@@ -336,7 +337,7 @@ const text = {
     uidLabel: '계정 UID',
     loadProfile: '프로필 불러오기',
     reloadCatalog: '목록 새로고침',
-    inRaidWarn: '현재 탐사 중입니다. 변경 사항은 데이터베이스에 저장되며 철수 후 반영됩니다.',
+    inRaidWarn: '탐사 중에도 스토리 테스트를 켜고 끌 수 있습니다. 프로필 변경 사항은 로비 복귀 후 적용됩니다.',
     onlineHint: '접속 중(로비) · 변경 사항이 즉시 반영됩니다.',
     offlineHint: '오프라인 · 저장한 내용은 다음 로그인 시 반영됩니다.',
     grantTitle: '탐사 아이템 지급',
@@ -425,7 +426,7 @@ const text = {
     uidLabel: 'アカウント UID',
     loadProfile: 'データ読込',
     reloadCatalog: 'カタログ更新',
-    inRaidWarn: '出撃中のためDBに保存され、帰還後に反映されます。',
+    inRaidWarn: '出撃中もストーリーテストの切り替えが可能です。プロフィールの変更はロビーに戻ると反映されます。',
     onlineHint: 'オンライン（ロビー）：変更はリアルタイムに反映されます。',
     offlineHint: 'オフライン：次回ログイン時に反映されます。',
     grantTitle: 'Darkovアイテム付与',
@@ -530,6 +531,7 @@ const CURRENCY_FALLBACK_NAMES: Record<number, string> = {
 };
 
 export default function DarkovOpsPanel(props: {
+  local: boolean;
   language: Language;
   localCatalog: LocalCatalog;
   connected: boolean;
@@ -646,7 +648,7 @@ export default function DarkovOpsPanel(props: {
 
   // The embedded panel follows the verified account in the shared toolbar.
   // Discard responses from a previous UID, connection or unmounted panel.
-  createEffect(on([() => props.connected, uid], ([connected, target]) => {
+  createEffect(on([() => props.connected, uid, () => props.local], ([connected, target]) => {
     accountRevision++;
     syncProfile(null);
     setWorking(false);
@@ -871,6 +873,8 @@ export default function DarkovOpsPanel(props: {
   return (
     <div class="dv-root" classList={{ 'lo-darkov': !!props.workspace }}>
       <div class="darkov-panels">
+        <DarkovStoryControl language={props.language} local={props.local} connected={props.connected}
+          target={uid()} loadedUid={profile()?.uid}/>
         <section class="surface-card dv-account" aria-busy={working()}>
           <form class="dv-top-actions" onSubmit={(e) => { e.preventDefault(); void loadProfile(false); }}>
             <h3 class="card-title">

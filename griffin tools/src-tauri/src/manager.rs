@@ -929,3 +929,8 @@ mod clean_host_tests {
         assert_eq!(clean_host(""), super::loopback());
     }
 }
+
+#[tauri::command]
+pub fn darkov_story(uid: u32, flag: Option<u8>, enabled: Option<bool>) -> Result<u8, String> {
+    crate::darkov_story::setting(&base_dir(), uid, flag, enabled)
+}
