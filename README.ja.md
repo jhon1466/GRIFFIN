@@ -120,13 +120,16 @@
 | バイナリバージョン | 4.0.5136.3257 | 4.0.5137.3257 |
 | テーブル | 1195672 | 1195672 |
 
-スマホで遊ぶには：
+### スマホで自宅のサーバーに接続する
 
-1. スマホとサーバーの PC が**同じネットワーク**（Wi-Fi または PC のホットスポット）にある必要があります。
-2. `Griffin/appsettings.json` の `GameServer:Host` に、`127.0.0.1` ではなく PC の**ローカル IP**（スマホから見えるアドレス）を設定します。
-3. APK の SDK が `http://<PC の IP>`（ポート 80）を向いている必要があります。このリポジトリには APK は含まれていません。お持ちの APK は [Griffin GM Tools](griffin%20tools) の「APK パッチ」タブ（LSPatch + AnimeGamesProxy）でパッチし、ゲーム内の «Settings» でサーバーアドレスを設定してください。
-4. Windows ファイアウォールでローカルネットワーク向けにポート 80 と 7001 を開放します。
-5. 初回はゲームが公式 CDN から全リソース（約 **44 GB**）をダウンロードするため、インターネット接続と空き容量が必要です。
+**自宅では**、スマホを自宅の Wi-Fi または PC のホットスポットに接続し、GM Tools の「プレイヤー接続先」から「ローカルネットワーク」のアドレスをコピーします。
+
+**外出先では**、モバイルデータ通信や別の Wi-Fi でも遊べます。初回はサーバー PC とスマホの両方で [Tailscale を設定](https://tailscale.com/docs/how-to/quickstart)し、同じ tailnet に参加してスマホから PC への接続を許可します。PC の「Tailscale VPN」アドレスを使います。設定後は、自宅の PC がスリープしないようにしてサーバーを起動しておき、両端末で Tailscale に接続しておけば利用できます。
+
+1. GM Tools でローカルサーバーを起動します。自動検出された 2 つのアドレスは個別にコピー、変更、自動検出への復帰ができます。「アドレスを保存」を押すと次回の接続から反映されます。両方の経路を同時に使えます。手動で起動する場合は、`GameServer:Host` に PC の到達可能な LAN または Tailscale の IPv4 アドレスを指定します。
+2. ゲーム内の「Settings」で、選んだアドレスを使って `http://<PC の IP>` を指定します。このリポジトリには APK は含まれません。お手持ちの APK には [Griffin GM Tools](griffin%20tools) の「APK パッチ」タブで LSPatch と AnimeGamesProxy を適用できます。
+3. スマホから選んだネットワーク経由で PC の TCP ポート 80 と 7001 に接続できることを確認します。ルーターでインターネット向けのポート転送を設定する必要はありません。
+4. 初回起動時に公式 CDN から約 **44 GB** のリソースをダウンロードするため、空き容量とモバイル通信量にご注意ください。
 
 APK の新バージョンが出た場合は、`GRIFFIN_ANDROID_CLIENT_VERSION`、`GRIFFIN_ANDROID_AB_RESOURCE_VERSION`、`GRIFFIN_ANDROID_BINARY_VERSION`、`GRIFFIN_ANDROID_GAME_CLIENT_VERSION` で再ビルドせずに Android の値を変更できます。
 

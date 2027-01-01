@@ -1,11 +1,11 @@
 using Google.Protobuf;
-using Newtonsoft.Json;
 using Griffin.Common.Networking;
 using Griffin.Common.Proto;
 using Griffin.Common.Protocol;
 using Griffin.Database.Entities;
 using Griffin.Database.Services;
 using Griffin.GameServer.Services;
+using Griffin.GameServer.Services.Darkov;
 using Griffin.Common.Table;
 using Serilog;
 using Griffin.Common.Manager;
@@ -119,16 +119,6 @@ namespace Griffin.GameServer.Handlers
             }
             uint commanderLevel = fresh ? playerLevel.GetLevel(account.Uid) : 60u;
             uint commanderExp = fresh ? playerLevel.GetExp(account.Uid) : 0u;
-
-
-            Log.Information("CS_Login: " + JsonConvert.SerializeObject(req, Formatting.Indented));
-
-            SC_RecordStatisticUpdate scRecordStatisticUpdate = new SC_RecordStatisticUpdate()
-            {
-                CHEOLEADCCB = 1,
-                MDAIIFCGJMO = 1,
-                BCGNJMDFLDG = 0
-            };
 
             SC_Login endgame_acc_scLogin = new()
             {
@@ -697,22 +687,6 @@ namespace Griffin.GameServer.Handlers
                 Timestamp = connection.GameClockSeconds(),
                 ActiveTime = 0,
             };
-            SC_PlayerStatusCounterSync playerStatusCounterSync = new SC_PlayerStatusCounterSync()
-            {
-                Num = 8,
-                Watchers =
-                {
-                    new PELLFAAPKOL() { SystemId = 63, UniqueId = 40011 },
-                },
-            };
-            SC_PlayerStatusCounterSync playerStatusCounterSync2 = new SC_PlayerStatusCounterSync()
-            {
-                Num = 8,
-                Watchers =
-                {
-                    new PELLFAAPKOL() { SystemId = 63, UniqueId = 1581 },
-                },
-            };
             SC_Record scRecord = new SC_Record()
             {
                 Gacha = { },
@@ -1041,85 +1015,113 @@ namespace Griffin.GameServer.Handlers
                 scRecord.Exp.Add(true);
             scRecord.Exp[5] = GachaOptional.Claimed(accountState, account.Uid);
 
-            connection.Send(scRecordStatisticUpdate);
-
-            //01 00 00 6A 09 
-            List<IMessage> loginBundle = [];
+            SC_GuildWarPhaseUpdateV2? phase = null;
             if (guildWar.Plan() is { } warPlan && guildWar.Phase() is { } warPhase)
             {
-                // Official login captures (094700 & 101500_3): seq=1 begins with SC_GuildWarPhaseUpdateV2 (22120)
-                // carrying active season (10003) and phase (30004). Without this push at login, the client leaves
-                // GuildWar phase=0, never queries CS_GuildWar* RPCs, and hides the 拓界征途 entrance in Guild.
-                loginBundle.Add(new SC_GuildWarPhaseUpdateV2
+                // The lobby needs an active guild war phase before it will request guild data.
+                phase = new SC_GuildWarPhaseUpdateV2
                 {
                     EPCCANNLACO = warPlan.Id,
                     PhaseId = warPhase.Id,
-                });
+                };
             }
-            loginBundle.AddRange(
-            [
-                // no SC_ActivityBackDailyRefresh: the official server sends none and answers ActivityBackInfo empty (capture of 2026-11-26).
-                // An open "returning player" activity put the client of 2026-11-23 in its Regress mode at every login, which never switched
-                // the lobby to the chosen background: the barrack doll only appeared after opening a menu and coming back.
-                endgame_acc_scLogin,
-                scResource,
-                scSync,
-                playerStatusCounterSync,
-                playerStatusCounterSync2,
-                scRecord,
-                scDarkZoneStep1RoomBasicInfo,
-                scHotfixNoticeSync,
-            ]);
-            connection.SendAutoEncrypted(loginBundle.ToArray());
 
-            SC_GetGamePlayStatus sCGetGamePlayStatus3 = new SC_GetGamePlayStatus()
+            SendLoginResponses(connection, req, endgame_acc_scLogin, scResource, scSync,
+                scRecord, scDarkZoneStep1RoomBasicInfo, scHotfixNoticeSync, phase);
+        }
+
+        internal static void SendLoginResponses(Connection connection, CS_Login request, SC_Login login,
+            SC_Resource resource, SC_Sync sync, SC_Record record, SC_DarkZoneStep1RoomBasicInfo darkZone,
+            SC_HotfixNoticeSync hotfix, SC_GuildWarPhaseUpdateV2? phase)
+        {
+            // Android 4.0.5137: all ten reconnects in the captures use 10100 on the
+            // original request sequence. Only the three cold logins use 10002.
+            const uint Android = 1;
+            bool resume = request.Platform == Android && request.Reconnect;
+            bool resumingRoom = resume && connection.Account is { } account
+                && DarkovRooms.Active.TryGetValue(account.Uid, out var room) && !room.Finished;
+            Log.Information("Login response platform={Platform} reconnect={Reconnect} reply={Reply} activeRoom={ActiveRoom}",
+                request.Platform, request.Reconnect, resume ? nameof(SC_ReLogin) : nameof(SC_Login), resumingRoom);
+
+            connection.Send(new SC_RecordStatisticUpdate { CHEOLEADCCB = 1, MDAIIFCGJMO = 1 });
+            var social = new SC_GetGamePlayStatus
             {
-                CMOBODHPHOC = new LFBPPCEEHFH()
+                CMOBODHPHOC = new LFBPPCEEHFH { SocialBrief = new HIFMACANJNL() }
+            };
+            List<IMessage> bundle = [];
+            if (phase is not null)
+                bundle.Add(phase);
+
+            // No fabricated SC_ActivityBackDailyRefresh: an open return event changes the lobby scene.
+            if (resume)
+            {
+                // SC_ReLogin deliberately has fewer fields than SC_Login. Populate it
+                // from this account after profile, inventory and progression updates.
+                bundle.Add(social);
+                var reply = new SC_ReLogin
                 {
-                    NrtPvpBrief = new OILOODNPDEK()
+                    User = login.User,
+                    NormalGacha = login.NormalGacha,
+                    BroadcastSign = login.BroadcastSign,
+                    PrivateSign = login.PrivateSign,
+                    Status = login.Status,
+                };
+                reply.SimCombat.Add(login.SimCombat);
+                bundle.Add(reply);
+            }
+            else
+            {
+                bundle.Add(login);
+            }
+
+            bundle.Add(resource);
+            bundle.Add(sync);
+            if (!resume)
+            {
+                bundle.Add(Counter(40011, 8));
+                bundle.Add(Counter(1581, 8));
+            }
+            bundle.Add(record);
+            // A live Darkov room is restored by 26060/26061. In the four captured
+            // room resumes the login bundle omits the empty 20029 room announcement.
+            if (!resumingRoom)
+                bundle.Add(darkZone);
+            bundle.Add(hotfix);
+            connection.SendAutoEncrypted(bundle.ToArray());
+
+            connection.Send(new SC_GetGamePlayStatus
+            {
+                CMOBODHPHOC = new LFBPPCEEHFH
+                {
+                    NrtPvpBrief = new OILOODNPDEK
                     {
-                        MMHJJHLFCPA = new NrtPvpSeason()
+                        MMHJJHLFCPA = new NrtPvpSeason
                         {
                             LevelType = 1,
-                            PlanId = 0,
-                            LastPlanId = 0,
                             SeasonId = 30034,
                             LastSeasonId = 20137
                         }
                     }
                 }
-            };
-            connection.Send(sCGetGamePlayStatus3);
+            });
 
-            SC_PlayerStatusCounterSync playerStatusCounterSync3 = new SC_PlayerStatusCounterSync()
+            var moment = new SC_MomentFetch();
+            if (resume)
             {
-                Num = 0,
-                Watchers =
-                {
-                    new PELLFAAPKOL() { SystemId = 63, UniqueId = 1321 },
-                },
-            };
-            SC_GetGamePlayStatus scGetGamePlayStatus2 = new SC_GetGamePlayStatus()
+                // Unsolicited social data belongs to sequence 0, not the login request.
+                connection.SendBackgroundPush(moment);
+            }
+            else
             {
-                CMOBODHPHOC = new LFBPPCEEHFH()
-                {
-                    SocialBrief = new HIFMACANJNL()
-                    {
-                        FEBHDBIJMDP = false,
-                        AKOFNJNGHLA = 0,
-                        CNKBOBHDPIB = 0,
-                    }
-                }
-            };
+                connection.SendEncrypted(0, Counter(1321, 0), social);
+                connection.Send(moment);
+            }
 
-            connection.SendEncrypted(0, playerStatusCounterSync3, scGetGamePlayStatus2);
-
-            SC_MomentFetch scMomentFetch = new SC_MomentFetch()
+            static SC_PlayerStatusCounterSync Counter(uint id, uint count) => new()
             {
-                KCMDKLFKKGM = { },
-                IEKMOJNONDP = 0
+                Num = count,
+                Watchers = { new PELLFAAPKOL { SystemId = 63, UniqueId = id } }
             };
-            connection.Send(scMomentFetch);
         }
     }
 }

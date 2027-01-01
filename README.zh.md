@@ -126,13 +126,16 @@
 | 二进制版本 | 4.0.5136.3257 | 4.0.5137.3257 |
 | 表格 | 1195672 | 1195672 |
 
-用手机游玩：
+### 用手机连接家里的服务器
 
-1. 手机与服务器电脑必须在**同一网络**（Wi-Fi 或电脑热点）。
-2. 在 `Griffin/appsettings.json` 中，把 `GameServer:Host` 设为电脑的**局域网 IP**（手机能访问的地址），而不是 `127.0.0.1`。
-3. APK 的 SDK 必须指向 `http://<电脑 IP>`（80 端口）。本仓库不包含任何 APK；可使用 [Griffin GM Tools](griffin%20tools) 的「修补 APK」页（LSPatch + AnimeGamesProxy）修补你的 APK，并在游戏的 «Settings» 中填写服务器地址。
-4. 在 Windows 防火墙中为局域网开放 80 和 7001 端口。
-5. 首次进入游戏会从官方 CDN 下载全部资源（约 **44 GB**），需要联网和足够空间。
+**在家**，手机连上家庭 Wi-Fi 或电脑热点，使用 GM Tools「玩家连接地址」中的**局域网**地址。
+
+**在外面**，手机用移动数据或其他 Wi-Fi 也能玩。首次使用时，在服务器电脑和手机上[设置 Tailscale](https://tailscale.com/docs/how-to/quickstart)，让两台设备加入同一个网络并允许手机访问电脑。选择电脑的 **Tailscale VPN** 地址。配置好后，只要家里的电脑保持唤醒、服务器运行、两端 Tailscale 在线，就可以从外面连接。
+
+1. 在 GM Tools 启动本地服务器。两种地址自动识别，可分别复制、修改或恢复自动。点击「保存地址」后对新连接生效，两条线路可同时使用。手动启动服务端时，将 `GameServer:Host` 设为电脑上可达的局域网或 Tailscale IPv4 地址。
+2. 在游戏的「Settings」中将服务器设为 `http://<电脑 IP>`，使用上面选定的地址。仓库不提供 APK，可在 [Griffin GM Tools](griffin%20tools) 的「修补 APK」页用 LSPatch 和 AnimeGamesProxy 处理自己的 APK。
+3. 确认手机能通过所选网络访问电脑的 TCP 80 和 7001 端口。无需为此在路由器上做公网端口转发。
+4. 首次进入游戏会从官方 CDN 下载约 **44 GB** 资源，请预留空间并留意手机流量。
 
 若 APK 有新版本，可通过 `GRIFFIN_ANDROID_CLIENT_VERSION`、`GRIFFIN_ANDROID_AB_RESOURCE_VERSION`、`GRIFFIN_ANDROID_BINARY_VERSION` 和 `GRIFFIN_ANDROID_GAME_CLIENT_VERSION` 修改安卓相关值，无需重新编译。
 
