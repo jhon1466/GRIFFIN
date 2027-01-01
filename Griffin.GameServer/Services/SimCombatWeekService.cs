@@ -137,6 +137,12 @@ namespace Griffin.GameServer.Services
         /// <summary>What the battle report of one phase says about it (A-139); the same extraction is used by the server and by the log re-evaluation tool.</summary>
         public sealed class PhaseFacts
         {
+            // Optional for old saves. Permanent achievement ids are diagnostic only.
+            public uint? PlayerTurns { get; set; }
+            public uint? WreckHits { get; set; }
+            public int? NodulesDefeated { get; set; }
+            public bool BeforeEnemy { get; set; }
+            public uint ReportStage { get; set; }
             public List<uint> Achievements { get; set; } = [];
             public int DeadGuns { get; set; }
             public int Guns { get; set; }
@@ -158,7 +164,17 @@ namespace Griffin.GameServer.Services
                 var facts = new PhaseFacts();
                 if (progress is null)
                     return facts;
-                facts.Achievements = progress.NonRepeatAchievements.ToList();
+                facts.Achievements = progress.NonRepeatAchievements.Distinct().ToList();
+                facts.PlayerTurns = TacticalReport.PlayerTurns(progress);
+                facts.BeforeEnemy = TacticalReport.BossDefeatedBeforeEnemyTurn(progress);
+                facts.WreckHits = TacticalReport.WreckHits(progress);
+                facts.ReportStage = progress.StageInfo?.StcStageId ?? 0;
+                // BattleSummonedData names 59240 and 59241. They are summoned objects,
+                // not ordinary monsters. A dead main boss is not a second nodule.
+                facts.NodulesDefeated = progress.Objects.Values.Count(o => (int)o.Type == 4 &&
+                    o.KGMEBGGOOAM == 2 && o.FINGOFJFMMN > 0 && o.LNGNOFLIBMJ <= 0 &&
+                    o.StcId is 697102 or 697103 or 6972101 or 6972102 or 6972201 or 6972202
+                        or 6972301 or 6972302 or 6972401 or 6972402);
                 // guns of the player's side (camp 1, object type 2) that end the battle with 0 hit points
                 var guns = progress.Objects.Values.Where(o => (int)o.Type == 2 && o.KGMEBGGOOAM == 1).ToList();
                 facts.Guns = guns.Count;
@@ -257,7 +273,7 @@ namespace Griffin.GameServer.Services
             return cycle is null ? [] : TableFields.List(cycle, 4).ToList();
         }
 
-        private DLNCFFHEHIJ EntryOf(uint boss, BossState b)
+        private DLNCFFHEHIJ EntryOf(uint boss, BossState b, WeekState state)
         {
             var entry = new DLNCFFHEHIJ { Storey = boss, Score = b.Score, MaxScore = b.Best, KNPHEBDLFFP = boss, CEAKINDONJD = b.Attempts };
             foreach ((string key, List<uint> guns) in b.Lineups)
@@ -267,6 +283,18 @@ namespace Griffin.GameServer.Services
                 entry.Lineups[uint.Parse(key)] = lineup;
             }
 
+            // Start and refresh must serialize the same objective list, including partial totals.
+            foreach (uint id in QuestsOfGroup(1000 + boss))
+            {
+                if (QuestRow(id) is not { } q) continue;
+                entry.OFNIFIAHBGG.Add(new NGMINGBFELH
+                {
+                    OIFIKKAAKJB = id,
+                    PFPJLAFOCKC = ProgressOf(state, b, 1000 + boss, q),
+                    BAFIAGLLMOI = q.Target,
+                    GDBJHLIMDGA = state.QuestsDone.Contains(id),
+                });
+            }
             return entry;
         }
 
@@ -287,29 +315,24 @@ namespace Griffin.GameServer.Services
             return row is null ? [] : TableFields.List(row, 2).ToList();
         }
 
-        /// <summary>Progress of a pending objective that is a counter: the number of the other objectives of its group that are done (class 334 "all objectives").</summary>
-        private uint QuestProgress(WeekState state, BossState? boss, uint id)
+        private uint ProgressOf(WeekState state, BossState? boss, uint group, QuestInfo q)
         {
-            QuestInfo? quest = QuestRow(id);
-            if (quest is null || quest.Class != 334)
-                return 0;
-            uint group = 1000 + (boss is null ? 0 : state.Bosses.FirstOrDefault(p => ReferenceEquals(p.Value, boss)) is { Key: { } k } ? uint.Parse(k) : 0);
-            return (uint)QuestsOfGroup(group).Count(other => other != id && state.QuestsDone.Contains(other));
+            if (state.QuestsDone.Contains(q.Id)) return q.Target;
+            return q.Class switch
+            {
+                317 when boss != null => Math.Min(q.Target, boss.KeyScores.GetValueOrDefault(q.Key.ToString())),
+                334 => Math.Min(q.Target, (uint)QuestsOfGroup(group).Distinct()
+                    .Count(other => other != q.Id && state.QuestsDone.Contains(other))),
+                _ => 0,
+            };
         }
 
-        /// <summary>
-        /// The achievements of the battle report that stand for the conditions of the weekly bosses (A-138). The client judges them while it plays and lists the ones met in
-        /// stage_progress.non_repeat_achievements; AchievementChallengeClientData rows 3001-3032 hold one per phase stage (the stage is in one of the text columns);
-        /// 1030 / 1031 / 1032 are the "2;2;N" turn limits (5, 10 and 15). Generated from the table of this build.
-        /// </summary>
-        private static readonly Dictionary<uint, uint> PhaseAchievement = new()
+        // The 103x ids are debuff achievements. The 30xx series describes separate
+        // damage/lineup restrictions. Neither series is a weekly quest result.
+        private static readonly Dictionary<uint, uint> WreckLimits = new()
         {
-            [72901] = 3001, [72902] = 3002, [72903] = 3003, [72921] = 3007, [72922] = 3008, [72923] = 3009, [72931] = 3010, [72932] = 3011, [72933] = 3012, [72941] = 3013,
-            [72942] = 3014, [72951] = 3015, [72952] = 3016, [72961] = 3017, [72962] = 3018, [72971] = 3019, [72972] = 3020, [72981] = 3021, [72982] = 3022, [72991] = 3023,
-            [72992] = 3024, [720001] = 3025, [720002] = 3026, [720003] = 3027, [720004] = 3028, [720005] = 3029, [720006] = 3030, [720007] = 3031, [720008] = 3032,
+            [20142] = 8, [20143] = 5, [20144] = 0, [20145] = 0,
         };
-
-        private static readonly Dictionary<uint, uint> TurnAchievement = new() { [5] = 1030, [10] = 1031, [15] = 1032 };
 
         private enum Side { Player, Boss, Any }
 
@@ -348,6 +371,7 @@ namespace Griffin.GameServer.Services
             [253031] = new(Side.Any, [], Evade, "<=", 3, "triggers of evade"), [253033] = new(Side.Any, [], Evade, "<=", 3, "triggers of evade"),
             [253021] = new(Side.Boss, Resolve, [], "<=", 2, "layers of resolve"),
             [254031] = new(Side.Any, [], Bomb, "<=", 4, "triggers of the proximity mines"), [254033] = new(Side.Any, [], Bomb, "<=", 4, "triggers of the proximity mines"),
+            [253041] = new(Side.Boss, [67892701], [], ">=", 1, "remaining poise"),
         };
 
         /// <summary>Objectives whose condition is "the boss ends with less than N percent of its hit points" (text of the table); the report holds the hit points, so they are measured.</summary>
@@ -365,27 +389,28 @@ namespace Griffin.GameServer.Services
             uint root = 1000 + boss;
             var groups = new List<uint> { root };
             groups.AddRange(QuestsOfGroup(root).Select(QuestRow).Where(q => q is { Challenge: not 0 }).Select(q => q!.Challenge).Distinct().Where(g => QuestsOfGroup(g).Count > 0));
+            // A composite challenge must be met in one attempt. Do not mix a fast
+            // first phase last week/attempt with a fast second phase this time.
+            // Completed top-level goals and claimed rewards stay completed.
             var complete = new HashSet<uint>(done);
+            var current = new HashSet<uint>();
             var lines = new Dictionary<uint, ObjectiveLine>();
-            bool changed;
-            do
+            var entries = groups.Distinct().SelectMany(g => QuestsOfGroup(g)
+                .Select(id => (Group: g, Quest: QuestRow(id)))).Where(e => e.Quest != null).ToList();
+            foreach (var e in entries.OrderBy(e => e.Quest!.Class == 334 ? 2 : e.Quest.Type == 3 ? 1 : 0))
             {
-                changed = false;
-                foreach (uint g in groups)
-                    foreach (uint id in QuestsOfGroup(g))
-                    {
-                        if (QuestRow(id) is not { } q)
-                            continue;
-                        ObjectiveLine line = JudgeBoss(b, row, boss, g, q, complete);
-                        if (complete.Contains(id) && !line.Met)
-                            line = line with { Met = true, Reason = "already complete" };
-                        lines[id] = line;
-                        if (line.Met && complete.Add(id))
-                            changed = true;
-                    }
+                var q = e.Quest!;
+                var line = JudgeBoss(b, row, boss, e.Group, q, q.Type == 3 && q.Challenge != 0 ? current : complete);
+                if (line.Met)
+                {
+                    current.Add(q.Id);
+                    complete.Add(q.Id);
+                }
+                else if (complete.Contains(q.Id))
+                    line = line with { Met = true, Reason = "already complete" };
+                lines[q.Id] = line;
             }
-            while (changed);
-            return groups.SelectMany(QuestsOfGroup).Distinct().Where(lines.ContainsKey).Select(id => lines[id]).ToList();
+            return entries.Select(e => lines[e.Quest!.Id]).ToList();
         }
 
         /// <summary>Which data decides an objective (for the coverage list of the tool): "measured", "achievement" (client-judged, reported) or "unevaluable".</summary>
@@ -397,20 +422,22 @@ namespace Griffin.GameServer.Services
             if (q.Class is 318 or 317 or 334 or 316 || (q.Class == 321 && q.Id != 23004))
                 return ("measured", "win / score / other objectives");
             if (q.Class == 329)
-                return TurnAchievement.Keys.Any(t => t <= q.Target) ? ("achievement", $"turn achievement {TurnAchievement[TurnAchievement.Keys.Where(t => t <= q.Target).Max()]}") : ("unevaluable", "no turn achievement");
+                return ("measured", "player turns from stage report, inclusive");
+            if (q.Id == 23005)
+                return ("measured", "defeated wall or root nodules in each phase");
+            if (WreckLimits.TryGetValue(q.Id, out uint maxHits))
+                return ("measured", $"wreck hits <= {maxHits} per phase when known");
+            if (q.Id == 246021)
+                return ("measured", "no opportunity to heal before the first enemy turn");
             if (q.Class == 330)
                 return ("measured", "guns at 0 hp in the report");
             if (Mechanics.TryGetValue(q.Id, out Mechanic? m))
-                return ("measured", $"{m.Text} {m.Op} {m.N} (ids {string.Join(",", m.Buffs.Concat(m.Skills))}; falls back to the achievement when the report does not list them)");
+                return ("measured", $"{m.Text} {m.Op} {m.N} (ids {string.Join(",", m.Buffs.Concat(m.Skills))} when present in the report)");
             if (BossHpObjective.ContainsKey(q.Id))
                 return ("measured", "enemy hit points left");
             if (q.Type == 3 && q.Challenge != 0 && QuestsOfGroup(q.Challenge).Count > 0)
                 return ("measured", "sub-objectives of group " + q.Challenge);
-            IEnumerable<uint> keys = q.Key != 0 ? [q.Key] : row.Keys;
-            var stages = keys.Select(k => row.Stages[row.Keys.IndexOf(k)]).ToList();
-            return stages.All(PhaseAchievement.ContainsKey)
-                ? ("achievement", "phase achievement " + string.Join(",", stages.Select(s => PhaseAchievement[s])))
-                : ("unevaluable", "no achievement for stage " + string.Join(",", stages.Where(s => !PhaseAchievement.ContainsKey(s))));
+            return ("unevaluable", "needs a specific mechanic event, not a medal id");
         }
 
         private ObjectiveLine JudgeBoss(BossState boss, LevelRow row, uint bossId, uint group, QuestInfo q, IReadOnlySet<uint> complete)
@@ -420,10 +447,16 @@ namespace Griffin.GameServer.Services
             ObjectiveLine Line(string kind, string measured, string required, bool met, string reason = "") =>
                 new(q.Id, group, bossId, q.Key, q.Class, kind, measured, required, met, reason);
             // the report of each phase wanted, from the attempt in progress
-            var reports = phases.Select(key => (Key: key, Stage: row.Stages[row.Keys.IndexOf(key)], Facts: boss.Attempt.GetValueOrDefault(key.ToString()))).ToList();
+            PhaseFacts? ForPhase(uint key)
+            {
+                int index = row.Keys.IndexOf(key);
+                if (index < 0 || !boss.Attempt.TryGetValue(key.ToString(), out var report)) return null;
+                return report.ReportStage == 0 || report.ReportStage == row.Stages[index] ? report : null;
+            }
+            var reports = phases.Select(key => (Key: key, Facts: ForPhase(key))).ToList();
             string missing = string.Join(",", reports.Where(r => r.Facts is null).Select(r => r.Key));
-            string Per(Func<(uint Key, uint Stage, PhaseFacts Facts), string> f) => string.Join(" ", reports.Where(r => r.Facts is not null).Select(r => $"[{r.Key}] {f((r.Key, r.Stage, r.Facts!))}"));
-            bool All(Func<(uint Key, uint Stage, PhaseFacts Facts), bool> f) => reports.All(r => r.Facts is not null && f((r.Key, r.Stage, r.Facts)));
+            string Per(Func<(uint Key, PhaseFacts Facts), string> f) => string.Join(" ", reports.Where(r => r.Facts is not null).Select(r => $"[{r.Key}] {f((r.Key, r.Facts!))}"));
+            bool All(Func<(uint Key, PhaseFacts Facts), bool> f) => reports.Count > 0 && reports.All(r => r.Facts is not null && f((r.Key, r.Facts)));
             string NoReport() => missing.Length > 0 ? $"phase {missing} not won in this attempt" : "";
 
             switch (q.Class)
@@ -440,26 +473,34 @@ namespace Griffin.GameServer.Services
                     int n = QuestsOfGroup(group).Count(other => other != q.Id && complete.Contains(other));
                     return Line("all the other objectives", $"{n} done", $">={q.Target}", n >= q.Target);
                 }
+                case 322 when q.Id == 23005:
+                    // WeeklyQuestData column 12 holds the per-phase minimum.
+                    return Line("summon kills", Per(r => r.Facts.NodulesDefeated?.ToString() ?? "unknown"),
+                        $">={q.Rating} nodules per phase", q.Rating > 0 && All(r => r.Facts.NodulesDefeated >= q.Rating), NoReport());
                 case 316 or 321 when q.Id != 23004:
                     return Line("kill the boss in the phase", Per(r => "won"), $"phase {phaseNames(phases)} won", All(_ => true), NoReport());
                 case 329:
-                {
-                    uint limit = TurnAchievement.Keys.Where(t => t <= q.Target).DefaultIfEmpty(0u).Max();
-                    uint ach = limit == 0 ? 0 : TurnAchievement[limit];
-                    return Line("turn limit", Per(r => $"achievements {string.Join(",", r.Facts.Achievements.Where(a => a is >= 1030 and <= 1032))}"), $"<={q.Target} turns => achievement {ach} (<={limit} turns)",
-                        ach != 0 && All(r => r.Facts.Achievements.Contains(ach)), ach == 0 ? "no turn achievement for that limit" : NoReport());
-                }
+                    return Line("turn limit", Per(r => r.Facts.PlayerTurns?.ToString() ?? "unknown"),
+                        $"1..{q.Target} player turns", All(r => r.Facts.PlayerTurns > 0 && r.Facts.PlayerTurns <= q.Target), NoReport());
                 case 330:
                 {
                     int allowed = q.Cmp == 4 ? (int)q.Target : 0;
-                    return Line("guns destroyed", Per(r => $"{r.Facts.DeadGuns} of {r.Facts.Guns} guns at 0 hp"), $"<={allowed}", All(r => r.Facts.DeadGuns <= allowed), NoReport());
+                    return Line("guns destroyed", Per(r => $"{r.Facts.DeadGuns} of {r.Facts.Guns} guns at 0 hp"),
+                        $"<={allowed}", All(r => r.Facts.Guns > 0 && r.Facts.DeadGuns <= allowed), NoReport());
                 }
             }
 
+            if (WreckLimits.TryGetValue(q.Id, out uint limit))
+                return Line("wreck hits", Per(r => r.Facts.WreckHits?.ToString() ?? "unknown"),
+                    $"<={limit} per phase", All(r => r.Facts.WreckHits <= limit), NoReport());
+            if (q.Id == 246021)
+                return Line("boss healing", Per(r => r.Facts.BeforeEnemy ? "0 before enemy turn" : "unknown"),
+                    $"<={q.Target}", All(r => r.Facts.BeforeEnemy && r.Facts.BossHpPercent == 0), NoReport());
+
             if (Mechanics.TryGetValue(q.Id, out Mechanic? mech))
             {
-                // the ids must be listed by the report (it lists the states and skills the mode follows, even with 0): otherwise nothing can be said and the achievement of the phase decides
-                bool listed = reports.All(r => r.Facts is not null && mech.Buffs.Concat(mech.Skills).Any(r.Facts.Tracked.Contains));
+                // Missing tracking keys cannot be interpreted as a zero or replaced by an unrelated medal.
+                bool listed = reports.Count > 0 && reports.All(r => r.Facts is not null && mech.Buffs.Concat(mech.Skills).Any(r.Facts.Tracked.Contains));
                 if (listed)
                 {
                     (string Text, bool Met) Measure(PhaseFacts f)
@@ -491,12 +532,8 @@ namespace Griffin.GameServer.Services
                 return Line("all the sub-objectives of group " + q.Challenge, $"{n} of {subs.Count} done", $"{subs.Count}", n == subs.Count);
             }
 
-            // a boss mechanic (layers of a state, hits on a part, triggers...): the client judged it while it played and reported the achievement of the phase stage
-            return Line("boss mechanic (class " + q.Class + ")",
-                Per(r => PhaseAchievement.TryGetValue(r.Stage, out uint a) ? $"achievement {a} {(r.Facts.Achievements.Contains(a) ? "reported" : "not reported")}" : $"stage {r.Stage} has no achievement"),
-                "achievement of the phase stage reported" + (phases.Count > 1 ? " in every phase" : ""),
-                All(r => PhaseAchievement.TryGetValue(r.Stage, out uint a) && r.Facts.Achievements.Contains(a)),
-                reports.Any(r => !PhaseAchievement.ContainsKey(r.Stage)) ? "cannot be judged: the table has no achievement for this stage" : NoReport());
+            return Line($"boss mechanic (class {q.Class})", "unavailable", "explicit combat evidence",
+                false, missing.Length > 0 ? NoReport() : "mechanic absent from report");
         }
 
         /// <summary>
@@ -543,7 +580,7 @@ namespace Griffin.GameServer.Services
             }
 
             // the quest screens and the result screen read the state of the objectives from the common quest counters (type WeeklyChallenge)
-            if (anyDone)
+            if (anyDone || (boss is not null && wonKey.HasValue))
                 messages.Add(new SC_CommonQuestCountUpdate { Counters = CountersOf(state) });
         }
 
@@ -566,13 +603,7 @@ namespace Griffin.GameServer.Services
                     if (done)
                         counters.Rewards[id] = state.QuestsClaimed.Contains(id);
                     BossState? boss = group >= 1011 && group < 1100 ? state.Bosses.GetValueOrDefault((group - 1000).ToString()) : null;
-                    long progress = done ? q?.Target ?? 1 : q?.Class switch
-                    {
-                        317 when boss is not null => boss.KeyScores.GetValueOrDefault(q.Key.ToString()),
-                        334 => QuestsOfGroup(group).Count(other => other != id && state.QuestsDone.Contains(other)),
-                        _ => 0,
-                    };
-                    counters.JGOJBNHMJJH[id] = progress;
+                    counters.JGOJBNHMJJH[id] = q == null ? 0 : ProgressOf(state, boss, group, q);
                 }
 
             return counters;
@@ -603,6 +634,8 @@ namespace Griffin.GameServer.Services
                 }
 
                 Save(uid, state);
+                if (taken.Count > 0)
+                    messages.Add(new SC_CommonQuestCountUpdate { Counters = CountersOf(state) });
                 return taken;
             }
         }
@@ -777,21 +810,10 @@ namespace Griffin.GameServer.Services
                 foreach (uint boss in Bosses())
                 {
                     BossState b = state.Bosses.GetValueOrDefault(boss.ToString()) ?? new BossState();
-                    var raw = new List<byte>(EntryOf(boss, b).ToByteArray());
+                    var raw = new List<byte>(EntryOf(boss, b, state).ToByteArray());
                     uint last = BossRow(boss) is { } row && !b.Cleared ? row.Keys.Where(b.Done.Contains).DefaultIfEmpty(0u).Last() : 0;
                     if (last != 0)
                         Field(raw, 2, last);
-                    foreach (uint questId in QuestsOfGroup(1000 + boss))
-                    {
-                        bool done = state.QuestsDone.Contains(questId);
-                        var quest = new List<byte>();
-                        Field(quest, 1, questId);
-                        Field(quest, 2, done ? QuestRow(questId)?.Target ?? 1 : QuestProgress(state, b, questId));
-                        Field(quest, 3, QuestRow(questId)?.Target ?? 1);
-                        Field(quest, 4, done ? 1u : 0u);
-                        Message(raw, 9, quest);
-                    }
-
                     var mapEntry = new List<byte>();
                     Field(mapEntry, 1, boss);
                     Message(mapEntry, 2, raw);
@@ -1133,7 +1155,8 @@ namespace Griffin.GameServer.Services
                 for (int i = 0; i < row.Keys.Count; i++)
                     b.Lineups[row.Keys[i].ToString()] = squads[i].ToList();
                 Save(uid, state);
-                messages.Insert(0, new SC_SimCombatWeekStart { Final = EntryOf(boss, b) });
+                messages.Insert(0, new SC_SimCombatWeekStart { Final = EntryOf(boss, b, state) });
+                messages.Add(new SC_CommonQuestCountUpdate { Counters = CountersOf(state) });
                 Log.Information("SimCombatWeek: account {Uid} starts boss {Boss}, attempt {Attempts}.", uid, boss, b.Attempts);
                 return null;
             }
@@ -1235,6 +1258,8 @@ namespace Griffin.GameServer.Services
                     b.KeysWon.Add(next);
                 b.KeyScores[next.ToString()] = Math.Max(b.KeyScores.GetValueOrDefault(next.ToString()), gain);
                 b.Attempt[next.ToString()] = facts;
+                Log.Information("Weekly boss {Boss} phase {Phase}: player turns={Turns}, before enemy={Before}, wreck hits={Hits}, surviving dolls={Survivors}/{Total}",
+                    boss, next, facts.PlayerTurns, facts.BeforeEnemy, facts.WreckHits, facts.Guns - facts.DeadGuns, facts.Guns);
                 if (row.Keys.All(b.Done.Contains))
                 {
                     b.Cleared = true;
