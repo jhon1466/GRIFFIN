@@ -126,13 +126,16 @@ El servidor también admite el cliente CN de **Android 4.0.5137**, y a la vez qu
 | Versión binaria | 4.0.5136.3257 | 4.0.5137.3257 |
 | Tablas | 1195672 | 1195672 |
 
-Para jugar desde el teléfono:
+### Jugar desde el móvil
 
-1. El teléfono y el PC del servidor tienen que estar en la **misma red** (wifi o punto de acceso del PC).
-2. En `Griffin/appsettings.json`, pon en `GameServer:Host` la **IP local del PC** (la que ve el teléfono), no `127.0.0.1`.
-3. El APK tiene que apuntar su SDK a `http://<IP del PC>` (puerto 80). Este repositorio no incluye ningún APK; para parchear el tuyo usa la pestaña «Parchear APK» de [Griffin GM Tools](griffin%20tools) (LSPatch + AnimeGamesProxy) y en el juego pon la dirección del servidor en «Settings».
-4. Deja abierto el puerto 80 y el 7001 en el firewall de Windows para la red local.
-5. La primera vez el juego descarga todos sus recursos (unos **44 GB**) del CDN oficial, así que necesita internet y espacio libre.
+**En casa**, conecta el móvil a la wifi de casa o al punto de acceso del PC. Copia la dirección de **Red local** en **Direcciones de acceso** de GM Tools.
+
+**Fuera de casa**, puedes jugar con datos móviles o desde otra red wifi. La primera vez, [configura Tailscale](https://tailscale.com/docs/how-to/quickstart) en el PC del servidor y en el móvil. Conéctalos a la misma red de Tailscale y permite que el móvil acceda al PC. Usa la dirección **Tailscale VPN** del PC. Después basta con mantener el PC encendido y sin suspender, el servidor en marcha y Tailscale conectado en ambos dispositivos.
+
+1. Inicia el servidor local en GM Tools. Las dos direcciones se detectan automáticamente. Puedes copiar, editar o restablecer cada una por separado. **Guardar direcciones** aplica los cambios a las conexiones nuevas. Ambas rutas pueden usarse a la vez. Si inicias el servidor manualmente, asigna a `GameServer:Host` una dirección IPv4 accesible del PC en la red local o en Tailscale.
+2. En «Settings» del juego, introduce `http://<IP del PC>` con la dirección elegida. El repositorio no incluye ningún APK. Puedes parchear el tuyo en «Parchear APK» de [Griffin GM Tools](griffin%20tools) con LSPatch y AnimeGamesProxy.
+3. Comprueba que el móvil pueda acceder a los puertos TCP 80 y 7001 del PC por la red elegida. No hace falta redirigir puertos públicos en el router.
+4. La primera vez el juego descarga unos **44 GB** del CDN oficial. Comprueba el espacio libre y los datos disponibles en tu tarifa móvil.
 
 Si sale una versión nueva del APK, los valores de Android se cambian sin recompilar con `GRIFFIN_ANDROID_CLIENT_VERSION`, `GRIFFIN_ANDROID_AB_RESOURCE_VERSION`, `GRIFFIN_ANDROID_BINARY_VERSION` y `GRIFFIN_ANDROID_GAME_CLIENT_VERSION`.
 

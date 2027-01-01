@@ -1,6 +1,7 @@
 ﻿using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using Griffin.Common.Utils;
 using Griffin.SDKServer.Models;
@@ -25,32 +26,93 @@ namespace Griffin.SDKServer.Controllers
             return Results.Json(gatelist);
         }
 
-        /// <summary>
-        /// The configured host is often a LAN address that comes and goes (e.g. the Windows hotspot
-        /// 192.168.137.1). When it is a private address this PC no longer has, advertise the address
-        /// the client used to reach us instead, so login does not hang before the lobby.
-        /// Public addresses (VPS / relays) are always advertised as configured.
-        /// </summary>
+        // The SDK can be reached directly over either Wi-Fi or Tailscale. The game
+        // opens a separate TCP connection, so announce the same local interface for
+        // those two paths. Never construct the game endpoint from a Host header.
         private string ReachableGameHost()
         {
             string configured = StaticConfig.GameServerHost;
-            if (!IPAddress.TryParse(configured, out IPAddress? ip) || !IsPrivate(ip) || IPAddress.IsLoopback(ip))
-                return configured;
-            bool local = NetworkInterface.GetAllNetworkInterfaces()
-                .Where(n => n.OperationalStatus == OperationalStatus.Up)
-                .SelectMany(n => n.GetIPProperties().UnicastAddresses)
-                .Any(a => a.Address.Equals(ip));
-            if (local)
+            if (!IPAddress.TryParse(configured, out IPAddress? ip))
                 return configured;
             IPAddress? reached = HttpContext.Connection.LocalIpAddress;
+            if (reached?.IsIPv4MappedToIPv6 == true)
+                reached = reached.MapToIPv4();
+
+            if ((IsPrivate(ip) || IsShared(ip) || IPAddress.IsLoopback(ip)) &&
+                PlayerHost(reached) is { } route)
+                return route;
+
+            if (reached is not null && ((IsShared(ip) && IsPrivate(reached)) ||
+                                        (IsPrivate(ip) && IsShared(reached))))
+                return reached.ToString();
+
+            // Keep explicitly configured relays, public hosts and loopback tunnels.
+            // Retain the existing fallback for a LAN address that has gone away.
+            if (!IsPrivate(ip))
+                return configured;
+            if (Assigned(ip))
+                return configured;
             if (reached == null)
                 return configured;
-            if (reached.IsIPv4MappedToIPv6)
-                reached = reached.MapToIPv4();
             if (reached.AddressFamily != AddressFamily.InterNetwork)
                 return "127.0.0.1";
             Log.Warning("GameServer host {Configured} is not on this PC; advertising {Reached} instead", configured, reached);
             return reached.ToString();
+        }
+
+        // GM Tools writes both optional overrides in one state.json rename. Read it
+        // only at gate selection time so existing matches never need to disconnect.
+        private static string? PlayerHost(IPAddress? reached)
+        {
+            if (reached is null || (!IsPrivate(reached) && !IsShared(reached)))
+                return null;
+            string? path = Environment.GetEnvironmentVariable("GRIFFIN_PLAYER_ADDRESS_FILE");
+            if (string.IsNullOrWhiteSpace(path))
+                return null;
+
+            try
+            {
+                using var file = new FileStream(path, FileMode.Open, FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete);
+                using var json = JsonDocument.Parse(file);
+                bool vpn = IsShared(reached);
+                var root = json.RootElement;
+                if (root.ValueKind != JsonValueKind.Object)
+                    return null;
+                // An older GM state has no per-route keys. Match the automatic mode
+                // shown by the new panel even before the first manual save.
+                if (!root.TryGetProperty(vpn ? "tailscaleHost" : "lanHost", out var value))
+                    return reached.ToString();
+
+                // Each field can independently follow the incoming adapter. A stale
+                // override after a Wi-Fi change must not send a phone to the old IP.
+                if (value.ValueKind == JsonValueKind.String &&
+                    IPAddress.TryParse(value.GetString(), out var candidate) &&
+                    (vpn ? IsShared(candidate) : IsPrivate(candidate)) &&
+                    (candidate.Equals(reached) || Assigned(candidate)))
+                    return candidate.ToString();
+
+                return reached.ToString();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                or JsonException or NetworkInformationException)
+            {
+                Log.Debug("Could not read player addresses ({Reason})", ex.GetType().Name);
+                return null;
+            }
+        }
+
+        private static bool Assigned(IPAddress ip) =>
+            NetworkInterface.GetAllNetworkInterfaces()
+                .Where(n => n.OperationalStatus == OperationalStatus.Up)
+                .SelectMany(n => n.GetIPProperties().UnicastAddresses)
+                .Any(a => a.Address.Equals(ip));
+
+        // RFC 6598 shared address space used by Tailscale, not all of 100.0.0.0/8.
+        private static bool IsShared(IPAddress ip)
+        {
+            byte[] b = ip.GetAddressBytes();
+            return b.Length == 4 && b[0] == 100 && b[1] >= 64 && b[1] <= 127;
         }
 
         private static bool IsPrivate(IPAddress ip)

@@ -59,6 +59,11 @@ pub struct Settings {
     /// Address the game client is told to connect to (GameServer:Host). 127.0.0.1 = this PC only.
     #[serde(default = "loopback")]
     pub public_host: String,
+    /// None follows the receiving interface, Some pins a locally assigned address.
+    #[serde(default)]
+    pub lan_host: Option<String>,
+    #[serde(default)]
+    pub tailscale_host: Option<String>,
 }
 fn yes() -> bool {
     true
@@ -133,7 +138,10 @@ fn clean_host(raw: &str) -> String {
 }
 fn save_settings(s: &Settings) -> Result<(), String> {
     fs::create_dir_all(base_dir()).map_err(e)?;
-    fs::write(p("state.json"), serde_json::to_vec_pretty(s).map_err(e)?).map_err(e)
+    // The SDK reads this file on new gate requests. Publish both addresses together.
+    let tmp = p("state.json.new");
+    fs::write(&tmp, serde_json::to_vec_pretty(s).map_err(e)?).map_err(e)?;
+    fs::rename(tmp, p("state.json")).map_err(e)
 }
 pub(crate) fn e<E: std::fmt::Display>(err: E) -> String {
     err.to_string()
@@ -511,6 +519,7 @@ async fn start_server_inner(app: &AppHandle, m: &Manager) -> Result<(), String> 
                 format!("Host=127.0.0.1;Port={PG_PORT};Database=griffin;Username=postgres;Password=postgres"),
             )
             .env("GameServer__Host", &settings.public_host)
+            .env("GRIFFIN_PLAYER_ADDRESS_FILE", p("state.json"))
             .env("GRIFFIN_GM_TOKEN", token)
             .env("Kestrel__Certificates__Default__Path", &cert)
             .env("Kestrel__Certificates__Default__Password", HTTPS_CERT_PASSWORD)
@@ -769,6 +778,7 @@ pub fn shutdown(m: &Manager) {
 pub struct Status {
     app_version: String,
     settings: Settings,
+    player_addresses: crate::player_addresses::PlayerAddresses,
     installed: bool,
     server_running: bool,
     postgres_running: bool,
@@ -787,6 +797,7 @@ pub fn manager_status(m: State<'_, Manager>) -> Status {
         .is_some_and(|d| Path::new(d).join("griffin_launcher.exe").exists());
     Status {
         app_version: APP_VERSION.into(),
+        player_addresses: crate::player_addresses::detect(),
         installed: p("server").join("current").join("Griffin.exe").exists(),
         server_running: running,
         postgres_running: pg_running(),
@@ -826,6 +837,23 @@ pub fn manager_set_settings(auto_update: bool, public_host: String) -> Result<()
     let mut s = load_settings();
     s.auto_update = auto_update;
     s.public_host = clean_host(&public_host);
+    save_settings(&s)
+}
+
+impl Settings {
+    fn set_player_addresses(&mut self, lan: &str, vpn: &str) -> Result<(), String> {
+        let lan = crate::player_addresses::manual(lan, false)?;
+        let vpn = crate::player_addresses::manual(vpn, true)?;
+        self.lan_host = lan;
+        self.tailscale_host = vpn;
+        Ok(())
+    }
+}
+
+#[tauri::command]
+pub fn manager_set_player_addresses(lan_host: String, tailscale_host: String) -> Result<(), String> {
+    let mut s = load_settings();
+    s.set_player_addresses(&lan_host, &tailscale_host)?;
     save_settings(&s)
 }
 
@@ -933,4 +961,31 @@ mod clean_host_tests {
 #[tauri::command]
 pub fn darkov_story(uid: u32, flag: Option<u8>, enabled: Option<bool>) -> Result<u8, String> {
     crate::darkov_story::setting(&base_dir(), uid, flag, enabled)
+}
+
+#[cfg(test)]
+mod player_address_tests {
+    use super::*;
+
+    #[test]
+    fn old_state_roundtrips_both_routes_without_changing_fallback() {
+        let mut s: Settings = serde_json::from_str(
+            r#"{"serverVersion":"1.0.81","autoUpdate":false,"publicHost":"100.96.0.9","gameDir":"Game"}"#,
+        )
+        .unwrap();
+        assert!(s.lan_host.is_none() && s.tailscale_host.is_none());
+        s.set_player_addresses("192.168.2.5", "100.93.1.15").unwrap();
+        let value = serde_json::to_value(&s).unwrap();
+        assert_eq!(value["lanHost"], "192.168.2.5");
+        assert_eq!(value["tailscaleHost"], "100.93.1.15");
+        let mut loaded: Settings = serde_json::from_value(value).unwrap();
+        assert!(loaded.set_player_addresses("10.0.0.5", "192.168.0.1").is_err());
+        assert_eq!(loaded.lan_host.as_deref(), Some("192.168.2.5"));
+        loaded.set_player_addresses("", "100.93.1.15").unwrap();
+        assert_eq!(loaded.lan_host, None);
+        assert_eq!(loaded.tailscale_host.as_deref(), Some("100.93.1.15"));
+        assert_eq!(loaded.public_host, "100.96.0.9");
+        assert!(!loaded.auto_update);
+        assert_eq!(loaded.game_dir.as_deref(), Some("Game"));
+    }
 }

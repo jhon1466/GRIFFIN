@@ -126,13 +126,16 @@ The server also supports the CN **Android 4.0.5137** client, at the same time as
 | Binary version | 4.0.5136.3257 | 4.0.5137.3257 |
 | Tables | 1195672 | 1195672 |
 
-To play from a phone:
+### Play on your phone
 
-1. The phone and the server PC must be on the **same network** (Wi-Fi or the PC's hotspot).
-2. In `Griffin/appsettings.json`, set `GameServer:Host` to the PC's **local IP** (the one the phone sees), not `127.0.0.1`.
-3. The APK must point its SDK to `http://<PC IP>` (port 80). This repository does not include any APK; to patch yours use the «Patch APK» tab of [Griffin GM Tools](griffin%20tools) (LSPatch + AnimeGamesProxy) and set the server address in the game's «Settings».
-4. Open ports 80 and 7001 in the Windows firewall for the local network.
-5. The first time, the game downloads all its resources (about **44 GB**) from the official CDN, so it needs internet and free space.
+**At home**, connect to your home Wi-Fi or the PC's hotspot. Copy **Local network** from **Player addresses** in GM Tools.
+
+**Away from home**, you can play over mobile data or another Wi-Fi network. [Set up Tailscale](https://tailscale.com/docs/how-to/quickstart) on the server PC and phone, join the same tailnet and allow the phone to reach the PC. Use the PC's **Tailscale VPN** address. After setup, keep the PC awake, the server running and Tailscale connected on both devices.
+
+1. Start the local server in GM Tools. Both addresses are detected automatically. You can copy, edit or reset each one independently. **Save addresses** applies to new connections. Both routes can be used at once. If you start the server manually, set `GameServer:Host` to a reachable LAN or Tailscale IPv4 address on the PC.
+2. In the game's **Settings**, enter `http://<PC IP>` using the address you selected. This repository includes no APK. You can patch your own in **Patch APK** in [Griffin GM Tools](griffin%20tools) with LSPatch and AnimeGamesProxy.
+3. Make sure the phone can reach TCP ports 80 and 7001 on the PC over the selected network. This setup needs no public port forwarding on your router.
+4. The first launch downloads about **44 GB** from the official CDN. Check free space and your mobile data allowance first.
 
 If a new APK version comes out, the Android values are changed without rebuilding with `GRIFFIN_ANDROID_CLIENT_VERSION`, `GRIFFIN_ANDROID_AB_RESOURCE_VERSION`, `GRIFFIN_ANDROID_BINARY_VERSION` and `GRIFFIN_ANDROID_GAME_CLIENT_VERSION`.
 

@@ -105,7 +105,7 @@ namespace Griffin.Common.Utils
         }
 
         private static bool IsAuthenticationPacket(BasePacket packet) =>
-            packet.MsgId is MsgId.MsgCsLogin or MsgId.MsgScLogin;
+            packet.MsgId is MsgId.MsgCsLogin or MsgId.MsgScLogin or MsgId.MsgScReLogin;
 
         private static string FormatOutgoingMessages(MainMessage message)
         {

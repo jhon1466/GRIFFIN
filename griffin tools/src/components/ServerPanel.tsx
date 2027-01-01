@@ -2,13 +2,14 @@ import { Show, createSignal, onCleanup, onMount } from 'solid-js';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import {
-  ArrowDownToLine, Copy, FolderOpen, Gamepad2, LoaderCircle, Play, RefreshCw, Server, Square, Wrench,
+  ArrowDownToLine, Copy, FolderOpen, Gamepad2, LoaderCircle, Play, RefreshCw, Server, Square,
 } from 'lucide-solid';
 import type { Language } from '../i18n';
+import PlayerAddresses, { addressCopy, type AddressSettings, type Interfaces } from './PlayerAddresses';
 
-type Settings = { serverVersion?: string; patcherVersion?: string; gameDir?: string; autoUpdate: boolean; publicHost: string };
+type Settings = AddressSettings & { serverVersion?: string; patcherVersion?: string; gameDir?: string; autoUpdate: boolean; publicHost: string };
 type Status = {
-  appVersion: string; settings: Settings; installed: boolean; serverRunning: boolean; postgresRunning: boolean;
+  appVersion: string; settings: Settings; playerAddresses: Interfaces; installed: boolean; serverRunning: boolean; postgresRunning: boolean;
   busyPorts: number[]; dataDir: string; patcherInGame: boolean;
 };
 type Progress = { stage: string; pct: number; message: string };
@@ -18,8 +19,8 @@ const text = {
     title: 'Servidor local', hint: 'Instala, inicia y mantiene actualizado Griffin sin compilar nada.',
     running: 'Encendido', stopped: 'Apagado', notInstalled: 'No instalado', install: 'Instalar todo', update: 'Buscar actualizaciones',
     start: 'Iniciar servidor', stop: 'Detener', version: 'Versión del servidor', app: 'Versión de GM Tools', db: 'Base de datos',
-    auto: 'Instalar actualizaciones automáticamente', host: 'Dirección para los jugadores',
-    hostHint: '127.0.0.1 = solo esta PC. Para jugar en red pon la IP de esta PC.', save: 'Guardar',
+    auto: 'Instalar actualizaciones automáticamente',
+    save: 'Guardar',
     game: 'Juego', gameDir: 'Carpeta de GF2 (donde está GF2_Exilium.exe)', patch: 'Instalar parche', play: 'Jugar',
     patched: 'Parche instalado', unpatched: 'Parche no instalado', log: 'Registro del servidor', folder: 'Abrir carpeta',
     diag: 'Copiar diagnóstico', copied: 'Diagnóstico copiado', ports: 'Puertos ocupados por otro programa:', saved: 'Guardado',
@@ -28,8 +29,8 @@ const text = {
     title: 'Local server', hint: 'Installs, starts and keeps Griffin up to date without building anything.',
     running: 'Running', stopped: 'Stopped', notInstalled: 'Not installed', install: 'Install everything', update: 'Check for updates',
     start: 'Start server', stop: 'Stop', version: 'Server version', app: 'GM Tools version', db: 'Database',
-    auto: 'Install updates automatically', host: 'Address for players',
-    hostHint: '127.0.0.1 = this PC only. For LAN play use this PC\'s IP.', save: 'Save',
+    auto: 'Install updates automatically',
+    save: 'Save',
     game: 'Game', gameDir: 'GF2 folder (where GF2_Exilium.exe is)', patch: 'Install patch', play: 'Play',
     patched: 'Patch installed', unpatched: 'Patch not installed', log: 'Server log', folder: 'Open folder',
     diag: 'Copy diagnostics', copied: 'Diagnostics copied', ports: 'Ports used by another program:', saved: 'Saved',
@@ -38,7 +39,7 @@ const text = {
     title: '本地服务器', hint: '无需编译即可安装、启动并自动更新 Griffin。',
     running: '运行中', stopped: '已停止', notInstalled: '未安装', install: '一键安装', update: '检查更新',
     start: '启动服务器', stop: '停止', version: '服务器版本', app: 'GM Tools 版本', db: '数据库',
-    auto: '自动安装更新', host: '玩家连接地址', hostHint: '127.0.0.1 = 仅本机。局域网游玩请填写本机 IP。', save: '保存',
+    auto: '自动安装更新', save: '保存',
     game: '游戏', gameDir: 'GF2 目录（包含 GF2_Exilium.exe）', patch: '安装补丁', play: '开始游戏',
     patched: '补丁已安装', unpatched: '补丁未安装', log: '服务器日志', folder: '打开目录',
     diag: '复制诊断信息', copied: '已复制', ports: '端口被其他程序占用：', saved: '已保存',
@@ -57,8 +58,6 @@ const text = {
     app: 'GM Tools 버전',
     db: '데이터베이스',
     auto: '업데이트 자동 설치',
-    host: '플레이어 접속 주소',
-    hostHint: '127.0.0.1은 이 PC에서만 사용합니다. LAN으로 플레이하려면 이 PC의 IP를 사용하세요.',
     save: '저장',
     game: '게임',
     gameDir: 'GF2 폴더(GF2_Exilium.exe 위치)',
@@ -77,8 +76,8 @@ const text = {
     title: 'ローカルサーバー', hint: 'ビルド不要でGriffinをインストール・起動し、最新の状態に保ちます。',
     running: '稼働中', stopped: '停止中', notInstalled: '未インストール', install: 'すべてインストール', update: '更新を確認',
     start: 'サーバー起動', stop: '停止', version: 'サーバーのバージョン', app: 'GM Toolsのバージョン', db: 'データベース',
-    auto: '更新を自動でインストール', host: 'プレイヤーの接続先アドレス',
-    hostHint: '127.0.0.1 = このPCのみ。LANで遊ぶ場合はこのPCのIPを入力してください。', save: '保存',
+    auto: '更新を自動でインストール',
+    save: '保存',
     game: 'ゲーム', gameDir: 'GF2フォルダ（GF2_Exilium.exe がある場所）', patch: 'パッチをインストール', play: 'プレイ',
     patched: 'パッチ適用済み', unpatched: 'パッチ未適用', log: 'サーバーログ', folder: 'フォルダを開く',
     diag: '診断情報をコピー', copied: '診断情報をコピーしました', ports: '他のプログラムが使用中のポート：', saved: '保存しました',
@@ -91,7 +90,14 @@ export default function ServerPanel(props: { language: Language; onVersion: (ver
   const [prog, setProg] = createSignal<Progress>();
   const [working, setWorking] = createSignal(false);
   const [log, setLog] = createSignal('');
-  const [host, setHost] = createSignal('127.0.0.1');
+  const [host, setHost] = createSignal('');
+  const networkText = () => addressCopy(props.language);
+  let revision = 0;
+  function savedAddresses(values: AddressSettings) {
+    // Invalidate a status request that started before the settings were written.
+    revision++;
+    setStatus(old => old && ({...old, settings: {...old.settings, ...values}}));
+  }
   /** The remote Griffin the GM Tools last connected to (the Pixel behind the VPS): with the local server off, "Play" plays there. */
   const remoteServer = (): string | null => {
     const saved = typeof localStorage === 'undefined' ? null : localStorage.getItem('gm.address');
@@ -102,10 +108,12 @@ export default function ServerPanel(props: { language: Language; onVersion: (ver
   let unlisten: (() => void) | undefined;
 
   async function refresh() {
+    const id = ++revision;
     const s = await invoke<Status>('manager_status');
+    if (id !== revision) return;
+    if (!status()) setHost(s.settings.publicHost);
     setStatus(s);
     props.onVersion(s.appVersion);
-    if (!host() || host() === '127.0.0.1') setHost(s.settings.publicHost);
     if (!gameDir() && s.settings.gameDir) setGameDir(s.settings.gameDir);
     setLog(await invoke<string>('manager_log_tail', { lines: 120 }));
   }
@@ -183,32 +191,41 @@ export default function ServerPanel(props: { language: Language; onVersion: (ver
         </Show>
       </section>
 
-      <div class="grid grid-cols-2 gap-4">
-        <section class="surface-card p-5">
-          <h3 class="card-title flex items-center gap-2"><Wrench size={15}/> {t('host')}</h3>
-          <p class="card-caption mb-3">{t('hostHint')}</p>
-          <div class="flex gap-2">
-            <input class="input-field flex-1" value={host()} onInput={(e) => setHost(e.currentTarget.value)}/>
-            <button class="secondary-button" onClick={() => void run(() => invoke('manager_set_settings', { autoUpdate: status()?.settings.autoUpdate ?? true, publicHost: host() }), t('saved'))}>{t('save')}</button>
-          </div>
-          <label class="mt-4 flex items-center gap-2 text-[12px]">
-            <input type="checkbox" checked={status()?.settings.autoUpdate ?? true}
-              onChange={(e) => void run(() => invoke('manager_set_settings', { autoUpdate: e.currentTarget.checked, publicHost: host() }), t('saved'))}/>
+      <PlayerAddresses language={props.language} settings={status()?.settings} interfaces={status()?.playerAddresses}
+        busy={working()} notify={props.notify} onSaved={savedAddresses}>
+        <div class="mt-4 flex flex-wrap items-start justify-between gap-3 border-t border-white/10 pt-3 text-[12px]">
+          <details class="min-w-0 flex-1">
+            <summary class="cursor-pointer text-ice-300 hover:text-aqua-300">{networkText().more}</summary>
+            <p class="mb-2 mt-2 text-[11px] text-ice-300">{networkText().fallback}</p>
+            <div class="flex max-w-lg gap-2">
+              <input class="input-field min-w-0 flex-1" aria-label={networkText().fallback} value={host()} onInput={e => setHost(e.currentTarget.value)}/>
+              <button class="secondary-button" disabled={working() || !status()} onClick={() => void run(async () => {
+                await invoke('manager_set_settings', { autoUpdate: status()!.settings.autoUpdate, publicHost: host() });
+                setHost(host().trim() || '127.0.0.1');
+              }, t('saved'))}>{t('save')}</button>
+            </div>
+          </details>
+          <label class="flex items-center gap-2">
+            <input type="checkbox" checked={status()?.settings.autoUpdate ?? true} disabled={working() || !status()}
+              onChange={e => {
+                const autoUpdate = e.currentTarget.checked;
+                void run(() => invoke('manager_set_settings', { autoUpdate, publicHost: status()!.settings.publicHost }), t('saved'));
+              }}/>
             {t('auto')}
           </label>
-        </section>
+        </div>
+      </PlayerAddresses>
 
-        <section class="surface-card p-5">
-          <h3 class="card-title flex items-center gap-2"><Gamepad2 size={15}/> {t('game')}
-            <span class="tiny-chip ml-auto">{status()?.patcherInGame ? t('patched') : t('unpatched')}</span></h3>
-          <p class="card-caption mb-3">{t('gameDir')}</p>
-          <div class="flex gap-2">
-            <input class="input-field flex-1" placeholder="C:\Program Files\GF2Exilium\GF2 Game" value={gameDir()} onInput={(e) => setGameDir(e.currentTarget.value)}/>
-            <button class="secondary-button" disabled={working()} onClick={() => void run(() => invoke('manager_set_game_dir', { gameDir: gameDir() }), t('patched'))}><ArrowDownToLine size={14}/> {t('patch')}</button>
-          </div>
-          <button class="primary-button mt-4" disabled={!status()?.patcherInGame || (!status()?.serverRunning && !remoteServer())} onClick={() => void run(() => invoke('manager_play', { remote: status()?.serverRunning ? null : remoteServer() }))}><Play size={14}/> {status()?.serverRunning || !remoteServer() ? t('play') : `${t('play')} · ${remoteServer()!.replace(/^https:\/\//, '')}`}</button>
-        </section>
-      </div>
+      <section class="surface-card p-5">
+        <h3 class="card-title flex items-center gap-2"><Gamepad2 size={15}/> {t('game')}
+          <span class="tiny-chip ml-auto">{status()?.patcherInGame ? t('patched') : t('unpatched')}</span></h3>
+        <p class="card-caption mb-3">{t('gameDir')}</p>
+        <div class="mt-3 flex gap-2">
+          <input class="input-field min-w-0 flex-1" placeholder="C:\Program Files\GF2Exilium\GF2 Game" value={gameDir()} onInput={(e) => setGameDir(e.currentTarget.value)}/>
+          <button class="secondary-button" disabled={working()} onClick={() => void run(() => invoke('manager_set_game_dir', { gameDir: gameDir() }), t('patched'))}><ArrowDownToLine size={14}/> {t('patch')}</button>
+          <button class="primary-button" disabled={!status()?.patcherInGame || (!status()?.serverRunning && !remoteServer())} onClick={() => void run(() => invoke('manager_play', { remote: status()?.serverRunning ? null : remoteServer() }))}><Play size={14}/> {status()?.serverRunning || !remoteServer() ? t('play') : `${t('play')} · ${remoteServer()!.replace(/^https:\/\//, '')}`}</button>
+        </div>
+      </section>
 
       <section class="surface-card p-5">
         <div class="mb-3 flex items-center justify-between">
