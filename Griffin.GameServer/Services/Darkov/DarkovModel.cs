@@ -226,6 +226,9 @@ namespace Griffin.GameServer.Services.Darkov
         public uint LastDeathStage { get; set; }
         public long[]? LastDeathPos { get; set; }
         public List<DItem?> LastDeathLoot { get; set; } = [];
+        /// <summary>Day key (<see cref="DarkovCorpseDeploy.DayKey"/>) of the last 遗失物回收 deploy and how many free deploys were spent that day.</summary>
+        public long CorpseDeployDay { get; set; }
+        public uint CorpseDeployUsed { get; set; }
         /// <summary>Day (days since 1970, changing at 05:00 UTC like the store) on which the free part of the quick supply was last given.</summary>
         public long QuickSupplyDay { get; set; }
         /// <summary>Season-long statistics tracked for <c>EsSeasonTaskData</c> (56 tasks in 荒途札记).</summary>

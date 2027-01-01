@@ -5,6 +5,7 @@ namespace Griffin.GameServer.Services.Darkov
     {
         public uint Id { get; set; }
         public bool Enemy { get; set; }
+        public uint Owner { get; set; }
         public uint Cfg { get; set; }
         public uint Yaw { get; set; }
         public long X { get; set; }
@@ -65,6 +66,7 @@ namespace Griffin.GameServer.Services.Darkov
             var body = new PbW().V(1, Id).V(2, Cfg).M(3, WritePos()).V(4, Depot).V(5, Group);
             if (Field6 != 0)
                 body.V(6, Field6);
+            if (Owner != 0) body.V(7, Owner);
             body.V(8, V1);
             if (Dynamic)
                 body.V(9, 1);
@@ -156,7 +158,7 @@ namespace Griffin.GameServer.Services.Darkov
     /// The world of a room generated from the client tables of the mode (A-145): the stage level picks the depot rows (<c>EsIobjDepotV1</c> interactive objects with their
     /// drop plan and chance, <c>EsEnemyDepotV1</c> enemies grouped by <c>EsEnemySpawnGroupV1</c>) and the points of interest (<c>DarkovPoiDepotV1</c>).
     /// </summary>
-    public sealed class DarkovWorld
+    public sealed partial class DarkovWorld
     {
         public uint Stage { get; init; }
         public uint Variant { get; init; }
@@ -241,7 +243,10 @@ namespace Griffin.GameServer.Services.Darkov
             100120330UL, 100120337UL, 100120349UL,
         ];
 
-        public static DarkovWorld Build(uint stage, uint variant, uint poi, Random rng)
+        public static DarkovWorld Build(uint stage, uint variant, uint poi, Random rng) =>
+            Build(stage, variant, poi, rng, 1002);
+
+        internal static DarkovWorld Build(uint stage, uint variant, uint poi, Random rng, uint firstUnit)
         {
             var world = new DarkovWorld { Stage = stage, Variant = variant };
             string prefix = $"{stage}{variant}";
@@ -302,6 +307,10 @@ namespace Griffin.GameServer.Services.Darkov
 
             // Pre-roll group-level active counts for open-world stages without a capture-verified per-depot manifest
             // (ordered prefix selection mirrors official WL1/WL2 spawn layout: deterministic base slots + at most 1 optional slot).
+            // Mine variants explicitly list initial groups in f9, including 10022001..7.
+            // The generic dynamic-ID heuristic below otherwise discards every abnormal enemy.
+            // Keep known event-only groups out, and leave observed stage-1001 manifests intact.
+            HashSet<ulong>? initialMineGroups = stage == 1002 ? levelRow?.Nums(9).ToHashSet() : null;
             bool useS1001Manifest = stage == 1001 && variant is 1 or 2;
             Dictionary<uint, int>? prefixQuota = null;
             int s1001Group40Chosen = -1;
@@ -328,12 +337,18 @@ namespace Griffin.GameServer.Services.Darkov
                     s1001Group40Chosen = rng.Next(3);
             }
 
+            var mine = stage == 1002 && variant == 3 ? MineRoster(rng) : null;
             // enemies: capture-verified per-depot placement on Stage 1001 WL1/WL2, ordered prefix placement on WL3..6 / Stage 1002, or initial groups on training stages
             foreach (PbMsg row in RawTables.Rows("EsEnemyDepotV1Data").Where(r => r.U(1).ToString().StartsWith(prefix)))
             {
                 ulong v1 = row.U(1);
                 ulong depot = row.U(2);
                 bool grouped = depotGroup.TryGetValue(depot, out var group);
+                if (mine != null && mine.TryGetValue(depot, out uint[]? roster))
+                {
+                    foreach (uint member in roster) PlaceEnemy(member);
+                    continue;
+                }
                 if (useS1001Manifest)
                 {
                     HashSet<ulong> alwaysSet = variant == 1 ? Stage1001Var1Always : Stage1001Var2Always;
@@ -350,7 +365,7 @@ namespace Griffin.GameServer.Services.Darkov
                         bool isDynamicRange = stage is 1001 or 1002 or 1101
                             ? group.Group % 10000 >= 1000
                             : (group.Cfg == 0 && group.Group % 10000 >= 2000);
-                        if (dynamicEnemyGroups.Contains(group.Group) || isDynamicRange)
+                        if (dynamicEnemyGroups.Contains(group.Group) || (isDynamicRange && initialMineGroups?.Contains(group.Group) != true))
                             continue;
                     }
                     if (prefixQuota is not null && grouped)
@@ -376,22 +391,27 @@ namespace Griffin.GameServer.Services.Darkov
                     cfg = PickEnemy(enemyGroupCfg, group.Cfg, rng);
                 if (cfg == 0)
                     continue;
-                long[] pos = RawTables.Numbers(row.Str(4));
-                if (pos.Length < 3)
-                    continue;
-                long fixedLv = row.I(10);
-                uint enemyLevel = fixedLv > 0
-                    ? (uint)fixedLv
-                    : RollEnemyLevel(stage, variant, grouped && group.Level > 0 ? group.Level : 1u, rng);
-                if (stage == 9002)
+                PlaceEnemy(cfg);
+
+                void PlaceEnemy(uint cfg)
                 {
-                    enemyLevel = cfg switch { 800007 => 5u, 800008 => 15u, 800009 => 25u, _ => enemyLevel };
+                    long[] pos = RawTables.Numbers(row.Str(4));
+                    if (pos.Length < 3)
+                        return;
+                    long fixedLv = row.I(10);
+                    uint enemyLevel = fixedLv > 0
+                        ? (uint)fixedLv
+                        : RollEnemyLevel(stage, variant, grouped && group.Level > 0 ? group.Level : 1u, rng);
+                    if (stage == 9002)
+                    {
+                        enemyLevel = cfg switch { 800007 => 5u, 800008 => 15u, 800009 => 25u, _ => enemyLevel };
+                    }
+                    world.Units.Add(new DUnit
+                    {
+                        Id = world.NextId++, Enemy = true, Yaw = (uint)row.U(5), Cfg = cfg, Level = enemyLevel, X = pos[0], Y = pos[1], Z = pos[2], Depot = depot, V1 = v1, Group = group.Group,
+                        Field6 = ComputeEnemyField6(cfg, enemyLevel),
+                    });
                 }
-                world.Units.Add(new DUnit
-                {
-                    Id = world.NextId++, Enemy = true, Yaw = (uint)row.U(5), Cfg = cfg, Level = enemyLevel, X = pos[0], Y = pos[1], Z = pos[2], Depot = depot, V1 = v1, Group = group.Group,
-                    Field6 = ComputeEnemyField6(cfg, enemyLevel),
-                });
             }
 
             // interactive objects: the kinds the official server was seen to place, with the chance the row declares
@@ -469,7 +489,7 @@ namespace Griffin.GameServer.Services.Darkov
             }
 
             // the official rooms number the objects first (in depot order), then NPCs, and the enemies after them
-            uint next = 1002;
+            uint next = firstUnit;
             foreach (DUnit unit in world.Units.Where(u => !u.Enemy).OrderBy(u => u.V1))
                 unit.Id = next++;
             foreach (DNpc npc in world.Npcs.OrderBy(n => n.V1))
@@ -510,6 +530,11 @@ namespace Griffin.GameServer.Services.Darkov
                 {
                     var rewCfgs = row.Str(6).Split(new[] { ';', ',' }, StringSplitOptions.RemoveEmptyEntries).Select(s => uint.TryParse(s, out uint v) ? v : 0u).Where(v => v != 0).ToList();
                     var waves = row.Str(7).Split(new[] { ';', ',' }, StringSplitOptions.RemoveEmptyEntries).Select(s => uint.TryParse(s, out uint v) ? v : 0u).Where(v => v != 0).ToList();
+                    // In 2-20 the POI's stale reference points at three unrelated
+                    // guards. The live portal changes 333 -> 306 on the boss death.
+                    if (stage == 1001 && variant == 2 && row.U(1) == 100120009 && tpl == 1008
+                        && rewCfgs.Contains(10015167u) && waves.SequenceEqual(new uint[] { 10010009 }))
+                        waves[0] = 10010047;
                     string[] p8 = row.Str(8).Split(';');
                     var targetStates = tpl == 1008 && p8.Length >= 2
                         ? p8[1].Split(',', StringSplitOptions.RemoveEmptyEntries).Select(s => uint.TryParse(s, out uint v) ? v : 0u).Where(v => v != 0).ToList()
@@ -615,7 +640,7 @@ namespace Griffin.GameServer.Services.Darkov
         }
 
         /// <summary>Builds dynamic enemies for a spawn group from <c>EsEnemySpawnGroupV1Data</c> / <c>EsEnemyDepotV1Data</c> (used by <c>EsTargetEffectData</c> type 4).</summary>
-        public List<DUnit> BuildDynamicEnemyGroup(uint spawnGroup, uint frame, Random rng)
+        public List<DUnit> BuildDynamicEnemyGroup(uint spawnGroup, uint frame, Random rng, uint fallbackDepot = 0)
         {
             string prefix = $"{Stage}{Variant}";
             var enemyGroupCfg = RawTables.ById("EsEnemyGroupConfigData");
@@ -629,6 +654,8 @@ namespace Griffin.GameServer.Services.Darkov
             {
                 uint cfg = (uint)row.U(6);
                 if (cfg == 0 && groupCfg != 0) cfg = PickEnemy(enemyGroupCfg, groupCfg, rng);
+                if (cfg == 0 && groupCfg == 0 && fallbackDepot != 0 && row.U(2) == fallbackDepot)
+                    cfg = (uint)(RawTables.ById("EsEnemyDepotData").GetValueOrDefault(fallbackDepot)?.U(4) ?? 0);
                 if (cfg == 0) continue;
                 long[] pos = RawTables.Numbers(row.Str(4));
                 if (pos.Length < 3) continue;
