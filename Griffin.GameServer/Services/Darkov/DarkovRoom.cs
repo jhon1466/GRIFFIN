@@ -22,6 +22,8 @@ namespace Griffin.GameServer.Services.Darkov
         private readonly Dictionary<uint, BlackstoreState> blackstores = [];
         private readonly Dictionary<uint, Dictionary<uint, long>> unitAttrs = [];
         private readonly Dictionary<uint, long> attrs = [];
+        private readonly DarkovBalance? balance;
+        private readonly uint[] entryCalibers;
         private readonly Dictionary<uint, long> equipAttrBonus = [];
         private readonly Dictionary<uint, List<(uint AttrId, long Delta)>> activeBuffAttrDeltas = [];
         private uint activeWeightBuff;
@@ -208,6 +210,10 @@ namespace Griffin.GameServer.Services.Darkov
                 roomHeroes.Add(h);
             }
             activeHeroId = roomHeroes[0].HeroId;
+            if (Preset == 0 && DarkovBalance.Applies(stage))
+                balance = new DarkovBalance(Profile.WorldLevel);
+            entryCalibers = roomHeroes.Select(h => h.AmmoCfg / 1000u)
+                .Where(c => c is >= 3071 and <= 3074).Distinct().ToArray();
 
             foreach ((uint id, long value) in PlayerAttributes())
                 attrs[id] = value;
@@ -1166,6 +1172,91 @@ namespace Griffin.GameServer.Services.Darkov
             packets.Add(Update(frame, comps.ToArray()));
         }
 
+        private static uint CombatRank(DUnit enemy)
+        {
+            if (enemy.Cfg / 10000 == 80) return 3;
+            return RawTables.ById("EsEnemyConfigData").TryGetValue(enemy.Cfg, out var row) ? (uint)row.U(3) : 1;
+        }
+
+        private void ApplyPlayerHit(uint actorId, long damage, List<(uint, long)> deltas, uint frame,
+            List<(ushort, byte[])> packets, PbMsg? bullet = null)
+        {
+            long oldHp = attrs.GetValueOrDefault(1001u);
+            long stability = attrs.GetValueOrDefault(1023u);
+            decimal wearScale = 1m;
+            bool raidHit = false;
+            if (actorId != 0 && actorId != PlayerUnitId && units.TryGetValue(actorId, out DUnit? attacker) && attacker.Enemy)
+            {
+                if (balance != null)
+                {
+                    raidHit = true;
+                    uint now = Math.Max(frame, Frame);
+                    if (Finished || oldHp <= 0 || activeTimedBuffs.Any(b => b.BuffId == 100009 && b.ExpireFrame > now))
+                        return;
+
+                    long maxHp = Math.Max(1, attrs.GetValueOrDefault(3001u, oldHp));
+                    // Consume HP and stability losses once. Keep other deltas, including positive effects.
+                    long rawHp = Math.Max(0, damage), rawShield = 0;
+                    foreach (var (id, delta) in deltas)
+                    {
+                        if (delta >= 0) continue;
+                        if (id == 1001) rawHp = Math.Max(rawHp, -delta);
+                        if (id == 1023) rawShield -= delta;
+                    }
+                    deltas.RemoveAll(p => p.Item2 < 0 && p.Item1 is 1001 or 1023);
+                    var loss = balance.Limit(now, CombatRank(attacker), maxHp, stability > 0,
+                        bullet?.U(4) == 1, bullet == null, rawHp, rawShield);
+                    damage = loss.Hp;
+                    if (rawShield > 0) deltas.Add((1023, -Math.Min(stability, loss.Shield)));
+
+                    decimal before = 1000m * rawHp + (decimal)maxHp * rawShield;
+                    decimal after = 1000m * Math.Min(oldHp, damage) + (decimal)maxHp * Math.Min(stability, loss.Shield);
+                    wearScale = before > 0 ? Math.Clamp(after / before, 0m, 1m) : 0m;
+                    if (after <= 0 && deltas.Count == 0) return;
+                }
+                if (!raidHit || wearScale > 0) lastKillerCfg = attacker.Cfg;
+            }
+
+            var changed = new List<uint> { 1001 };
+            attrs[1001] = Math.Max(0L, oldHp - damage);
+            foreach ((uint id, long delta) in deltas)
+            {
+                attrs[id] = attrs.GetValueOrDefault(id) + delta;
+                changed.Add(id);
+            }
+
+            var comps = new List<PbW>();
+            if (bullet != null && wearScale > 0)
+            {
+                int wearSlot = bullet.U(4) == 1 ? 0 : 1;
+                if (wearSlot < Profile.Equip.Count && Profile.Equip[wearSlot] is { HasDur: true, DurCur: > 0 } worn)
+                {
+                    long basis = bullet.U(10) != 0 ? (long)bullet.U(10) : bullet.I(3);
+                    uint wear = (uint)Math.Clamp(Math.Floor(basis * 1.2459m * wearScale), 1m, uint.MaxValue);
+                    worn.DurCur = worn.DurCur > wear ? worn.DurCur - wear : 0;
+                    var entry = new PbW();
+                    if (wearSlot != 0) entry.V(1, (ulong)wearSlot);
+                    comps.Add(Comp(4, new PbW().M(1, entry.M(2, worn.Write()))));
+                }
+            }
+
+            if ((bullet != null || raidHit) && attrs[1001] == 0 && !Finished && Preset == 0 && !cheatDeathUsed
+                && (Profile.SeasonTalents.GetValueOrDefault(2030401u) > 0 || Profile.GeneralTalents.Contains(101039u)))
+            {
+                cheatDeathUsed = true;
+                attrs[1001] = 1;
+                uint invExpire = frame + 60;
+                activeTimedBuffs.RemoveAll(b => b.BuffId == 100009u);
+                activeTimedBuffs.Add((100009u, invExpire, false));
+                comps.Add(Comp(17, new PbW().M(13, new PbW().V(1, 100009).V(2, 1)
+                    .M(3, new PbW().V(2, 3000).V(4, frame).V(5, invExpire).V(7, 1)).V(5, 1001))));
+            }
+            comps.Add(Comp(6, Attrs(changed.Distinct())));
+            packets.Add(Update(frame, comps.ToArray()));
+            if (attrs[1001] == 0 && !Finished)
+                Finish(false, frame, packets);
+        }
+
         private void Hit(PbMsg hit, uint actorId, uint frame, List<(ushort, byte[])> packets)
         {
             uint target = (uint)hit.U(2);
@@ -1173,48 +1264,7 @@ namespace Griffin.GameServer.Services.Darkov
             var deltas = hit.Msgs(6).Select(m => ((uint)m.U(1), m.I(2))).ToList();
             if (target == 1001)
             {
-                if (actorId != 0 && actorId != 1001 && units.TryGetValue(actorId, out DUnit? attacker) && attacker.Enemy)
-                    lastKillerCfg = attacker.Cfg;
-                var changed = new List<uint>();
-                attrs[1001] = Math.Max(0L, attrs.GetValueOrDefault(1001u) - damage);
-                changed.Add(1001);
-                foreach ((uint id, long delta) in deltas)
-                {
-                    attrs[id] = attrs.GetValueOrDefault(id) + delta;
-                    changed.Add(id);
-                }
-
-                var comps = new List<PbW>();
-                // Official Capture #11 verified 1:1 (Connection 3105->7020, 7011->11431, 7015->14197):
-                // hit.U(4) == 1 is a headshot -> wears Helmet (Slot 0); hit.U(4) == 0 is a body shot -> wears Vest (Slot 1).
-                // Slot 3 (Special Equipment: Speed Boots / Night Vision / Disguise Masks) is NOT bullet armor and wears on gadget activation instead.
-                int wearSlot = hit.U(4) == 1 ? 0 : 1;
-                if (wearSlot < Profile.Equip.Count && Profile.Equip[wearSlot] is { HasDur: true, DurCur: > 0 } worn)
-                {
-                    uint wear = (uint)Math.Max(1, (hit.U(10) != 0 ? (long)hit.U(10) : damage) * 12459 / 10000);
-                    worn.DurCur = worn.DurCur > wear ? worn.DurCur - wear : 0;
-                    var entry = new PbW();
-                    if (wearSlot != 0)
-                        entry.V(1, (ulong)wearSlot);
-                    comps.Add(Comp(4, new PbW().M(1, entry.M(2, worn.Write()))));
-                }
-
-                // Cheat-death talent (SeasonTalent 2030401 锋芒未折 / GeneralTalent 101039 首次免死): survive fatal blow once per raid with 3s invuln
-                if (attrs[1001] == 0 && !Finished && Preset == 0 && !cheatDeathUsed
-                    && (Profile.SeasonTalents.GetValueOrDefault(2030401u) > 0 || Profile.GeneralTalents.Contains(101039u)))
-                {
-                    cheatDeathUsed = true;
-                    attrs[1001] = 1;
-                    uint invExpire = frame + 60;
-                    activeTimedBuffs.RemoveAll(b => b.BuffId == 100009u);
-                    activeTimedBuffs.Add((100009u, invExpire, false));
-                    comps.Add(Comp(17, new PbW().M(13, new PbW().V(1, 100009).V(2, 1)
-                        .M(3, new PbW().V(2, 3000).V(4, frame).V(5, invExpire).V(7, 1)).V(5, 1001))));
-                }
-                comps.Add(Comp(6, Attrs(changed.Distinct())));
-                packets.Add(Update(frame, comps.ToArray()));
-                if (attrs[1001] == 0 && !Finished)
-                    Finish(false, frame, packets);
+                ApplyPlayerHit(actorId, damage, deltas, frame, packets, hit);
                 return;
             }
 
@@ -1258,20 +1308,7 @@ namespace Griffin.GameServer.Services.Darkov
                 var deltas = entry.Msgs(5).Select(m => ((uint)m.U(1), m.I(2))).ToList();
                 if (target == 1001)
                 {
-                    if (actorId != 0 && actorId != 1001 && units.TryGetValue(actorId, out DUnit? attacker) && attacker.Enemy)
-                        lastKillerCfg = attacker.Cfg;
-                    var changed = new List<uint>();
-                    attrs[1001] = Math.Max(0L, attrs.GetValueOrDefault(1001u) - damage);
-                    changed.Add(1001);
-                    foreach ((uint id, long delta) in deltas)
-                    {
-                        attrs[id] = attrs.GetValueOrDefault(id) + delta;
-                        changed.Add(id);
-                    }
-
-                    packets.Add(Update(frame, Comp(6, Attrs(changed.Distinct()))));
-                    if (attrs[1001] == 0 && !Finished)
-                        Finish(false, frame, packets);
+                    ApplyPlayerHit(actorId, damage, deltas, frame, packets);
                 }
                 else if (units.TryGetValue(target, out DUnit? destructible) && !destructible.Enemy && destructible.Count > 0)
                 {
@@ -1902,6 +1939,13 @@ namespace Griffin.GameServer.Services.Darkov
                     set[k] = v;
             }
 
+            else if (balance != null && unit.Enemy && set.TryGetValue(3001, out long hp) && hp > 0)
+            {
+                long scaled = balance.EnemyHealth(hp, CombatRank(unit));
+                set[3001] = scaled;
+                set[1001] = (long)Math.Ceiling((decimal)set[1001] * scaled / hp);
+            }
+
             return unitAttrs[id] = set;
         }
 
@@ -1933,8 +1977,8 @@ namespace Griffin.GameServer.Services.Darkov
                 return false;
             if (guaranteedDrops.ContainsKey(enemy.Depot))
                 return true;
-            uint rank = RawTables.ById("EsEnemyConfigData").TryGetValue(enemy.Cfg, out PbMsg? row) ? (uint)row.U(3) : 1u;
-            if (enemy.Cfg / 10000 == 80 || rank >= 3)
+            uint rank = CombatRank(enemy);
+            if (rank >= 3)
                 return true;
             double chance = rank == 2 ? 0.60 : 0.40;
             return rng.NextDouble() < chance;
@@ -1985,8 +2029,7 @@ namespace Griffin.GameServer.Services.Darkov
         /// <summary>A killed enemy leaves a container with tiered loot scaled by enemy level, enemy rank (Normal/Elite/Boss), stage, and WorldLevel (plus quest-guaranteed drops).</summary>
         private void SpawnCorpse(DUnit enemy, (long X, long Y, long Z) at, uint frame, List<(ushort, byte[])> packets)
         {
-            uint enemyRank = RawTables.ById("EsEnemyConfigData").TryGetValue(enemy.Cfg, out PbMsg? erow) ? (uint)erow.U(3) : 1u;
-            if (enemy.Cfg / 10000 == 80) enemyRank = Math.Max(enemyRank, 3u);
+            uint enemyRank = CombatRank(enemy);
             uint wl = Math.Clamp(Profile.WorldLevel, 1u, 6u);
             var loot = DarkovLoot.Roll(rng, Profile, Stage, DarkovLoot.EnemyPlan(enemy.Cfg), 2 + rng.Next(3),
                 corpse: true, worldLevel: wl, dangerLevel: enemy.Level, enemyRank: enemyRank);
@@ -2092,7 +2135,7 @@ namespace Griffin.GameServer.Services.Darkov
                 int rolls = unit.DropPlan != 0 ? (int)Math.Max(1, Math.Min(unit.Rolls, 5)) : 3;
                 uint localDanger = LocalDangerLevel((unit.X, unit.Y, unit.Z));
                 var rolled = DarkovLoot.Roll(rng, Profile, Stage, planId, rolls, v1: unit.V1, kind: unit.Kind,
-                    worldLevel: Math.Max(1u, Profile.WorldLevel), dangerLevel: localDanger);
+                    worldLevel: Math.Max(1u, Profile.WorldLevel), dangerLevel: localDanger, entryCalibers: entryCalibers);
                 if (guaranteedIobjItems.TryGetValue(unit.Cfg, out var qItems))
                 {
                     for (int qi = qItems.Count - 1; qi >= 0; qi--)
