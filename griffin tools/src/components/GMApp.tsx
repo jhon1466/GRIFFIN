@@ -1036,6 +1036,7 @@ export default function GMApp() {
             </div>
             <Show when={opsMode() === 'normal'} fallback={
               <DarkovOpsPanel
+                local={isLocalAddress(address())}
                 localCatalog={localCatalog()}
                 language={language()}
                 connected={connected()}

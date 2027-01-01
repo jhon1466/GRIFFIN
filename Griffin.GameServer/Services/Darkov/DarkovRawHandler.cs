@@ -44,7 +44,7 @@ namespace Griffin.GameServer.Services.Darkov
             uint uid = connection.Account.Uid;
             DarkovProfile profile = DarkovProfiles.Load(accountState, uid);
             if (DarkovRooms.Active.TryGetValue(uid, out DarkovRoom? active) && !active.Finished)
-                connection.SendRawPacketsWith(DarkovWire.LobbyPackets(profile, active.RoomId, active.Stage, active.SquadHeroIds));
+                connection.SendRawPacketsWith(DarkovWire.LobbyPackets(profile, active.RoomId, active.Stage, active.SquadHeroIds, active.Suspended));
             else
                 connection.SendRawPacketsWith(DarkovWire.LobbyPackets(profile));
         }
@@ -136,33 +136,55 @@ namespace Griffin.GameServer.Services.Darkov
                         return false;
                     uint uid = connection.Account.Uid;
                     uint reconnectType = (uint)request.U(3);
-                    if (reconnectType != 0)
+                    uint stage = (uint)request.U(1);
+                    uint poi = (uint)request.U(6);
+                    DarkovProfile profile;
+                    bool paidWithItem = false;
+                    lock (AccountLock.For(uid))
                     {
+                        // Replayed March packets must neither replace the live room nor spend twice.
                         if (DarkovRooms.Active.TryGetValue(uid, out DarkovRoom? existing) && !existing.Finished)
                         {
                             room = existing;
-                            packets = room.March(connection.LocalAddress, isReconnect: true);
-                            Log.Information("Darkov: reconnecting account {Uid} to active room {Room} on stage {Stage}.", uid, room.RoomId, room.Stage);
+                            packets = room.March(connection.LocalAddress, isReconnect: existing.Started || reconnectType != 0);
+                            Log.Information("Darkov: reusing room {Room} (suspended={Suspended}).", room.RoomId, room.Suspended);
                             break;
                         }
-                        connection.SendRawPacketsWith([(DarkovHub.ReportError, new PbW().V(1, March).S(2, -10008).ToArray())]);
-                        return true;
+                        if (reconnectType != 0 || stage == 0)
+                        {
+                            connection.SendRawPacketsWith([(DarkovHub.ReportError, new PbW().V(1, March).S(2, -10008).ToArray())]);
+                            return true;
+                        }
+                        profile = DarkovProfiles.Clone(DarkovProfiles.Load(accountState, uid));
+                        bool recovery = DarkovCorpseDeploy.IsRecoveryRequest(profile, stage, poi);
+                        DateTimeOffset now = DateTimeOffset.UtcNow;
+                        if (recovery && !DarkovCorpseDeploy.TryUse(profile, stage, now, out paidWithItem))
+                        {
+                            // Keep the bag and let the player choose a regular POI explicitly.
+                            Log.Information("Darkov: no free recoveries or beacons for stage {Stage}.", stage);
+                            connection.SendRawPacketsWith([(DarkovHub.ReportError, new PbW().V(1, March).S(2, -10008).ToArray())]);
+                            return true;
+                        }
+                        bool newStage = !profile.Stages.ContainsKey(stage);
+                        if (newStage)
+                            profile.Stages[stage] = new DExplore { Since = now.ToUnixTimeSeconds() };
+                        room = new DarkovRoom(DarkovRooms.NewRoomId(), stage, DarkovProfiles.Clone(profile), poi, corpseDeploy: recovery) { Uid = uid };
+                        packets = room.March(connection.LocalAddress);
+                        if (newStage || recovery)
+                            DarkovProfiles.Save(accountState, uid, profile);
+                        if (existing != null)
+                            DarkovRooms.ById.TryRemove(existing.RoomId, out _);
+                        DarkovRooms.Active[uid] = room;
+                        DarkovRooms.ById[room.RoomId] = room;
+                        if (recovery)
+                            Log.Information("Darkov: stage {Stage} lost-item recovery, paid={Paid}, free left={Free}.",
+                                stage, paidWithItem, DarkovCorpseDeploy.FreeLeft(profile, now));
                     }
-                    DarkovProfile profile = DarkovProfiles.Load(accountState, uid);
-                    uint stage = (uint)request.U(1);
-                    uint poi = (uint)request.U(6);
-                    room = new DarkovRoom(DarkovRooms.NewRoomId(), stage, DarkovProfiles.Clone(profile), poi) { Uid = uid };
-                    if (DarkovRooms.Active.TryGetValue(uid, out DarkovRoom? previous))
-                        DarkovRooms.ById.TryRemove(previous.RoomId, out _);
-                    DarkovRooms.Active[uid] = room;
-                    DarkovRooms.ById[room.RoomId] = room;
-                    if (!profile.Stages.ContainsKey(stage))
+                    if (paidWithItem)
                     {
-                        profile.Stages[stage] = new DExplore { Since = DateTimeOffset.UtcNow.ToUnixTimeSeconds() };
-                        DarkovProfiles.Save(accountState, uid, profile);
+                        (uint beaconCfg, _) = DarkovCorpseDeploy.Cost;
+                        packets.Insert(0, (DarkovHub.ItemUpdate, DarkovHub.Update([], profile, [beaconCfg])));
                     }
-
-                    packets = room.March(connection.LocalAddress);
                     Log.Information("Darkov: room {Room} created for account {Uid} on stage {Stage} ({Units} units), room server {Address}.", room.RoomId, uid, stage, room.Units.Count, connection.LocalAddress);
                     break;
                 }
@@ -207,8 +229,19 @@ namespace Griffin.GameServer.Services.Darkov
                         return true;
                     }
 
-                    packets = room.Abandon();
-                    packets.Add((ExitReply, []));
+                    uint exitType = (uint)request.U(1);
+                    if (exitType == 2)
+                    {
+                        // 暂离: preserve the room and everything in it; only abandon on the other exit types.
+                        packets = room.Suspend();
+                        Log.Information("Darkov: temporary leave, room {Room}, suspended={Suspended}.", room.RoomId, room.Suspended);
+                        packets.Add((ExitReply, new PbW().V(1, 2).ToArray()));
+                    }
+                    else
+                    {
+                        packets = room.Abandon();
+                        packets.Add((ExitReply, exitType != 0 ? new PbW().V(1, exitType).ToArray() : []));
+                    }
                     break;
             }
 

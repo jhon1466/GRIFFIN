@@ -147,6 +147,16 @@ namespace Griffin.GameServer.Services.Darkov
                 profile.ClaimedWeekPointRewards.Clear();
                 profile.WeekQuestRefreshCount = 0;
             }
+            // A new board starts at zero, even when it draws the very same ID.
+            // Leave finished, unclaimed rewards accessible until explicitly collected.
+            var pendingRewards = new HashSet<uint>();
+            foreach ((uint id, DQuest q) in profile.Quests.Where(kv => DarkovQuestRules.Weekly(kv.Key)).ToList())
+            {
+                if (!q.Claimed && q.Steps.Count > 0 && q.Steps.All(kv => DarkovQuests.IsStepDone(kv.Key, kv.Value)))
+                    pendingRewards.Add(id);
+                else
+                    profile.Quests.Remove(id);
+            }
             profile.WeekQuestResetAt = nextReset;
             var pool = DarkovTables.WeeklyQuestPool;
             foreach ((uint tier, int quota) in WeeklyTierQuotas)
@@ -156,7 +166,7 @@ namespace Griffin.GameServer.Services.Darkov
                     profile.WeekQuestGroups[tier] = [];
                     continue;
                 }
-                var picked = candidates.OrderBy(_ => Random.Shared.Next()).Take(quota).ToList();
+                var picked = candidates.Where(id => !pendingRewards.Contains(id)).OrderBy(_ => Random.Shared.Next()).Take(quota).ToList();
                 profile.WeekQuestGroups[tier] = picked;
                 foreach (uint qid in picked)
                     DarkovQuests.EnsureAccepted(profile, qid);
@@ -388,8 +398,9 @@ namespace Griffin.GameServer.Services.Darkov
             // Verified in Capture #11 seq=15555 (CS 26091 -> SC 10379 + SC 26075 + SC 26092 + SC 10387 + SC 26111):
             // upgrading Depth advances WorldLevel, refreshes weekly quests for the new depth, and pushes updated quests/stages/quick-supply.
             int storeCountBefore = UnlockedStoreGoods(profile, 1).Length;
-            if (profile.WorldLevel < 6)
-                profile.WorldLevel++;
+            if (profile.WorldLevel >= 6)
+                return ([(WorldLevelUpReply, new PbW().V(1, profile.WorldLevel).ToArray())], false);
+            profile.WorldLevel++;
             profile.WeekQuestGroups.Clear();
             EnsureWeeklyQuests(profile);
             DarkovQuests.SyncLobbyProgress(profile);

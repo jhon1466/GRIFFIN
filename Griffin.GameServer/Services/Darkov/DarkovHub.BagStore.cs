@@ -554,7 +554,7 @@ namespace Griffin.GameServer.Services.Darkov
                 packets.Add(ContainerCapSync(1, profile));
             if (profile.EffectiveStashSlots() != stashBefore)
                 packets.Add(ContainerCapSync(3, profile));
-            foreach (uint qid in DarkovQuests.SyncLobbyProgress(profile, boughtCount: times))
+            foreach (uint qid in DarkovQuests.SyncLobbyProgress(profile, boughtCount: store == 2 ? times : 0))
                 packets.Add((DarkovQuests.UpdateReply, new PbW().M(1, DarkovQuests.Write(qid, profile.Quests[qid])).ToArray()));
             return (packets, true);
         }

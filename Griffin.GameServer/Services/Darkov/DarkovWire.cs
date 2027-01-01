@@ -40,14 +40,14 @@ namespace Griffin.GameServer.Services.Darkov
         }
 
         /// <summary>Lobby entry / post-settlement snapshot (<c>26001 SC_GetDarkovInfo</c> + <c>26111</c> daily quick-supply indicator).</summary>
-        internal static List<(ushort, byte[])> LobbyPackets(DarkovProfile profile, ulong roomId = 0, uint roomStage = 0, IReadOnlyList<uint>? activeFormation = null) =>
+        internal static List<(ushort, byte[])> LobbyPackets(DarkovProfile profile, ulong roomId = 0, uint roomStage = 0, IReadOnlyList<uint>? activeFormation = null, bool suspended = false) =>
         [
-            (26001, Info(profile, roomId, roomStage, activeFormation)),
+            (26001, Info(profile, roomId, roomStage, activeFormation, suspended)),
             DarkovHub.QuickSupplyClaimedPacket(profile.QuickSupplyDay == DarkovHub.CurrentQuickSupplyDay()),
         ];
 
         /// <summary><c>SC_GetDarkovInfo</c>: storage, backpack, heroes, progress and the stages the account may enter.</summary>
-        public static byte[] Info(DarkovProfile profile, ulong roomId = 0, uint roomStage = 0, IReadOnlyList<uint>? activeFormation = null)
+        public static byte[] Info(DarkovProfile profile, ulong roomId = 0, uint roomStage = 0, IReadOnlyList<uint>? activeFormation = null, bool suspended = false)
         {
             profile.Normalize();
             var roomStatus = new PbW();
@@ -55,7 +55,8 @@ namespace Griffin.GameServer.Services.Darkov
                 roomStatus.V(1, roomId).V(2, roomStage);
             if (activeFormation is { Count: > 0 })
                 roomStatus.Packed(3, activeFormation.Select(h => (ulong)h));
-            roomStatus.V(4, 2);
+            // Official: 2 = exploration in progress, 3 = temporarily away (暂离), with the formation still present.
+            roomStatus.V(4, suspended ? 3u : 2u);
             var w = new PbW().M(1, roomStatus).M(2, Stash(profile)).M(3, Backpack(profile));
             foreach (DHero hero in profile.Heroes)
             {
@@ -89,7 +90,7 @@ namespace Griffin.GameServer.Services.Darkov
             foreach (uint stage in profile.UnlockedStages)
                 w.M(10, new PbW().V(1, stage).M(2, new PbW().V(1, 1)));
             w.M(11, DarkovHub.Workbench(profile));
-            if (profile.LastDeathStage != 0 && profile.LastDeathPos is { Length: >= 3 } dp)
+            if (DarkovCorpseDeploy.HasLostItems(profile, profile.LastDeathStage) && profile.LastDeathPos is { Length: >= 3 } dp)
             {
                 var deathMsg = new PbW().V(1, profile.LastDeathStage)
                     .M(3, new PbW().S(4, dp[0]).S(5, dp[1]).S(6, dp[2]));

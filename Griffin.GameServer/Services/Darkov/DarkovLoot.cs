@@ -11,7 +11,7 @@ namespace Griffin.GameServer.Services.Darkov
     /// Tier I/II/III junk, Secret Stashes, Airdrops, Armor/Mod/Ammo/Supply/Material crates).
     /// Tutorial boxes (<see cref="DarkovLearned.TutorialLoot"/>) and starter supply boxes (<c>kind == 109</c>) keep exact scripted drops.
     /// </summary>
-    public static class DarkovLoot
+    public static partial class DarkovLoot
     {
         private enum LootCat
         {
@@ -227,7 +227,8 @@ namespace Griffin.GameServer.Services.Darkov
             uint kind = 0,
             uint worldLevel = 1,
             uint dangerLevel = 1,
-            uint enemyRank = 1)
+            uint enemyRank = 1,
+            IReadOnlyList<uint>? entryCalibers = null)
         {
             // 1. Scripted tutorial boxes & spawn starter supply box (kind 109)
             if (v1 != 0 && DarkovLearned.TutorialLoot.TryGetValue(v1, out var exact))
@@ -258,19 +259,16 @@ namespace Griffin.GameServer.Services.Darkov
                     return RollExplicit(rng, profile, explicitEntries, Math.Max(1, slots), items);
             }
 
-            // 3. Discrete 5%-step tiered loot driven by WorldLevel (Depth 1..6), container/enemy tier (T0..T6),
-            //    map stage (Zone 1 vs Zone 2 vs High-Risk Boss), and local sub-zone danger.
-            //    Every non-zero rarity probability is an explicit multiple of 5% (minimum non-zero step = 5%,
-            //    generously rounded upward from higher rarities, remainder on the base rarity, summing to 100%).
-            //    Key invariant: Rank is rolled FIRST from this exact 5%-step table, then category is chosen only
-            //    from categories with minRank <= targetRank (never upgrading a low-rank roll into Blue/Purple).
+            // Raid equipment is rolled once per source. Other item slots retain the generic
+            // tier weights below. Keep the actual world level even on high-risk maps.
             uint wl = Math.Clamp(worldLevel, 1u, 6u);
             uint wlMid = (wl - 1u) * 5u + 3u;
             uint wlMax = wl * 5u;
             uint effLevel = dangerLevel > 0 ? Math.Clamp(dangerLevel, 1u, 30u) : wlMid;
             bool isHighRiskBossStage = stage is >= 1201 and <= 1210;
-            uint effectiveWl = isHighRiskBossStage ? 6u : wl;
+            bool raid = DarkovBalance.Applies(stage) && DarkovPresets.PresetForStage(stage) == 0;
 
+            Source source;
             int sourceTier;
             int minRolls, maxRolls;
             (LootCat Cat, int Weight)[] profileWeights;
@@ -281,6 +279,7 @@ namespace Griffin.GameServer.Services.Darkov
                 if (enemyRank >= 3)
                 {
                     // T6: Boss corpse (Cfg=1005, kind=405)
+                    source = Source.Boss;
                     sourceTier = 6;
                     minRolls = 4; maxRolls = 6;
                     profileWeights =
@@ -292,6 +291,7 @@ namespace Griffin.GameServer.Services.Darkov
                 else if (enemyRank == 2)
                 {
                     // T4: Elite enemy corpse (Cfg=1004, kind=404; verified across official captures: Blueprint + AdvMaterial + Mod + Armor + Ammo + Grenade)
+                    source = Source.Elite;
                     sourceTier = 4;
                     minRolls = 3; maxRolls = 4;
                     profileWeights =
@@ -303,6 +303,7 @@ namespace Griffin.GameServer.Services.Darkov
                 else
                 {
                     // T0: Normal enemy corpse (Cfg=1001, kind=401; verified across 94 official corpses: DogTag + AmmoMaterial + AdvMaterial + Ammo + Armor, 0% Medical)
+                    source = Source.Ordinary;
                     sourceTier = 0;
                     minRolls = 2; maxRolls = 4;
                     profileWeights =
@@ -314,12 +315,12 @@ namespace Griffin.GameServer.Services.Darkov
             }
             else
             {
-                (sourceTier, minRolls, maxRolls, profileWeights, guaranteedCats) = ContainerProfile(kind);
+                (source, sourceTier, minRolls, maxRolls, profileWeights, guaranteedCats) = ContainerProfile(kind);
             }
 
-            // Base 5%-quantized probability table [R1..R6] (sum = 100) for (effectiveWl, sourceTier)
+            // Base 5%-quantized probability table [R1..R6] (sum = 100) for (wl, sourceTier)
             Span<int> rankProbs = stackalloc int[6];
-            FillBaseRankProbs(effectiveWl, sourceTier, rankProbs);
+            FillBaseRankProbs(wl, sourceTier, rankProbs);
 
             // Preserve exact 5% step quantization when applying Stage 2 / high-danger sub-zone / Boss-stage bonuses:
             // each +1 shift moves 5% from the lowest active rank into the highest active rank (never breaking the tier cap).
@@ -332,6 +333,21 @@ namespace Griffin.GameServer.Services.Darkov
 
             int rollCount = Math.Max(guaranteedCats.Length, rng.Next(minRolls, maxRolls + 1));
             var catalog = GetCatalog();
+            if (raid)
+            {
+                // Kind 144 has a separate gold valuable roll at depths 3 and 4.
+                if (kind == 144 && wl is 3 or 4 && rankProbs[0] >= 5)
+                {
+                    rankProbs[0] -= 5;
+                    rankProbs[4] += 5;
+                }
+                var loot = RollRaid(rng, profile, kind, source, (int)wl - 1, bonusShifts, rollCount,
+                    profileWeights, guaranteedCats, rankProbs, catalog, items, entryCalibers ?? []);
+                if (ProtocolDebug.IsModuleEnabled("Darkov"))
+                    Log.Information("Darkov raid loot: stage={Stage} depth={Depth} risk={Risk} source={Source} count={Count}",
+                        stage, wl, bonusShifts, source, loot.Count);
+                return loot;
+            }
             var result = new List<DItem?>(rollCount);
             var pickedUnique = new HashSet<uint>();
             int maxRankSeen = 0;
@@ -419,7 +435,7 @@ namespace Griffin.GameServer.Services.Darkov
                 (5, 5) => [0, 0, 15, 40, 35, 10],
                 (5, _) => [0, 0, 5, 30, 50, 15],
 
-                // Depth 6 (WL6) & High-Risk Boss Maps (1201..1210): Orange/Red core, 5-30% Red across crates/Elites/Vaults/Bosses
+                // Depth 6 (WL6): Orange/Red core, 5-30% Red across crates/Elites/Vaults/Bosses
                 (_, 0) => [0, 10, 40, 40, 10, 0],
                 (_, 1) => [0, 5, 30, 45, 15, 5],
                 (_, 2) => [0, 5, 20, 50, 20, 5],
@@ -458,29 +474,29 @@ namespace Griffin.GameServer.Services.Darkov
         /// 弹药箱 = 2 guaranteed ammo + ammo materials/grenades, 0% meds/armor/valuables; 补给箱 = 3..6 stacks of meds + supply materials + grenades;
         /// 材料箱 = craft materials + blueprints, 0% sellable valuables/ammo/meds; 密藏箱 = 4..7 stacks of meds + ammo + blueprints + gear).
         /// </summary>
-        private static (int Tier, int MinRolls, int MaxRolls, (LootCat, int)[] Weights, LootCat[] Guaranteed) ContainerProfile(uint kind) => kind switch
+        private static (Source Source, int Tier, int MinRolls, int MaxRolls, (LootCat, int)[] Weights, LootCat[] Guaranteed) ContainerProfile(uint kind) => kind switch
         {
             // T1: 杂物箱I / 杂物I / 通用杂物箱 (n=61 official: SupplyMaterial/Material ~57%, Valuable ~31%, Grenade ~8%; 0% Ammo/Medical/Armor/Mod)
-            122 or 123 or 124 or 140 or 144 or 147 => (1, 2, 3,
+            122 or 123 or 124 or 140 or 144 or 147 => (Source.Supplies, 1, 2, 3,
             [
                 (LootCat.SupplyMaterial, 30), (LootCat.Material, 30), (LootCat.Valuable, 30), (LootCat.Grenade, 10),
             ], []),
 
             // T2: 杂物箱II / 杂物II / 损毁的好兵 (n=30 official: Material/SupplyMaterial ~53%, Valuable ~32%, Grenade ~15%; 0% Ammo/Medical/Armor/Mod)
-            105 or 119 or 145 or 148 or 197 or 198 => (2, 2, 4,
+            105 or 119 or 145 or 148 or 197 or 198 => (Source.Supplies, 2, 2, 4,
             [
                 (LootCat.Material, 30), (LootCat.SupplyMaterial, 26), (LootCat.Valuable, 32), (LootCat.Grenade, 12),
             ], []),
 
             // T3: 杂物箱III / 杂物III / 重要杂物 (n=6 official: AdvMaterial + Valuable + Material + AmmoMaterial + Grenade + rare Blueprint/ArmorPlugin; 0% Ammo/Medical/Armor/Mod)
-            112 or 146 or 149 or 154 or 155 or 156 or 191 or 192 or 193 => (3, 2, 5,
+            112 or 146 or 149 or 154 or 155 or 156 or 191 or 192 or 193 => (Source.JunkIII, 3, 2, 5,
             [
                 (LootCat.AdvMaterial, 34), (LootCat.Valuable, 28), (LootCat.Material, 14),
                 (LootCat.AmmoMaterial, 8), (LootCat.Grenade, 8), (LootCat.Blueprint, 4), (LootCat.ArmorPlugin, 4),
             ], []),
 
             // T5: 被封锁密藏箱 / 被封锁宝箱 (n=2 official: 5..7 stacks, Medical + Ammo + Blueprint + Armor + WeaponMod + Valuable)
-            126 or 153 => (5, 5, 7,
+            126 or 153 => (Source.Locked, 5, 5, 7,
             [
                 (LootCat.Medical, 20), (LootCat.Ammo, 20), (LootCat.Blueprint, 16),
                 (LootCat.Armor, 14), (LootCat.WeaponMod, 12), (LootCat.Valuable, 10),
@@ -488,7 +504,7 @@ namespace Griffin.GameServer.Services.Darkov
             ], [LootCat.Medical, LootCat.Ammo]),
 
             // T5: 密藏箱 / 密码密藏箱 (n=4 official: 4..5 stacks, Medical + Ammo + Blueprint + Armor + WeaponMod + Valuable)
-            111 or 113 or 152 or 183 => (5, 4, 5,
+            111 or 113 or 152 or 183 => (Source.Vault, 5, 4, 5,
             [
                 (LootCat.Medical, 20), (LootCat.Ammo, 20), (LootCat.Blueprint, 16),
                 (LootCat.Armor, 14), (LootCat.WeaponMod, 12), (LootCat.Valuable, 10),
@@ -496,70 +512,70 @@ namespace Griffin.GameServer.Services.Darkov
             ], [LootCat.Medical, LootCat.Ammo]),
 
             // T6: 空投物资箱 / 武造储藏箱 (Top-tier Airdrops & Weapon Vaults)
-            110 or 159 or 195 or 196 => (6, 4, 6,
+            110 or 159 or 195 or 196 => (Source.Air, 6, 4, 6,
             [
                 (LootCat.Armor, 24), (LootCat.WeaponMod, 22), (LootCat.Ammo, 18),
                 (LootCat.TacticalUnit, 14), (LootCat.Valuable, 12), (LootCat.Medical, 6), (LootCat.Blueprint, 4),
             ], []),
 
             // T3: 装备箱 / 特殊装备箱 (Armor / Helmet / Backpack + ArmorPlugin / ArmorAccessory / Armor craft materials; 0% Ammo/Medical/Mod/Valuable)
-            107 or 121 or 139 or 141 or 182 or 184 or 902 => (3, 2, 3,
+            107 or 121 or 139 or 141 or 182 or 184 or 902 => (Source.Armor, 3, 2, 3,
             [
                 (LootCat.Armor, 48), (LootCat.ArmorPlugin, 22), (LootCat.ArmorAccessory, 12),
                 (LootCat.SupplyMaterial, 10), (LootCat.Material, 8),
             ], [LootCat.Armor]),
 
             // T3: 配件箱 / 武器箱 / 特殊配件箱 (WeaponMod + Blueprint + industrial materials + small Grenade; 0% Ammo/Medical/Armor/Valuable)
-            134 or 143 or 185 or 903 => (3, 2, 3,
+            134 or 143 or 185 or 903 => (Source.Mods, 3, 2, 3,
             [
                 (LootCat.WeaponMod, 52), (LootCat.Blueprint, 22), (LootCat.Material, 18), (LootCat.Grenade, 8),
             ], [LootCat.WeaponMod]),
 
             // T1: 弹药箱 / 特殊弹药箱 (n=16 official: 16/16 gave 2 Ammo stacks + optional AmmoMaterial 弹头/火药 + small Grenade; 0% Medical/Armor/Valuable/Mod)
-            106 or 120 or 127 or 138 or 150 or 180 or 186 or 901 => (1, 2, 4,
+            106 or 120 or 127 or 138 or 150 or 180 or 186 or 901 => (Source.Supplies, 1, 2, 4,
             [
                 (LootCat.Ammo, 35), (LootCat.AmmoMaterial, 45), (LootCat.Grenade, 20),
             ], [LootCat.Ammo, LootCat.Ammo]),
 
             // T1: 投掷箱 (kind 187, EsInterMainData f3=301: 100% pure Grenades)
-            187 => (1, 2, 3,
+            187 => (Source.Supplies, 1, 2, 3,
             [
                 (LootCat.Grenade, 100),
             ], []),
 
             // T1: 补给箱 / 补给 (n=11 official: 3..7 stacks avg 4.5 — MORE items! Guaranteed 2 Medical + SupplyMaterial 碳纤维/装甲板/能量单元/注射液 + small Grenade; 0% Ammo/Armor/Mod/Valuable)
-            103 or 104 or 117 or 118 or 151 or 181 or 188 or 906 => (1, 3, 6,
+            103 or 104 or 117 or 118 or 151 or 181 or 188 or 906 => (Source.Supplies, 1, 3, 6,
             [
                 (LootCat.SupplyMaterial, 65), (LootCat.Medical, 25), (LootCat.Grenade, 10),
             ], [LootCat.Medical, LootCat.Medical]),
 
             // T1: 修理箱 / 维修箱 / 特殊药品箱 (Medical + SupplyMaterial; 0% Ammo/Armor/Mod/Valuable/Grenade)
-            136 or 137 or 904 => (1, 2, 4,
+            136 or 137 or 904 => (Source.Supplies, 1, 2, 4,
             [
                 (LootCat.Medical, 70), (LootCat.SupplyMaterial, 30),
             ], [LootCat.Medical]),
 
             // T1: 材料箱 / 特殊材料箱 (n=10 official: 3..5 stacks avg 4.0, AdvMaterial 光导纤维束/枪械组件 + AmmoMaterial/Material + Blueprint + tiny Grenade; 0% Sellable Valuable/Ammo/Medical/Armor/Mod)
-            102 or 116 or 142 or 905 => (1, 3, 5,
+            102 or 116 or 142 or 905 => (Source.Supplies, 1, 3, 5,
             [
                 (LootCat.AdvMaterial, 38), (LootCat.AmmoMaterial, 24), (LootCat.Material, 14),
                 (LootCat.Blueprint, 20), (LootCat.Grenade, 4),
             ], [LootCat.AdvMaterial]),
 
             // T3: 装备插件箱 (kind 189)
-            189 => (3, 2, 3,
+            189 => (Source.Plugins, 3, 2, 3,
             [
                 (LootCat.ArmorPlugin, 85), (LootCat.ArmorAccessory, 15),
             ], []),
 
             // T4: 名枪插件道具 (kind 190)
-            190 => (4, 2, 3,
+            190 => (Source.Named, 4, 2, 3,
             [
                 (LootCat.WeaponMod, 70), (LootCat.Blueprint, 30),
             ], []),
 
             // T1: Default fallback (misc boxes, cargo 161, quest boxes 125/157/407)
-            _ => (1, 2, 3,
+            _ => (Source.Supplies, 1, 2, 3,
             [
                 (LootCat.Material, 30), (LootCat.SupplyMaterial, 25), (LootCat.Valuable, 25),
                 (LootCat.AdvMaterial, 12), (LootCat.Grenade, 8),

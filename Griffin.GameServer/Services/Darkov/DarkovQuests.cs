@@ -65,17 +65,7 @@ namespace Griffin.GameServer.Services.Darkov
                 return;
             if (!RawTables.ById("EsQuestMainData").TryGetValue(questId, out PbMsg? row))
                 return;
-            var state = new DQuest();
-            foreach (ulong s in row.Nums(4))
-                if (s != 0)
-                    state.Order.Add((uint)s);
-            foreach (string raw in row.RawList(14).Select(System.Text.Encoding.UTF8.GetString))
-                foreach (string part in raw.Split(',', StringSplitOptions.RemoveEmptyEntries))
-                    if (uint.TryParse(part, out uint s))
-                        state.Order.Add(s);
-            state.Order = state.Order.Distinct().ToList();
-            foreach (uint step in state.Order)
-                state.Steps[step] = 0;
+            var state = DarkovQuestRules.NewQuest(row);
             profile.Quests[questId] = state;
             SyncLobbyProgress(profile);
         }
@@ -105,7 +95,7 @@ namespace Griffin.GameServer.Services.Darkov
             foreach ((uint qid, DQuest quest) in profile.Quests.Where(p => !p.Value.Claimed))
             {
                 bool qChanged = false;
-                foreach (uint step in quest.Order)
+                foreach (uint step in DarkovQuestRules.Current(qid, quest, 0))
                 {
                     PbMsg? c = ConditionFor(step);
                     if (c is null) continue;
@@ -148,17 +138,17 @@ namespace Griffin.GameServer.Services.Darkov
                     }
                     else if (craftedCount > 0 && ctype == 106 && (c.U(4) == 0 || c.U(4) == craftedItem))
                     {
-                        quest.Steps[step] = Math.Min(goal, cur + craftedCount);
+                        quest.Steps[step] = DarkovQuestRules.Add(cur, craftedCount, goal);
                         qChanged = true;
                     }
                     else if (boughtCount > 0 && ctype == 113)
                     {
-                        quest.Steps[step] = Math.Min(goal, cur + boughtCount);
+                        quest.Steps[step] = DarkovQuestRules.Add(cur, boughtCount, goal);
                         qChanged = true;
                     }
                     else if (repairedCount > 0 && ctype is 116 or 105)
                     {
-                        quest.Steps[step] = Math.Min(goal, cur + (uint)repairedCount);
+                        quest.Steps[step] = DarkovQuestRules.Add(cur, (uint)repairedCount, goal);
                         qChanged = true;
                     }
                 }
@@ -229,17 +219,7 @@ namespace Griffin.GameServer.Services.Darkov
                 {
                     if (!RawTables.ById("EsQuestMainData").TryGetValue(quest, out PbMsg? row) || !CanAccept(quest, profile, row))
                         return ([(19900, new PbW().V(1, id).S(2, -10008).ToArray())], false);
-                    var state = new DQuest();
-                    foreach (ulong s in row.Nums(4))
-                        if (s != 0)
-                            state.Order.Add((uint)s);
-                    foreach (string raw in row.RawList(14).Select(System.Text.Encoding.UTF8.GetString))
-                        foreach (string part in raw.Split(',', StringSplitOptions.RemoveEmptyEntries))
-                            if (uint.TryParse(part, out uint s))
-                                state.Order.Add(s);
-                    state.Order = state.Order.Distinct().ToList();
-                    foreach (uint step in state.Order)
-                        state.Steps[step] = 0;
+                    var state = DarkovQuestRules.NewQuest(row);
                     profile.Quests[quest] = state;
                     SyncLobbyProgress(profile);
                     return ([(ReceiveReply, new PbW().M(1, Write(quest, state)).ToArray())], true);
@@ -247,7 +227,7 @@ namespace Griffin.GameServer.Services.Darkov
                 case Update:
                 {
                     uint step = (uint)request.U(2);
-                    if (!profile.Quests.TryGetValue(quest, out DQuest? state) || !state.Steps.ContainsKey(step))
+                    if (!profile.Quests.TryGetValue(quest, out DQuest? state) || state.Claimed || !state.Steps.ContainsKey(step))
                         return ([(19900, new PbW().V(1, id).S(2, -10008).ToArray())], false);
                     PbMsg? cond = ConditionFor(step);
                     uint goal = (uint)Math.Max(1, cond?.U(7) ?? 1);
@@ -255,6 +235,8 @@ namespace Griffin.GameServer.Services.Darkov
                     var changedCurrencies = new List<uint>();
                     // EsTargetConditionData type 5 = submit item/currency (f3 = itemCfg, f7 = count): consume from currency wallet or bag/safebox/stash/attachments
                     bool handIn = cond is not null && cond.U(2) == 5;
+                    if (handIn && state.Steps[step] < goal && !DarkovQuestRules.Current(quest, state, 0).Contains(step))
+                        return ([(19900, new PbW().V(1, id).S(2, -10008).ToArray())], false);
                     if (handIn && cond!.U(3) != 0)
                     {
                         if (state.Steps[step] < goal)
@@ -273,7 +255,7 @@ namespace Griffin.GameServer.Services.Darkov
                                 return ([(19900, new PbW().V(1, id).S(2, -10015).ToArray())], false);
                         }
                     }
-                    else if (cond is not null && cond.U(2) != 0 && state.Steps[step] == 0)
+                    else if (cond is not null && cond.U(2) != 0 && state.Steps[step] < goal)
                     {
                         return ([(19900, new PbW().V(1, id).S(2, -10008).ToArray())], false);
                     }
@@ -384,44 +366,46 @@ namespace Griffin.GameServer.Services.Darkov
             }
         }
 
-        /// <summary>A successful extraction completes active in-raid steps for quests on the extracted stage (or stage-agnostic quests) up to their table goal.</summary>
-        public static void CompleteOnExtraction(DarkovProfile profile, uint stage = 0, uint extractedValue = 0)
+        /// <summary>Settle the active batch only. Unmodelled scripts retain the old fallback on their own map.</summary>
+        public static void CompleteOnExtraction(DarkovProfile profile, uint stage = 0, uint extractedValue = 0,
+            uint exitKind = 0, IReadOnlySet<uint>? liveTargets = null)
         {
-            var targets = RawTables.ById("EsQuestTargetData");
-            foreach (DQuest quest in profile.Quests.Values.Where(q => !q.Claimed))
+            foreach ((uint qid, DQuest quest) in profile.Quests)
             {
-                foreach (uint step in quest.Order.ToList())
+                foreach (uint step in DarkovQuestRules.Current(qid, quest, stage))
                 {
-                    PbMsg? cond = ConditionFor(step);
-                    uint ctype = (uint)(cond?.U(2) ?? 0);
-                    // Lobby-only conditions (submit item/currency 5, weapon star 19, talents 102, tech 104, craft 106, store buy 113, repair 116) are tracked in the hub.
-                    if (ctype is 5 or 19 or 102 or 104 or 106 or 113 or 116) continue;
-                    uint goal = (uint)Math.Max(1, cond?.U(7) ?? 1);
-                    uint cur = quest.Steps.GetValueOrDefault(step);
-                    if (cur >= goal) continue;
-                    if (stage != 0 && targets.TryGetValue(step, out PbMsg? tr) && tr.U(7) != 0 && tr.U(7) != stage)
-                        continue;
-                    if (ctype == 112)
+                    var c = ConditionFor(step);
+                    uint goal = GoalOf(step), cur = quest.Steps[step];
+                    switch (c?.U(2))
                     {
-                        if (extractedValue > 0)
-                            quest.Steps[step] = Math.Min(goal, cur + extractedValue);
-                        continue;
+                        case 5 or 19 or 102 or 104 or 106 or 113 or 116:
+                            continue; // Hand-in, equipment, purchases and lobby actions.
+                        case 112:
+                            quest.Steps[step] = DarkovQuestRules.Add(cur, extractedValue, goal);
+                            continue;
+                        case 115:
+                            quest.Steps[step] = Math.Min(goal, Math.Max(cur, extractedValue));
+                            continue;
+                        case 4:
+                            if (DarkovQuestRules.ExitCondition(c) && exitKind != 0 && c.Nums(3).Contains(exitKind))
+                                quest.Steps[step] = goal;
+                            continue;
+                        case 1 when cur != 0 || DarkovQuestRules.MeasuredKill(c):
+                        case 2 or 3 or 6 or 10 or 20 when DarkovQuestRules.ObservedObjective(step):
+                        case 8 or 11 when liveTargets?.Contains(step) == true:
+                        case 206 when DarkovQuestRules.Timer(step):
+                            continue;
+                        default:
+                            // The client table alone does not prove the server predicate.
+                            // Leave uncertain targets compatible, without bypassing later batches.
+                            if (cur == 0) quest.Steps[step] = goal;
+                            continue;
                     }
-                    if (ctype == 115)
-                    {
-                        if (extractedValue >= goal)
-                            quest.Steps[step] = goal;
-                        else if (extractedValue > cur)
-                            quest.Steps[step] = extractedValue;
-                        continue;
-                    }
-                    quest.Steps[step] = goal;
                 }
             }
             SyncLobbyProgress(profile);
         }
 
-        /// <summary>The quest block of a room update (component 14): emits ALL active unclaimed quests so multi-quest tracking works.</summary>
         public static PbW? Component(DarkovProfile profile)
         {
             var active = profile.Quests.Where(p => !p.Value.Claimed).OrderBy(p => p.Key).ToList();
