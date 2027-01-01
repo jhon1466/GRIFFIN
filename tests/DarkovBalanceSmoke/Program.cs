@@ -115,6 +115,8 @@ var reset = Components(Attack(tick + 20, true), 6).SelectMany(m => m.Msgs(1));
 Check(hp - Stat(reset, 1001) == 2 * (maxHp / 5), "window expiry");
 Check(!room.Finished, "unexpected death");
 
+RecoveryTests.Run();
+SwitchTests.Run();
 Console.WriteLine($"Passed {rolls} stratified loot draws, material and room checks.");
 
 // The first percentile draw chooses the entire container's equipment band.
