@@ -456,6 +456,7 @@ namespace Griffin.GameServer.Services.Darkov
                 DHero h = EnsureHero(Hero != 0 ? Hero : 1009u);
                 h.WeaponDurCur = Math.Clamp(HeroHp, 1u, h.WeaponDurMax);
             }
+            DarkovQuests.EnsureQuestRecruitedHeroes(this);
             foreach (DHero h in Heroes)
             {
                 while (h.Attachments.Count < 4)

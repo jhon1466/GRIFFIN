@@ -224,6 +224,25 @@ namespace Griffin.GameServer.Services.Darkov
                     if (units.Values.FirstOrDefault(u => !u.Enemy && u.Cfg == puzzle.RewardCfg) is { } ro)
                         ro.State = DarkovTables.SettledStateOf(puzzle.UnlockState);
                 }
+                // Keep Q1108/Q21108 gate 10015012 consistent with quest progress so stale persistent state never softlocks 1-2.
+                if (Stage == 1001)
+                {
+                    foreach ((uint qid, uint stepKey, uint stepDoor) in new (uint, uint, uint)[] { (1108u, 110802u, 110806u), (21108u, 2110802u, 2110806u) })
+                    {
+                        if (!Profile.Quests.TryGetValue(qid, out DQuest? dq) || dq.Claimed)
+                            continue;
+                        if (units.Values.FirstOrDefault(u => !u.Enemy && u.Cfg == 10015012) is not { } gate)
+                            continue;
+                        if (dq.Steps.GetValueOrDefault(stepDoor) >= 1)
+                            gate.State = 308;
+                        else
+                        {
+                            uint defaultState = World.Units.FirstOrDefault(u => !u.Enemy && u.Cfg == 10015012)?.State ?? 316u;
+                            gate.State = defaultState == 308 ? 316u : defaultState;
+                            persistentIobjStates.Remove(10015012);
+                        }
+                    }
+                }
             }
 
             // Death Corpse Recovery (verified in EsIobjDepotV1Data & Capture #11 Room #11):

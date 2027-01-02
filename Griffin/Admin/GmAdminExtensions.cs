@@ -1737,6 +1737,135 @@ public static partial class GmAdminExtensions
             return Results.Ok(new { uid, kit, grantedStacks, online = connections.Connections.Any(c => c.Account?.Uid == uid) });
         });
 
+        api.MapGet("/accounts/{uid}/darkov/quests", async (uint uid,
+            GriffinDbContext db, ITableService tables, IAccountStateService accountState, ConnectionManager connections) =>
+        {
+            if (!await db.Accounts.AnyAsync(a => a.Uid == uid))
+                return Results.NotFound(new { error = "No existe esa cuenta." });
+
+            Dictionary<long, string> cnLang = tables.GetTable<LangPackageTableCnData>()
+                .GroupBy(r => r.Id).ToDictionary(g => g.Key, g => g.First().Content);
+
+            DarkovProfile profile;
+            lock (AccountLock.For(uid))
+                profile = DarkovProfiles.Clone(DarkovProfiles.Load(accountState, uid));
+
+            bool online = connections.Connections.Any(c => c.Account?.Uid == uid);
+            bool inRaid = DarkovRooms.Active.TryGetValue(uid, out DarkovRoom? activeRoom) && !activeRoom.Finished;
+            DarkovQuestSnapshot snapshot = DarkovQuestChain.Inspect(profile, cnLang);
+
+            return Results.Ok(new
+            {
+                uid,
+                online,
+                inRaid,
+                worldLevel = snapshot.WorldLevel,
+                heroes = snapshot.Heroes,
+                summary = new
+                {
+                    totalCount = snapshot.TotalCount,
+                    claimedCount = snapshot.ClaimedCount,
+                    activeCount = snapshot.ActiveCount,
+                    currentActiveIds = snapshot.CurrentActiveIds,
+                    preservedWeeklyCount = snapshot.PreservedWeeklyCount,
+                },
+                chapters = snapshot.Chapters,
+                quests = snapshot.Quests,
+            });
+        });
+
+        api.MapPost("/accounts/{uid}/darkov/quests/jump", async (uint uid, DarkovQuestJumpRequest request,
+            GriffinDbContext db, ITableService tables, IAccountStateService accountState, ConnectionManager connections, ILoggerFactory loggerFactory) =>
+        {
+            if (!await db.Accounts.AnyAsync(a => a.Uid == uid))
+                return Results.NotFound(new { error = "No existe esa cuenta." });
+
+            Dictionary<long, string> cnLang = tables.GetTable<LangPackageTableCnData>()
+                .GroupBy(r => r.Id).ToDictionary(g => g.Key, g => g.First().Content);
+            var catalog = DarkovQuestChain.BuildCatalog(cnLang);
+            var options = new DarkovQuestJumpOptions(
+                TargetQuestId: request.TargetQuestId,
+                Mode: request.Mode ?? "active",
+                DryRun: request.DryRun,
+                CleanQuestItems: request.CleanQuestItems,
+                ResetQuestGates: request.ResetQuestGates,
+                SyncWorldLevel: request.SyncWorldLevel,
+                RemoveUnreachedHeroes: request.RemoveUnreachedHeroes);
+
+            if (!DarkovQuestChain.TryValidateOptions(options, catalog, out string normalizedMode, out string? validationError))
+                return Results.BadRequest(new { error = validationError });
+
+            bool inRaid = DarkovRooms.Active.TryGetValue(uid, out DarkovRoom? activeRoom) && !activeRoom.Finished;
+            if (!request.DryRun && inRaid)
+                return Results.Conflict(new { error = "Account is currently in a Darkov raid; extract to the lobby before modifying the quest chain." });
+
+            DarkovQuestJumpResult result;
+            List<PbW> changedSlots;
+            DarkovProfile? savedProfile = null;
+            lock (AccountLock.For(uid))
+            {
+                DarkovProfile profile = DarkovProfiles.Load(accountState, uid);
+                result = DarkovQuestChain.PlanAndApply(profile, options, cnLang, out changedSlots);
+                if (!request.DryRun)
+                {
+                    DarkovProfiles.Save(accountState, uid, profile);
+                    savedProfile = DarkovProfiles.Clone(profile);
+                }
+            }
+
+            bool online = connections.Connections.Any(c => c.Account?.Uid == uid);
+            if (!request.DryRun && savedProfile is not null)
+            {
+                PushDarkovLiveUpdate(connections, accountState, uid, savedProfile, changedSlots, [], fullSync: true, loggerFactory);
+                Connection? live = connections.Connections.FirstOrDefault(c => c.Account?.Uid == uid);
+                if (live is not null && !inRaid)
+                {
+                    try
+                    {
+                        live.SendRawPacketsWith([(DarkovQuests.GetReply, new PbW().B(1, DarkovQuests.List(savedProfile)).ToArray())]);
+                    }
+                    catch (Exception ex)
+                    {
+                        loggerFactory.CreateLogger("GmAdmin").LogWarning(ex, "Could not push Darkov quest chain update (SC 10379) to account {Uid}.", uid);
+                    }
+                }
+                await AuditAsync(app, uid, "darkov.quests_jump", new
+                {
+                    request.TargetQuestId,
+                    mode = normalizedMode,
+                    claimed = result.WillClaim.Count,
+                    reset = result.WillReset.Count,
+                    cleanedItems = result.CleanedQuestItems.Count,
+                    resetGates = result.ResetGates.Count,
+                    heroesAdded = result.HeroesAdded.Count,
+                    heroesRemoved = result.HeroesRemoved.Count,
+                });
+            }
+
+            return Results.Ok(new
+            {
+                uid,
+                online,
+                inRaid,
+                result.DryRun,
+                result.TargetQuestId,
+                result.TargetName,
+                result.Mode,
+                result.WillClaim,
+                result.WillReset,
+                result.WillActivate,
+                result.CleanedQuestItems,
+                result.ResetGates,
+                result.WorldLevelBefore,
+                result.WorldLevelAfter,
+                result.HeroesAdded,
+                result.HeroesRemoved,
+                result.AutoCompletedSteps,
+                result.PreservedWeeklyCount,
+                result.Loop2ResetIds,
+            });
+        });
+
         // Control Room (调度室) GM endpoints: inspect state/dispatches/assessments, finish active dispatches immediately,
         // complete all doll assessments, and update level / weekly dispatch count / production storage.
         api.MapGet("/accounts/{uid}/controlroom", async (uint uid,
@@ -2146,6 +2275,14 @@ public static partial class GmAdminExtensions
     public sealed record DarkovRemoveItemRequest(string Container, int Slot, uint? ConfirmUid = null);
     public sealed record DarkovUpdateProfileRequest(uint? WorldLevel = null, uint? Exp = null, int? StashSlots = null, int? SafeBoxSlots = null, int? ExtraBagSlots = null, Dictionary<string, uint>? Currencies = null);
     public sealed record DarkovKitRequest(string? Kit = "top_gear");
+    public sealed record DarkovQuestJumpRequest(
+        uint TargetQuestId,
+        string? Mode = "active",
+        bool DryRun = false,
+        bool CleanQuestItems = true,
+        bool ResetQuestGates = true,
+        bool SyncWorldLevel = true,
+        bool RemoveUnreachedHeroes = false);
     public sealed record ControlRoomUpdateRequest(uint? Level = null, uint? WeeklyCompleted = null, bool FillProduction = false, bool ResetWeeklyClaims = false);
 }
 
