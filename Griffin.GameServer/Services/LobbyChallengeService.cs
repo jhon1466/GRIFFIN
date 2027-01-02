@@ -6,6 +6,7 @@ namespace Griffin.GameServer.Services
 {
     public interface ILobbyChallengeService : IGameService
     {
+        void BattleWon(uint uid, StageData stage, StageProgress result, uint clearedBoss, bool heroic, List<IMessage> messages);
         CommonQuestCounters Counters(uint uid);
         IEnumerable<IMessage> Syncs(uint uid);
         List<uint> Claim(uint uid, IEnumerable<uint>? requested, List<IMessage> messages);
@@ -14,7 +15,7 @@ namespace Griffin.GameServer.Services
         void NotifyCafe(CookState state, Dictionary<uint, uint> before, List<IMessage> messages);
     }
 
-    // The client expects one AchievementChallenge counter for both the cafe and duo stories.
+    // The client expects one AchievementChallenge counter for combat, cafe and duo stories.
     public sealed class LobbyChallengeService(
         IAccountStateService accountState,
         ITableService tableService,
@@ -28,7 +29,7 @@ namespace Griffin.GameServer.Services
         // System 63 needs a count. For duo stories the medal history displays the completion date.
         private readonly record struct Entry(AchievementChallengeData Row, uint Count, bool Complete, long Value);
 
-        private IEnumerable<Entry> Progress(CookState? cafe, IReadOnlyDictionary<uint, long>? dates = null)
+        private IEnumerable<Entry> Progress(CookState? cafe, IReadOnlyDictionary<uint, long>? dates = null, BattleMedals? combat = null)
         {
             uint drinks = 0;
             HashSet<uint> guests = [];
@@ -53,7 +54,7 @@ namespace Griffin.GameServer.Services
                     3611 when guests.Contains(arg) => 1,
                     3613 => (uint)guests.Count,
                     DuoCondition when date > 0 => 1,
-                    _ => 0
+                    _ => combat?.Count(detail) ?? 0
                 };
                 count = Math.Min(count, detail.ConditionNum);
                 if (count > 0)
@@ -87,7 +88,26 @@ namespace Griffin.GameServer.Services
         }
 
         private IEnumerable<Entry> All(uint uid, CookState state) =>
-            Progress(state, DuoDates(uid, duo.CompletedInteractions(uid)));
+            Progress(state, DuoDates(uid, duo.CompletedInteractions(uid)), accountState.Get<BattleMedals>(uid, BattleMedals.Key));
+
+        public void BattleWon(uint uid, StageData stage, StageProgress result, uint clearedBoss, bool heroic, List<IMessage> messages)
+        {
+            if (!TacticalReport.Matches(stage.Id, result)) return;
+            lock (AccountLock.For(uid))
+            {
+                var combat = accountState.Get<BattleMedals>(uid, BattleMedals.Key) ?? new BattleMedals();
+                var before = Progress(null, combat: combat).ToDictionary(e => e.Row.Id, e => e.Count);
+                combat.Record(tableService, stage, result, clearedBoss, heroic);
+                var changes = Progress(null, combat: combat).Where(e => before.GetValueOrDefault(e.Row.Id) < e.Count).ToArray();
+                accountState.Set(uid, BattleMedals.Key, combat);
+                if (changes.Length > 0)
+                {
+                    var state = CookState.Load(accountState, uid);
+                    messages.AddRange(SyncsFor(changes));
+                    messages.Add(new SC_CommonQuestCountUpdate { Counters = CountersFor(changes, state) });
+                }
+            }
+        }
 
         private static CommonQuestCounters CountersFor(IEnumerable<Entry> entries, CookState state)
         {

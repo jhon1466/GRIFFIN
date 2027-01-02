@@ -32,6 +32,7 @@ namespace Griffin.GameServer.Handlers
         INrtPvpService nrtPvp,
         IGuildWarExploreService guildWarExplore,
         TreasureHandler treasure,
+        ILobbyChallengeService battleChallenges,
         IControlRoomExamineService? gunExamine = null) : StageResultHandlerBase
     {
         /// <summary>
@@ -197,6 +198,25 @@ namespace Griffin.GameServer.Handlers
             }
 
             bool won = battleResult == BattleResult.Win;
+            Settle(connection, uid, battleResult, stageProgress, announce, pending!, stage, won);
+
+            // Only a consumed pending fight can generate permanent battle progress.
+            // This covers normal and chunked uploads and every early-return branch.
+            if (!won || !announce || pending is null || stageProgress is null ||
+                !TacticalReport.Matches(stage.Id, stageProgress) ||
+                accountState.Get<StageHandler.PendingStage>(uid, "stage.pending") != null)
+                return;
+
+            List<Google.Protobuf.IMessage> updates = [];
+            uint completedBoss = pending.Weekly && pending.WeeklyBoss != 0 && week.BossOf(uid, pending.WeeklyBoss).Cleared
+                ? pending.WeeklyBoss : 0;
+            battleChallenges.BattleWon(uid, stage, stageProgress, completedBoss, pending.HeroLevel > 0, updates);
+            if (updates.Count > 0) connection.SendAutoEncrypted(updates.ToArray());
+        }
+
+        private void Settle(Connection connection, uint uid, BattleResult battleResult, StageProgress? stageProgress,
+            bool announce, StageHandler.PendingStage pending, StageData stage, bool won)
+        {
             if (pending is { RougePlan: not 0 })
             {
                 ResolveRouge(connection, uid, pending, stage, battleResult);
@@ -281,10 +301,7 @@ namespace Griffin.GameServer.Handlers
                 DifficultStoryClues.OnStageWon(tableService, accountState, rewardService, uid, stage.Id, push);
 
                 bool firstClear = prior is null || prior.FirstPassTime == 0;
-                var validChallenges = stageProgress?.Challenges
-                    .Where(stage.ChallengeList.Contains)
-                    .Distinct()
-                    .ToArray() ?? [];
+                var validChallenges = TacticalReport.Stars(tableService, stage, stageProgress);
 
                 // a heroic battle (英雄模式) keeps its own objectives: the client reads them from StageRecord field 8 (BEGDAIAHIBG), the normal
                 // ones from field 4; filed together the heroic progress never showed and the normal stars took the heroic ones (A-283)
@@ -295,6 +312,10 @@ namespace Griffin.GameServer.Handlers
                 string stageKey = stage.Id.ToString(System.Globalization.CultureInfo.InvariantCulture);
                 if (!challengeState.TryGetValue(stageKey, out HashSet<uint>? completedChallenges))
                     challengeState[stageKey] = completedChallenges = [];
+                // Progress initially imported from records can predate challenge_ids.
+                uint previousMask = (heroic ? prior?.BEGDAIAHIBG : prior?.CompleteChallenges) ?? 0;
+                for (int n = 0; n < stage.ChallengeList.Count && n < 32; n++)
+                    if ((previousMask & (1u << n)) != 0) completedChallenges.Add(stage.ChallengeList[n]);
                 uint oldMask = ChallengeMask(stage, completedChallenges);
                 completedChallenges.UnionWith(validChallenges);
 
@@ -320,7 +341,7 @@ namespace Griffin.GameServer.Handlers
                     if (!normalState.TryGetValue(stageKey, out HashSet<uint>? normalDone))
                         normalState[stageKey] = normalDone = [];
                     normalDone.UnionWith(validChallenges);
-                    record.CompleteChallenges = ChallengeMask(stage, normalDone);
+                    record.CompleteChallenges |= ChallengeMask(stage, normalDone);
                     accountState.Set(uid, "stage.challenge_ids", normalState);
                 }
                 else

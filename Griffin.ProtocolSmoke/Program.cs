@@ -5760,7 +5760,7 @@ if (scenario is "all" or "weekly")
     Console.WriteLine("WEEKLY BOSSES " + string.Join(" ", wkBossRows));
     Check("weekly boss: every boss 11-25 starts, deploys, fights, scores, tells the refresh and keeps its best score (or the tickets ran out: -10015)",
         wkBossesCleared == 15 || (wkBossExhausted && wkBossRows.All(r => !r.Contains("FAIL") && !r.Contains("badstart"))), string.Join(" ", wkBossRows));
-    // objectives judged by the REAL battle reports of a played session (A-137): the report lists the achievements the client met (stage_progress.non_repeat_achievements)
+    // The existing battle reports exercise weekly phase facts separately from permanent medal events.
     if (wkBossesCleared == 15)
     {
         List<IMessage> WkResultWith(string report)
@@ -5785,7 +5785,7 @@ if (scenario is "all" or "weekly")
         WkSend(WkBossRequest(14, 3), 800);
         WkBattle(14, 72931, Griffin.ProtocolSmoke.WeeklyReports.Stage72931);
         var afterBlusphere = WkWeeklyCounters();
-        Check("weekly quests: with the REAL report of boss 14 phase 1 (achievement 3010 met) its phase objective 20142 is complete and the other phases' (20143, 20144) are not",
+        Check("weekly quests: the first-turn win against boss 14 completes 20142 only, with no evidence for phases 2 or 3",
             !had20142 && afterBlusphere is not null && afterBlusphere.Rewards.ContainsKey(20142) && !afterBlusphere.Rewards.ContainsKey(20143) && !afterBlusphere.Rewards.ContainsKey(20144),
             $"before={had20142} done={string.Join(",", afterBlusphere?.Rewards.Keys.Where(k => k is >= 20141 and <= 20146) ?? [])}");
         WkSend(new CS_SimCombatWeekQuit { Status = SimCombatWeekly.Types.Status.Final, KNPHEBDLFFP = 14 });
@@ -5795,16 +5795,16 @@ if (scenario is "all" or "weekly")
         WkBattle(13, 72922, null);
         WkBattle(13, 72923, Griffin.ProtocolSmoke.WeeklyReports.Stage72923);
         var afterBulb = WkWeeklyCounters();
-        Check("weekly quests: with the REAL report of boss 13 phase 3 (achievement 3009 'kill both' NOT met) 'kill both' (23004) stays pending while the plain kills of phases 1 and 2 are complete",
+        Check("weekly quests: boss 13 has no simultaneous kill evidence for 23004, while phases 1 and 2 are complete",
             afterBulb is not null && afterBulb.Rewards.ContainsKey(23002) && afterBulb.Rewards.ContainsKey(23003) && !afterBulb.Rewards.ContainsKey(23004), $"done={string.Join(",", afterBulb?.Rewards.Keys.Where(k => k is >= 23001 and <= 23006) ?? [])}");
         WkSend(new CS_SimCombatWeekQuit { Status = SimCombatWeekly.Types.Status.Final, KNPHEBDLFFP = 13 });
 
-        // boss 15 phase 1, real report (achievements 1030/1031/1032 = at most 5 turns; no 3013 = fewer than 30 layers of tremor; every gun alive at the end): the objective of the fight
-        // (230152 'phase 1: 30 layers of tremor and kill') stays pending, while its turn / no-loss / kill sub-objectives of phase 1 are done
+        // The report shows two player turns. Events 1030 through 1032 concern debuffs.
+        // Phase 2 is still missing for the combined objective.
         WkSend(WkBossRequest(15, 3), 800);
         WkBattle(15, 72941, Griffin.ProtocolSmoke.WeeklyReports.Stage72941);
         var afterGoat = WkWeeklyCounters();
-        Check("weekly quests: boss 15 phase 1 (real report): 'tremor 30 + kill' (230152) pending, the 10-turn sub-objective (245031) and the kill (245032) of the phase done, the 10-turns-in-both-phases one (230154: phase 2 has no turn achievement in the plain wins before) pending",
+        Check("weekly quests: boss 15 phase 1 (real report): 'tremor 30 + kill' (230152) pending, the 10-turn sub-objective (245031) and the kill (245032) of the phase done, the two-phase objective (230154) pending",
             afterGoat is not null && !afterGoat.Rewards.ContainsKey(230152) && afterGoat.Rewards.ContainsKey(245031) && afterGoat.Rewards.ContainsKey(245032) && !afterGoat.Rewards.ContainsKey(230154),
             $"done={string.Join(",", afterGoat?.Rewards.Keys.Where(k => k is >= 230151 and <= 230156 or >= 245011 and <= 245044) ?? [])}");
         WkSend(new CS_SimCombatWeekQuit { Status = SimCombatWeekly.Types.Status.Final, KNPHEBDLFFP = 15 });
