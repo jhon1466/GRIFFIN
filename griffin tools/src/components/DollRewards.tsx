@@ -208,6 +208,7 @@ export function MaxButton(p: {
 }
 
 export default function DollRewards(p: {
+  loadout?: JSX.Element;
   language: Language;
   draft: DollDraft;
   options: DollOptions;
@@ -344,6 +345,7 @@ export default function DollRewards(p: {
           </section>
         )}
       </Show>
+      {p.loadout}
       <Show when={p.options.groups.length}>
         <section class="lo-rewards">
           <h3>

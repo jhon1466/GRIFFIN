@@ -3,6 +3,7 @@ import {
   ArrowRight,
   Boxes,
   Check,
+  ChevronsUp,
   ChevronRight,
   CircleAlert,
   Coins,
@@ -30,6 +31,8 @@ import {
   type QuickPick,
 } from './localOpsModel';
 import '../styles/quick-home.css';
+import type { BatchParts, BatchSettings } from './loadoutModel';
+import { attachmentText } from './attachmentText';
 
 const words = {
   zh: {
@@ -143,7 +146,19 @@ const groups = [
   ['dollMaterials', Users],
   ['weaponMaterials', Wrench],
 ] as const;
+export type QuickPartsControls = {
+  addDolls: boolean;
+  options: GrantOptions;
+  copies: string;
+  selection: BatchParts;
+  change: (next: BatchParts) => void;
+};
 type Props = {
+  offlinePreview?: boolean;
+  starterWeapons?: number;
+  loadout?: (settings: QuickPartsControls) => JSX.Element;
+  pendingParts?: number;
+  ownedWeapons?: number;
   language: Language;
   t: (key: TranslationKey) => string;
   items: Map<number, CatalogEntry>;
@@ -153,7 +168,7 @@ type Props = {
   loaded: boolean;
   busy: boolean;
   inventory?: Map<number, number>;
-  review: (steps: PlanStep[], summary: string, batch: boolean) => void;
+  review: (steps: PlanStep[], summary: string, batch: boolean, gear?: BatchSettings) => void;
   openItems: () => void;
   preview: string;
   loadFirst: string;
@@ -234,7 +249,7 @@ const grantText = {
   },
 };
 
-export function grantSummary(lang: Language, group: GrantGroup, opts: GrantOptions, copies: string) {
+export function grantSummary(lang: Language, group: GrantGroup, opts: GrantOptions, copies: string, preserveExp = false) {
   const l = words[lang],
     w = grantText[lang];
   const lines: string[] = [];
@@ -249,7 +264,7 @@ export function grantSummary(lang: Language, group: GrantGroup, opts: GrantOptio
     if (opts.refine || opts.weaponLevel) lines.push(w.scope);
     if (opts.refine) lines.push(w.refine);
     if (opts.weaponLevel) lines.push(w.weaponLevel);
-    if (opts.refine && !opts.weaponLevel) lines.push(w.xp);
+    if (!preserveExp && opts.refine && !opts.weaponLevel) lines.push(w.xp);
   }
   return lines;
 }
@@ -275,6 +290,7 @@ function GrantCheck(p: {
 export function GrantControls(p: {
   language: Language;
   group: GrantGroup;
+  showMaxWeapons?: boolean;
   options: GrantOptions;
   change: (next: GrantOptions) => void;
   copies: string;
@@ -296,6 +312,12 @@ export function GrantControls(p: {
             <h3>
               <Crosshair size={16} />
               {l().weapons}
+              <Show when={p.showMaxWeapons}>
+                <button type="button" class="wl-fill wl-max-weapons" title={attachmentText(p.language, 'configOnly')}
+                  onClick={() => p.change({...p.options, refine:true, weaponLevel:true})}>
+                  <ChevronsUp size={14}/>{attachmentText(p.language, 'maxWeapons')}
+                </button>
+              </Show>
             </h3>
             {check('weapons', w().weapons)}
             <Show when={p.options.weapons}>
@@ -343,7 +365,7 @@ export function GrantControls(p: {
             <Show when={p.options.refine || p.options.weaponLevel}>
               <p>{w().scope}</p>
             </Show>
-            <Show when={p.options.refine && !p.options.weaponLevel}>
+            <Show when={!p.showMaxWeapons && p.options.refine && !p.options.weaponLevel}>
               <p class="lo-warning">{w().xp}</p>
             </Show>
           </>
@@ -416,15 +438,23 @@ export default function QuickHome(p: Props) {
   const [amount, setAmount] = createSignal('1');
   const [copies, setCopies] = createSignal('1');
   const [options, setOptions] = createSignal(defaultGrant);
+  const [parts, setParts] = createSignal<BatchParts>({parts:false, maxParts:false, ownedParts:false});
   const selected = () => p.items.get(Number(pick()));
   const isItem = () => typeof pick() === 'number';
   const includes = (key: QuickGrant) => pick() === key || (pick() === 'bundle' && key !== 'bulkHelix');
   const withMaterials = () => pick() === 'bulkItems' || (pick() === 'bundle' && options().materials);
   const steps = createMemo(() =>
-    !p.loaded || (isItem() && !selected())
+    !p.loaded || (p.offlinePreview && !includes('bulkWeapons')) || (isItem() && !selected())
       ? []
       : planQuick(p.uid, pick(), Number(amount()), Number(copies()), options())
   );
+  const upgradeOwned = () => parts().ownedParts && !!p.pendingParts;
+  const addDolls = () => includes('bulkDolls') && options().dolls;
+  const fitWeapons = () => parts().parts &&
+    (options().weapons || !!p.ownedWeapons || (addDolls() && !!p.starterWeapons));
+  // A parts-only plan can target the existing inventory without adding a weapon.
+  const canReview = () => p.loaded && !p.busy && (steps().length > 0 ||
+    (!!p.loadout && pick() === 'bulkWeapons' && !options().weapons && (fitWeapons() || upgradeOwned())));
   const action = () => shortcuts.find(([key]) => pick() === key);
   const title = () => (isItem() ? (selected() ? p.name(selected()!) : '—') : l()[action()![1]]);
   const stock = (id: number) => p.inventory?.get(id)?.toLocaleString() ?? '—';
@@ -435,21 +465,28 @@ export default function QuickHome(p: Props) {
     on([pick, () => p.uid], ([next]) => {
       setAmount(next === 'bundle' || next === 'bulkItems' ? String(defaultMaterials) : '1');
       setCopies('1');
+      setParts({parts:next === 'bundle', maxParts:next === 'bundle', ownedParts:false});
       setOptions(defaultGrant);
     })
   );
   function review() {
-    if (!steps().length || p.busy) return;
+    if (!canReview()) return;
     const lines: string[] = [];
     if (isItem()) lines.push(title() + '  #' + pick(), l().add + '  × ' + amount());
     if (pick() === 'bundle') lines.push(l().bundle);
     if (includes('bulkDolls')) lines.push(...grantSummary(p.language, 'bulkDolls', options(), copies()));
     if (withMaterials())
       lines.push(p.t('giveAllItems') + ' · ' + l().perItem + ' ' + amount(), p.t('giveAllCountItemsHint'));
-    if (includes('bulkWeapons')) lines.push(...grantSummary(p.language, 'bulkWeapons', options(), copies()));
+    if (includes('bulkWeapons')) lines.push(...grantSummary(p.language, 'bulkWeapons', options(), copies(), !!p.loadout));
     if (includes('bulkSkins')) lines.push(p.t('giveAllWeaponSkins'));
     if (includes('bulkHelix')) lines.push(l().helices);
-    p.review(steps(), lines.join('\n'), !isItem());
+    const opts = options();
+    const gear = p.loadout && includes('bulkWeapons') ? {
+      addDolls:addDolls(),
+      copies:opts.weapons ? Number(copies()) : 0, refine:opts.refine, weaponLevel:opts.weaponLevel,
+      parts:fitWeapons(), maxParts:parts().maxParts, ownedParts:upgradeOwned(),
+    } : undefined;
+    p.review(steps(), lines.join('\n'), !isItem(), gear);
   }
   return (
     <>
@@ -575,12 +612,18 @@ export default function QuickHome(p: Props) {
           <Show when={includes('bulkWeapons')}>
             <GrantControls
               group="bulkWeapons"
+              showMaxWeapons={!!p.loadout}
               language={p.language}
               options={options()}
               change={setOptions}
               copies={copies()}
               setCopies={setCopies}
             />
+            {p.loadout?.({
+              get addDolls() { return addDolls(); },
+              get options() { return options(); }, get copies() { return copies(); },
+              get selection() { return parts(); }, change:setParts,
+            })}
           </Show>
           <Show when={includes('bulkSkins')}>
             <h3>
@@ -602,7 +645,7 @@ export default function QuickHome(p: Props) {
           </Show>
         </div>
         <footer>
-          <button class="lo-apply" disabled={!steps().length || p.busy} onClick={review}>
+          <button class="lo-apply" disabled={!canReview()} onClick={review}>
             {p.loaded ? p.preview : p.loadFirst}
             <ArrowRight size={16} />
           </button>

@@ -1,0 +1,3211 @@
+{
+  "schemaVersion": 1,
+  "asOf": "2027-01-01",
+  "clientTableVersion": "1244741",
+  "referenceTableVersion": "1232776",
+  "scope": "国服已上线的 71 名人形，常规精密级武器配件",
+  "method": {
+    "official": "按人形读取游戏推荐套装。游戏表未指定各部位的毕业词条，配成四件时沿用该人形的社区词条，单独标明来源。",
+    "community": "每人选取一套有攻略依据的方案。优先考虑高椎、已解锁关键跃键的常用打法，特殊队伍、武器和属性条件见逐人说明。",
+    "affixes": "按攻略优先级分配。首件取四条，其余三件各取三条且不含暴伤。原文只给三条输出词条时，首件补暴伤。所有选中词条均按精密级上限。",
+    "slotOrder": "第 1 件无套装，第 2 至 4 件取同套效果。按 weaponTypeId 查找实际部位。",
+    "units": "属性按 propertyId 标识。permille 表示千分数，例如 50 表示 5%。增幅 2000 表示额外 +200%。",
+    "officialTables": [
+      "GunSuitTipsData",
+      "ModPowerData",
+      "ModPowerEffectData",
+      "GunWeaponData",
+      "WeaponModTypeData",
+      "AffixGroupData",
+      "PolarityAffixData"
+    ],
+    "verification": "各人形推荐与本地客户端原表相符。效果说明依据国服文本。未做战斗实测。"
+  },
+  "universal": {
+    "set": "异位打击",
+    "effectId": 3,
+    "powerIdForPlan201": 19,
+    "affixRef": "A",
+    "context": "适合能暴击的输出人形。需要队伍持续给敌方施加异位属性减益，未满足时套装增伤不生效。",
+    "sources": [
+      {
+        "publisher": "TapTap",
+        "label": "小云《各角色配件选择》",
+        "url": "https://www.taptap.cn/moment/623640025321440984",
+        "date": "2025-01-01"
+      },
+      {
+        "publisher": "IOP Wiki",
+        "label": "GFL2 Weapon Accessories",
+        "url": "https://iopwiki.com/wiki/GFL2_Weapon_Accessories"
+      },
+      {
+        "publisher": "GachaCalculator",
+        "label": "GFL2 Attachments Guide",
+        "url": "https://gachacalculator.com/games/girls-frontline-2/guides/attachments",
+        "date": "2026-12-23"
+      }
+    ]
+  },
+  "dolls": [
+    {
+      "gunId": 1001,
+      "name": "克罗丽科",
+      "weapon": "刀",
+      "weaponTypeId": 7,
+      "official": {
+        "set": "迫近强攻",
+        "effectId": 15,
+        "powerIdForPlan201": 31,
+        "suitType": 116,
+        "tipId": 1,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "迫近强攻",
+        "effectId": 15,
+        "powerIdForPlan201": 31,
+        "affixRef": "A",
+        "context": "高频贴身攻击，近战段能同时享受两段增伤。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Krolik",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/krolik",
+            "date": "2026-12-24",
+            "section": "Attachments / Substats"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1008,
+      "name": "纳美西丝",
+      "weapon": "狙击枪",
+      "weaponTypeId": 3,
+      "official": {
+        "set": "强蚀增幅",
+        "effectId": 10,
+        "powerIdForPlan201": 26,
+        "suitType": 111,
+        "tipId": 2,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "异位打击",
+        "effectId": 3,
+        "powerIdForPlan201": 19,
+        "affixRef": "A",
+        "context": "协击目标已有异位属性减益时，标记后的追射也能受益。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Nemesis",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/nemesis",
+            "date": "2026-12-24",
+            "section": "Attachments / Substats"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1009,
+      "name": "寇尔芙",
+      "weapon": "手枪",
+      "weaponTypeId": 1,
+      "official": {
+        "set": "激流增幅",
+        "effectId": 12,
+        "powerIdForPlan201": 28,
+        "suitType": 113,
+        "tipId": 3,
+        "officialAffixIds": null,
+        "assembledAffixRef": "B",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "应急修复",
+        "effectId": 5,
+        "powerIdForPlan201": 21,
+        "affixRef": "B",
+        "context": "单体治疗以回满生命为目标，触发后额外恢复稳态。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Colphne",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/colphne",
+            "date": "2026-12-24",
+            "section": "Attachments / Substats"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1013,
+      "name": "莱娜",
+      "weapon": "冲锋枪",
+      "weaponTypeId": 2,
+      "official": {
+        "set": "电场增幅",
+        "effectId": 11,
+        "powerIdForPlan201": 27,
+        "suitType": 112,
+        "tipId": 7,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "电场增幅",
+        "effectId": 11,
+        "powerIdForPlan201": 27,
+        "affixRef": "A",
+        "context": "电导队破稳辅助，兼顾自身电导伤害。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Lenna",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/lenna",
+            "date": "2026-12-23",
+            "section": "Attachments / Substats"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1015,
+      "name": "维普蕾",
+      "weapon": "霰弹枪",
+      "weaponTypeId": 6,
+      "official": {
+        "set": "实弹增幅",
+        "effectId": 7,
+        "powerIdForPlan201": 23,
+        "suitType": 108,
+        "tipId": 4,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "实弹增幅",
+        "effectId": 7,
+        "powerIdForPlan201": 23,
+        "affixRef": "A",
+        "context": "减速后接范围攻击，主要输出为物理伤害。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Vepley",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/vepley",
+            "date": "2026-12-24",
+            "section": "Attachments / Substats"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1017,
+      "name": "闪电",
+      "weapon": "突击步枪",
+      "weaponTypeId": 4,
+      "official": {
+        "set": "实弹增幅",
+        "effectId": 7,
+        "powerIdForPlan201": 23,
+        "suitType": 108,
+        "tipId": 5,
+        "officialAffixIds": null,
+        "assembledAffixRef": "C",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "减伤支援",
+        "effectId": 6,
+        "powerIdForPlan201": 22,
+        "affixRef": "C",
+        "context": "防卫路线。施放防护技能时，为友方补充范围防御。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Groza",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/groza",
+            "date": "2026-12-24",
+            "section": "Attachments / Substats"
+          },
+          {
+            "publisher": "TapTap",
+            "label": "小云《闪电》",
+            "date": "2024-10-09",
+            "url": "https://www.taptap.cn/moment/593262678995110137",
+            "section": "配件选择或养成建议"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1021,
+      "name": "佩里缇亚",
+      "weapon": "机枪",
+      "weaponTypeId": 5,
+      "official": {
+        "set": "强蚀增幅",
+        "effectId": 10,
+        "powerIdForPlan201": 26,
+        "suitType": 111,
+        "tipId": 6,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "强蚀增幅",
+        "effectId": 10,
+        "powerIdForPlan201": 26,
+        "affixRef": "A",
+        "context": "与米什缇组队，让范围支援攻击转为酸蚀伤害。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Peritya",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/peritya",
+            "date": "2026-12-24",
+            "section": "Attachments / Substats"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1022,
+      "name": "夏克里",
+      "weapon": "突击步枪",
+      "weaponTypeId": 4,
+      "official": {
+        "set": "灼热增幅",
+        "effectId": 8,
+        "powerIdForPlan201": 24,
+        "suitType": 109,
+        "tipId": 9,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "灼热增幅",
+        "effectId": 8,
+        "powerIdForPlan201": 24,
+        "affixRef": "A",
+        "context": "已装备燃烧转化跃键，按燃烧追击配装。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Sharkry",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/sharkry",
+            "date": "2026-12-23",
+            "section": "Attachments / Substats"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1023,
+      "name": "杜莎妮",
+      "weapon": "狙击枪",
+      "weaponTypeId": 3,
+      "official": {
+        "set": "冰点增幅",
+        "effectId": 9,
+        "powerIdForPlan201": 25,
+        "suitType": 110,
+        "tipId": 8,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "异位打击",
+        "effectId": 3,
+        "powerIdForPlan201": 19,
+        "affixRef": "A",
+        "context": "以首领战为主，队伍能持续给目标施加异位属性减益。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Dushevnaya",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/dushevnaya",
+            "date": "2026-12-24",
+            "section": "Attachments / Substats"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1024,
+      "name": "奇塔",
+      "weapon": "冲锋枪",
+      "weaponTypeId": 2,
+      "official": {
+        "set": "灼热增幅",
+        "effectId": 8,
+        "powerIdForPlan201": 24,
+        "suitType": 109,
+        "tipId": 10,
+        "officialAffixIds": null,
+        "assembledAffixRef": "B",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "应急修复",
+        "effectId": 5,
+        "powerIdForPlan201": 21,
+        "affixRef": "B",
+        "context": "承担治疗任务，优先把受伤队友回满以补充稳态。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Cheeta",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/cheeta",
+            "date": "2026-12-24",
+            "section": "Attachments / Substats"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1025,
+      "name": "托洛洛",
+      "weapon": "突击步枪",
+      "weaponTypeId": 4,
+      "official": {
+        "set": "激流增幅",
+        "effectId": 12,
+        "powerIdForPlan201": 28,
+        "suitType": 113,
+        "tipId": 11,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "激流增幅",
+        "effectId": 12,
+        "powerIdForPlan201": 28,
+        "affixRef": "A",
+        "context": "2 椎及以上，主要技能转为浊刻伤害后使用。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Tololo",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/tololo",
+            "date": "2026-12-23",
+            "section": "Attachments / Substats"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1026,
+      "name": "纳甘",
+      "weapon": "手枪",
+      "weaponTypeId": 1,
+      "official": {
+        "set": "强蚀增幅",
+        "effectId": 10,
+        "powerIdForPlan201": 26,
+        "suitType": 111,
+        "tipId": 12,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "异位打击",
+        "effectId": 3,
+        "powerIdForPlan201": 19,
+        "affixRef": "A",
+        "context": "自身能施加酸蚀类减益，后续攻击可触发套装。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Nagant",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/nagant",
+            "date": "2026-12-24",
+            "section": "Attachments / Substats"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1027,
+      "name": "琼玖",
+      "weapon": "突击步枪",
+      "weaponTypeId": 4,
+      "official": {
+        "set": "战术演算",
+        "effectId": 13,
+        "powerIdForPlan201": 29,
+        "suitType": 114,
+        "tipId": 13,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "灼热增幅",
+        "effectId": 8,
+        "powerIdForPlan201": 24,
+        "affixRef": "A",
+        "context": "携带燃烧转化跃键，优先强化燃烧支援攻击。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Qiongjiu",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/qiongjiu",
+            "date": "2026-12-23",
+            "section": "Attachments / Substats"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1028,
+      "name": "桑朵莱希",
+      "weapon": "突击步枪",
+      "weaponTypeId": 4,
+      "official": {
+        "set": "灼热增幅",
+        "effectId": 8,
+        "powerIdForPlan201": 24,
+        "suitType": 109,
+        "tipId": 14,
+        "officialAffixIds": null,
+        "assembledAffixRef": "B",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "异位打击",
+        "effectId": 3,
+        "powerIdForPlan201": 19,
+        "affixRef": "B",
+        "context": "治疗兼顾补伤。套装只提高对减益目标的输出，治疗靠词条。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Centaureissi",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/centaureissi",
+            "date": "2026-12-23",
+            "section": "Attachments / Substats"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1029,
+      "name": "塞布丽娜",
+      "weapon": "霰弹枪",
+      "weaponTypeId": 6,
+      "official": {
+        "set": "战术演算",
+        "effectId": 13,
+        "powerIdForPlan201": 29,
+        "suitType": 114,
+        "tipId": 15,
+        "officialAffixIds": null,
+        "assembledAffixRef": "D",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "激流增幅",
+        "effectId": 12,
+        "powerIdForPlan201": 28,
+        "affixRef": "D",
+        "context": "携带强化浊刻输出的跃键，兼顾前排生存。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Sabrina",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/sabrina",
+            "date": "2026-12-24",
+            "section": "Attachments / Substats"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1032,
+      "name": "黛烟",
+      "weapon": "突击步枪",
+      "weaponTypeId": 4,
+      "official": {
+        "set": "实弹增幅",
+        "effectId": 7,
+        "powerIdForPlan201": 23,
+        "suitType": 108,
+        "tipId": 16,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "实弹增幅",
+        "effectId": 7,
+        "powerIdForPlan201": 23,
+        "affixRef": "A",
+        "context": "调音叠层后以物理输出为主。战斗中留意暴击率上限。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Daiyan",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/daiyan",
+            "date": "2026-12-24",
+            "section": "Attachments / Substats"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1033,
+      "name": "莫辛纳甘",
+      "weapon": "狙击枪",
+      "weaponTypeId": 3,
+      "official": {
+        "set": "战术演算",
+        "effectId": 13,
+        "powerIdForPlan201": 29,
+        "suitType": 114,
+        "tipId": 17,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "电场增幅",
+        "effectId": 11,
+        "powerIdForPlan201": 27,
+        "affixRef": "A",
+        "context": "4 椎及以上，针对破稳目标的追加射击侧重电导伤害。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Mosin-Nagant",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/mosin-nagant",
+            "date": "2026-12-24",
+            "section": "Attachments / Substats"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1034,
+      "name": "玛绮朵",
+      "weapon": "狙击枪",
+      "weaponTypeId": 3,
+      "official": {
+        "set": "冰点增幅",
+        "effectId": 9,
+        "powerIdForPlan201": 25,
+        "suitType": 110,
+        "tipId": 18,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "冰点增幅",
+        "effectId": 9,
+        "powerIdForPlan201": 25,
+        "affixRef": "A",
+        "context": "强化回合内单体输出和回合外的冷凝伏击。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Makiatto",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/makiatto",
+            "date": "2026-12-23",
+            "section": "Attachments / Substats"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1035,
+      "name": "绛雨",
+      "weapon": "突击步枪",
+      "weaponTypeId": 4,
+      "official": {
+        "set": "电场增幅",
+        "effectId": 11,
+        "powerIdForPlan201": 27,
+        "suitType": 112,
+        "tipId": 19,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "电场增幅",
+        "effectId": 11,
+        "powerIdForPlan201": 27,
+        "affixRef": "A",
+        "context": "按电导队支援打法选择，覆盖自身电导伤害。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Jiangyu",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/jiangyu",
+            "date": "2026-12-24",
+            "section": "Attachments / Substats"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1036,
+      "name": "科谢尼娅",
+      "weapon": "手枪",
+      "weaponTypeId": 1,
+      "official": {
+        "set": "灼热增幅",
+        "effectId": 8,
+        "powerIdForPlan201": 24,
+        "suitType": 109,
+        "tipId": 20,
+        "officialAffixIds": null,
+        "assembledAffixRef": "B",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "应急修复",
+        "effectId": 5,
+        "powerIdForPlan201": 21,
+        "affixRef": "B",
+        "context": "治疗支援为主，回满队友生命时额外恢复稳态。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Ksenia",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/ksenia",
+            "date": "2026-12-24",
+            "section": "Attachments / Substats"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1037,
+      "name": "乌尔丽德",
+      "weapon": "刀",
+      "weaponTypeId": 7,
+      "official": {
+        "set": "迫近强攻",
+        "effectId": 15,
+        "powerIdForPlan201": 31,
+        "suitType": 116,
+        "tipId": 21,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "迫近强攻",
+        "effectId": 15,
+        "powerIdForPlan201": 31,
+        "affixRef": "A",
+        "context": "贴身多段攻击为主，吃到近战额外加成。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Ullrid",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/ullrid",
+            "date": "2026-12-24",
+            "section": "Attachments / Substats"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1038,
+      "name": "莉塔拉",
+      "weapon": "机枪",
+      "weaponTypeId": 5,
+      "official": {
+        "set": "实弹增幅",
+        "effectId": 7,
+        "powerIdForPlan201": 23,
+        "suitType": 108,
+        "tipId": 22,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "实弹增幅",
+        "effectId": 7,
+        "powerIdForPlan201": 23,
+        "affixRef": "A",
+        "context": "按物理范围输出配装，未带改变主要伤害类型的固键。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Littara",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/littara",
+            "date": "2026-12-24",
+            "section": "Attachments / Substats"
+          },
+          {
+            "publisher": "TapTap",
+            "label": "小云《莉塔拉》",
+            "date": "2024-10-09",
+            "url": "https://www.taptap.cn/moment/593259124720927561",
+            "section": "配件选择或养成建议"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1039,
+      "name": "索米",
+      "weapon": "冲锋枪",
+      "weaponTypeId": 2,
+      "official": {
+        "set": "护盾守愈",
+        "effectId": 14,
+        "powerIdForPlan201": 30,
+        "suitType": 115,
+        "tipId": 23,
+        "officialAffixIds": null,
+        "assembledAffixRef": "B",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "制胜追进",
+        "effectId": 1,
+        "powerIdForPlan201": 17,
+        "affixRef": "B",
+        "context": "护盾支援路线，反复施放制胜技能提高后续护盾效果。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Suomi",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/suomi",
+            "date": "2026-12-23",
+            "section": "Attachments / Substats"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1040,
+      "name": "波波沙",
+      "weapon": "冲锋枪",
+      "weaponTypeId": 2,
+      "official": {
+        "set": "巅峰召唤",
+        "effectId": 16,
+        "powerIdForPlan201": 32,
+        "suitType": 117,
+        "tipId": 24,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "实弹增幅",
+        "effectId": 7,
+        "powerIdForPlan201": 23,
+        "affixRef": "A",
+        "context": "以本体物理输出为主，套装不依赖机器人在场。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Papasha",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/papasha",
+            "date": "2026-12-24",
+            "section": "Attachments / Substats"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1041,
+      "name": "洛塔",
+      "weapon": "霰弹枪",
+      "weaponTypeId": 6,
+      "official": {
+        "set": "冰点增幅",
+        "effectId": 9,
+        "powerIdForPlan201": 25,
+        "suitType": 110,
+        "tipId": 25,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "冰点增幅",
+        "effectId": 9,
+        "powerIdForPlan201": 25,
+        "affixRef": "A",
+        "context": "针对成群敌人减速，强化冷凝范围攻击和追击。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Lotta",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/lotta",
+            "date": "2026-12-24",
+            "section": "Attachments / Substats"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1042,
+      "name": "安朵丝",
+      "weapon": "突击步枪",
+      "weaponTypeId": 4,
+      "official": {
+        "set": "护盾守愈",
+        "effectId": 14,
+        "powerIdForPlan201": 30,
+        "suitType": 115,
+        "tipId": 26,
+        "officialAffixIds": null,
+        "assembledAffixRef": "E",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "减伤支援",
+        "effectId": 6,
+        "powerIdForPlan201": 22,
+        "affixRef": "E",
+        "context": "以分摊伤害、保护队友为主。优先保证自身存活。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Andoris",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/andoris",
+            "date": "2026-12-23",
+            "section": "Attachments / Substats"
+          },
+          {
+            "publisher": "TapTap",
+            "label": "小云《安朵丝》",
+            "date": "2024-12-12",
+            "url": "https://www.taptap.cn/moment/616249456345484100",
+            "section": "配件选择或养成建议"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1043,
+      "name": "绯",
+      "weapon": "手枪",
+      "weaponTypeId": 1,
+      "official": {
+        "set": "实弹增幅",
+        "effectId": 7,
+        "powerIdForPlan201": 23,
+        "suitType": 108,
+        "tipId": 27,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "实弹增幅",
+        "effectId": 7,
+        "powerIdForPlan201": 23,
+        "affixRef": "A",
+        "context": "撕裂配合物理队，强化自身物理攻击。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Faye",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/faye",
+            "date": "2026-12-24",
+            "section": "Attachments / Substats"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1044,
+      "name": "维克托",
+      "weapon": "冲锋枪",
+      "weaponTypeId": 2,
+      "official": {
+        "set": "灼热增幅",
+        "effectId": 8,
+        "powerIdForPlan201": 24,
+        "suitType": 109,
+        "tipId": 28,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "灼热增幅",
+        "effectId": 8,
+        "powerIdForPlan201": 24,
+        "affixRef": "A",
+        "context": "火队铺设燃烧地格，强化自身燃烧攻击。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Vector",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/vector",
+            "date": "2026-12-23",
+            "section": "Attachments / Substats"
+          },
+          {
+            "publisher": "TapTap",
+            "label": "小云《维克托》",
+            "date": "2024-11-07",
+            "url": "https://www.taptap.cn/moment/603714086525470365",
+            "section": "配件选择或养成建议"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1045,
+      "name": "比悠卡",
+      "weapon": "突击步枪",
+      "weaponTypeId": 4,
+      "official": {
+        "set": "电场增幅",
+        "effectId": 11,
+        "powerIdForPlan201": 27,
+        "suitType": 112,
+        "tipId": 29,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "电场增幅",
+        "effectId": 11,
+        "powerIdForPlan201": 27,
+        "affixRef": "A",
+        "context": "移动后突击并施加负电荷，强化电导伤害。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Belka",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/belka",
+            "date": "2026-12-24",
+            "section": "Attachments / Substats"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1047,
+      "name": "春田",
+      "weapon": "狙击枪",
+      "weaponTypeId": 3,
+      "official": {
+        "set": "激流增幅",
+        "effectId": 12,
+        "powerIdForPlan201": 28,
+        "suitType": 113,
+        "tipId": 31,
+        "officialAffixIds": null,
+        "assembledAffixRef": "F",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "激流增幅",
+        "effectId": 12,
+        "powerIdForPlan201": 28,
+        "affixRef": "F",
+        "context": "高椎浊刻队，兼顾召唤物输出与治疗，优先提升生命。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Springfield",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/springfield",
+            "date": "2026-12-23",
+            "section": "Attachments / Substats"
+          },
+          {
+            "publisher": "TapTap",
+            "label": "小云《春田》",
+            "date": "2024-12-12",
+            "url": "https://www.taptap.cn/moment/616247826262786211",
+            "section": "配件选择或养成建议"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1048,
+      "name": "秋桦",
+      "weapon": "霰弹枪",
+      "weaponTypeId": 6,
+      "official": {
+        "set": "灼热增幅",
+        "effectId": 8,
+        "powerIdForPlan201": 24,
+        "suitType": 109,
+        "tipId": 32,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "灼热增幅",
+        "effectId": 8,
+        "powerIdForPlan201": 24,
+        "affixRef": "A",
+        "context": "围绕标记和燃烧攻击打单体输出。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Qiuhua",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/qiuhua",
+            "date": "2026-12-23",
+            "section": "Attachments / Substats"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1049,
+      "name": "哈卜茜",
+      "weapon": "冲锋枪",
+      "weaponTypeId": 2,
+      "official": {
+        "set": "强蚀增幅",
+        "effectId": 10,
+        "powerIdForPlan201": 26,
+        "suitType": 111,
+        "tipId": 52,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "强蚀增幅",
+        "effectId": 10,
+        "powerIdForPlan201": 26,
+        "affixRef": "A",
+        "context": "围绕减益叠层配合酸蚀队输出。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Harpsy",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/harpsy",
+            "date": "2026-12-24",
+            "section": "Attachments / Substats"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1050,
+      "name": "朝晖",
+      "weapon": "冲锋枪",
+      "weaponTypeId": 2,
+      "official": {
+        "set": "激流增幅",
+        "effectId": 12,
+        "powerIdForPlan201": 28,
+        "suitType": 113,
+        "tipId": 34,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "激流增幅",
+        "effectId": 12,
+        "powerIdForPlan201": 28,
+        "affixRef": "A",
+        "context": "按 6 椎推图选取，强化浊刻输出。低椎时套装差距小。",
+        "selection": "按条件或攻略图整理",
+        "sources": [
+          {
+            "publisher": "TapTap",
+            "label": "小云《朝晖》",
+            "date": "2024-10-09",
+            "url": "https://www.taptap.cn/moment/593273237010385715",
+            "section": "配件选择或养成建议"
+          },
+          {
+            "publisher": "GachaCalculator",
+            "label": "Zhaohui",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/zhaohui",
+            "date": "2026-12-24",
+            "section": "Attachments / Substats"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1051,
+      "name": "米什缇",
+      "weapon": "突击步枪",
+      "weaponTypeId": 4,
+      "official": {
+        "set": "强蚀增幅",
+        "effectId": 10,
+        "powerIdForPlan201": 26,
+        "suitType": 111,
+        "tipId": 35,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "强蚀增幅",
+        "effectId": 10,
+        "powerIdForPlan201": 26,
+        "affixRef": "A",
+        "context": "配合范围协击队，优先强化转化后的酸蚀伤害。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Mechty",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/mechty",
+            "date": "2026-12-23",
+            "section": "Attachments / Substats"
+          },
+          {
+            "publisher": "TapTap",
+            "label": "小云《米什缇》",
+            "date": "2024-09-28",
+            "url": "https://www.taptap.cn/moment/589240749782992664",
+            "section": "配件选择或养成建议"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1052,
+      "name": "可露凯",
+      "weapon": "突击步枪",
+      "weaponTypeId": 4,
+      "official": {
+        "set": "强蚀增幅",
+        "effectId": 10,
+        "powerIdForPlan201": 26,
+        "suitType": 111,
+        "tipId": 36,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "强蚀增幅",
+        "effectId": 10,
+        "powerIdForPlan201": 26,
+        "affixRef": "A",
+        "context": "酸蚀清场路线，强化范围伤害和连续施放的制胜技能。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Klukai",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/klukai",
+            "date": "2026-12-23",
+            "section": "Attachments / Substats"
+          },
+          {
+            "publisher": "TapTap",
+            "label": "小云《可露凯》",
+            "date": "2024-09-28",
+            "url": "https://www.taptap.cn/moment/589242989860095319",
+            "section": "配件选择或养成建议"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1053,
+      "name": "佩莉",
+      "weapon": "冲锋枪",
+      "weaponTypeId": 2,
+      "official": {
+        "set": "护盾守愈",
+        "effectId": 14,
+        "powerIdForPlan201": 30,
+        "suitType": 115,
+        "tipId": 37,
+        "officialAffixIds": null,
+        "assembledAffixRef": "G",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "灼热增幅",
+        "effectId": 8,
+        "powerIdForPlan201": 24,
+        "affixRef": "G",
+        "context": "消耗生命换取收益。首件保留暴伤，另三件优先双生命。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "TapTap",
+            "label": "小云《佩莉》",
+            "date": "2025-01-01",
+            "url": "https://www.taptap.cn/moment/623647290464141545",
+            "section": "配件选择或养成建议"
+          },
+          {
+            "publisher": "GachaCalculator",
+            "label": "Peri",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/peri",
+            "date": "2026-12-24",
+            "section": "Attachments / Substats"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1054,
+      "name": "幼熙",
+      "weapon": "突击步枪",
+      "weaponTypeId": 4,
+      "official": {
+        "set": "实弹增幅",
+        "effectId": 7,
+        "powerIdForPlan201": 23,
+        "suitType": 108,
+        "tipId": 38,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "实弹增幅",
+        "effectId": 7,
+        "powerIdForPlan201": 23,
+        "affixRef": "A",
+        "context": "以物理队输出为主，兼顾自身攻击和暴击。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Yoohee",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/yoohee",
+            "date": "2026-12-23",
+            "section": "Attachments / Substats"
+          },
+          {
+            "publisher": "TapTap",
+            "label": "小云《幼熙》",
+            "date": "2025-02-14",
+            "url": "https://www.taptap.cn/moment/638866088846692090",
+            "section": "配件选择或养成建议"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1055,
+      "name": "妮基塔",
+      "weapon": "狙击枪",
+      "weaponTypeId": 3,
+      "official": {
+        "set": "巅峰召唤",
+        "effectId": 16,
+        "powerIdForPlan201": 32,
+        "suitType": 117,
+        "tipId": 39,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "巅峰召唤",
+        "effectId": 16,
+        "powerIdForPlan201": 32,
+        "affixRef": "A",
+        "context": "维持实体召唤物在场，强化本体与召唤物的伤害。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Nikketa",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/nikketa",
+            "date": "2026-12-23",
+            "section": "Attachments / Substats"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1056,
+      "name": "莱娅",
+      "weapon": "冲锋枪",
+      "weaponTypeId": 2,
+      "official": {
+        "set": "电场增幅",
+        "effectId": 11,
+        "powerIdForPlan201": 27,
+        "suitType": 112,
+        "tipId": 40,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "迫近强攻",
+        "effectId": 15,
+        "powerIdForPlan201": 31,
+        "affixRef": "A",
+        "context": "对破稳目标打爆发，主要打击和追加攻击按近战结算。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Leva",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/leva",
+            "date": "2026-12-23",
+            "section": "Attachments / Substats"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1057,
+      "name": "洛贝拉",
+      "weapon": "冲锋枪",
+      "weaponTypeId": 2,
+      "official": {
+        "set": "冰点增幅",
+        "effectId": 9,
+        "powerIdForPlan201": 25,
+        "suitType": 110,
+        "tipId": 41,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "冰点增幅",
+        "effectId": 9,
+        "powerIdForPlan201": 25,
+        "affixRef": "A",
+        "context": "配合队友标记敌人，强化回合外的冷凝攻击。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Robella",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/robella",
+            "date": "2026-12-24",
+            "section": "Attachments / Substats"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1058,
+      "name": "莱妮",
+      "weapon": "冲锋枪",
+      "weaponTypeId": 2,
+      "official": {
+        "set": "实弹增幅",
+        "effectId": 7,
+        "powerIdForPlan201": 23,
+        "suitType": 108,
+        "tipId": 42,
+        "officialAffixIds": null,
+        "assembledAffixRef": "H",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "实弹增幅",
+        "effectId": 7,
+        "powerIdForPlan201": 23,
+        "affixRef": "H",
+        "context": "3 椎及以上且队内暴击率充足，改堆生命加成。",
+        "selection": "按条件或攻略图整理",
+        "sources": [
+          {
+            "publisher": "TapTap",
+            "label": "小云《莱妮》",
+            "date": "2025-05-09",
+            "url": "https://www.taptap.cn/moment/669266940488844561",
+            "section": "配件选择或养成建议"
+          },
+          {
+            "publisher": "GachaCalculator",
+            "label": "Lainie",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/lainie",
+            "date": "2026-12-24",
+            "section": "Attachments / Substats"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1059,
+      "name": "琳德",
+      "weapon": "霰弹枪",
+      "weaponTypeId": 6,
+      "official": {
+        "set": "强蚀增幅",
+        "effectId": 10,
+        "powerIdForPlan201": 26,
+        "suitType": 111,
+        "tipId": 44,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "强蚀增幅",
+        "effectId": 10,
+        "powerIdForPlan201": 26,
+        "affixRef": "A",
+        "context": "引爆敌方酸蚀减益。暴击增益较多时需复查面板。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Lind",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/lind",
+            "date": "2026-12-23",
+            "section": "Attachments / Substats"
+          },
+          {
+            "publisher": "TapTap",
+            "label": "小云《琳德》",
+            "date": "2025-06-22",
+            "url": "https://www.taptap.cn/moment/685988615397836374",
+            "section": "配件选择或养成建议"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1060,
+      "name": "翡图萨",
+      "weapon": "刀",
+      "weaponTypeId": 7,
+      "official": {
+        "set": "迫近强攻",
+        "effectId": 15,
+        "powerIdForPlan201": 31,
+        "suitType": 116,
+        "tipId": 50,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "迫近强攻",
+        "effectId": 15,
+        "powerIdForPlan201": 31,
+        "affixRef": "A",
+        "context": "刀类范围爆发，主要伤害可触发近战额外加成。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Phaetusa",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/phaetusa",
+            "date": "2026-12-23",
+            "section": "Attachments / Substats"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1061,
+      "name": "巴希达",
+      "weapon": "机枪",
+      "weaponTypeId": 5,
+      "official": {
+        "set": "巅峰召唤",
+        "effectId": 16,
+        "powerIdForPlan201": 32,
+        "suitType": 117,
+        "tipId": 46,
+        "officialAffixIds": null,
+        "assembledAffixRef": "I",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "巅峰召唤",
+        "effectId": 16,
+        "powerIdForPlan201": 32,
+        "affixRef": "I",
+        "context": "防御构造物持续在场时使用，优先双防并补攻击。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Balthilde",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/balthilde",
+            "date": "2026-12-24",
+            "section": "Attachments / Substats"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1062,
+      "name": "刘易斯",
+      "weapon": "机枪",
+      "weaponTypeId": 5,
+      "official": {
+        "set": "灼热增幅",
+        "effectId": 8,
+        "powerIdForPlan201": 24,
+        "suitType": 109,
+        "tipId": 48,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "灼热增幅",
+        "effectId": 8,
+        "powerIdForPlan201": 24,
+        "affixRef": "A",
+        "context": "配合燃烧队和锡兵，优先提高本体燃烧伤害。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Lewis",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/lewis",
+            "date": "2026-12-23",
+            "section": "Attachments / Substats"
+          },
+          {
+            "publisher": "TapTap",
+            "label": "小云《刘易斯》",
+            "date": "2025-09-26",
+            "url": "https://www.taptap.cn/moment/720769183951880331",
+            "section": "配件选择或养成建议"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1063,
+      "name": "维尔德",
+      "weapon": "手枪",
+      "weaponTypeId": 1,
+      "official": {
+        "set": "制胜追进",
+        "effectId": 1,
+        "powerIdForPlan201": 17,
+        "suitType": 102,
+        "tipId": 62,
+        "officialAffixIds": null,
+        "assembledAffixRef": "F",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "减伤支援",
+        "effectId": 6,
+        "powerIdForPlan201": 22,
+        "affixRef": "F",
+        "context": "嘲讽承伤路线，优先生命与团队保护。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Welrod",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/welrod",
+            "date": "2026-12-24",
+            "section": "Attachments / Substats"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1064,
+      "name": "芙洛伦",
+      "weapon": "手枪",
+      "weaponTypeId": 1,
+      "official": {
+        "set": "巅峰召唤",
+        "effectId": 16,
+        "powerIdForPlan201": 32,
+        "suitType": 117,
+        "tipId": 43,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "巅峰召唤",
+        "effectId": 16,
+        "powerIdForPlan201": 32,
+        "affixRef": "A",
+        "context": "围绕实体召唤物持续在场的打法，兼顾自身输出。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Florence",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/florence",
+            "date": "2026-12-24",
+            "section": "Attachments / Substats"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1065,
+      "name": "埃芙",
+      "weapon": "突击步枪",
+      "weaponTypeId": 4,
+      "official": {
+        "set": "冰点增幅",
+        "effectId": 9,
+        "powerIdForPlan201": 25,
+        "suitType": 110,
+        "tipId": 45,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "冰点增幅",
+        "effectId": 9,
+        "powerIdForPlan201": 25,
+        "affixRef": "A",
+        "context": "护盾配合冷凝队输出，按暴击未溢出选取。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Alva",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/alva",
+            "date": "2026-12-23",
+            "section": "Attachments / Substats"
+          },
+          {
+            "publisher": "TapTap",
+            "label": "小云《埃芙》",
+            "date": "2025-07-14",
+            "url": "https://www.taptap.cn/moment/691825867613015003",
+            "section": "配件选择或养成建议"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1066,
+      "name": "威玛西娜",
+      "weapon": "突击步枪",
+      "weaponTypeId": 4,
+      "official": {
+        "set": "迫近强攻",
+        "effectId": 15,
+        "powerIdForPlan201": 31,
+        "suitType": 116,
+        "tipId": 47,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "迫近强攻",
+        "effectId": 15,
+        "powerIdForPlan201": 31,
+        "affixRef": "A",
+        "context": "对单路线，适合首领战和近战攻击占比较高的场合。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Voymastina",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/voymastina",
+            "date": "2026-12-23",
+            "section": "Attachments / Substats"
+          },
+          {
+            "publisher": "TapTap",
+            "label": "小云《威玛西娜》",
+            "date": "2025-07-30",
+            "url": "https://www.taptap.cn/moment/699573694908861269",
+            "section": "配件选择或养成建议"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1067,
+      "name": "海伦",
+      "weapon": "霰弹枪",
+      "weaponTypeId": 6,
+      "official": {
+        "set": "冰点增幅",
+        "effectId": 9,
+        "powerIdForPlan201": 25,
+        "suitType": 110,
+        "tipId": 49,
+        "officialAffixIds": null,
+        "assembledAffixRef": "J",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "冰点增幅",
+        "effectId": 9,
+        "powerIdForPlan201": 25,
+        "affixRef": "J",
+        "context": "6 椎且专武满精，优先双防和攻击加成，首件补暴伤。",
+        "selection": "按条件或攻略图整理",
+        "sources": [
+          {
+            "publisher": "TapTap",
+            "label": "Re Tempest《海伦》",
+            "date": "2025-10-01",
+            "url": "https://www.taptap.cn/moment/722521957580407794",
+            "section": "配件选择或养成建议"
+          },
+          {
+            "publisher": "GachaCalculator",
+            "label": "Helen",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/helen",
+            "date": "2026-12-24",
+            "section": "Attachments / Substats"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1068,
+      "name": "樱花",
+      "weapon": "冲锋枪",
+      "weaponTypeId": 2,
+      "official": {
+        "set": "灼热增幅",
+        "effectId": 8,
+        "powerIdForPlan201": 24,
+        "suitType": 109,
+        "tipId": 51,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "灼热增幅",
+        "effectId": 8,
+        "powerIdForPlan201": 24,
+        "affixRef": "A",
+        "context": "燃烧队集火标记目标，强化连锁范围伤害。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Sakura",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/sakura",
+            "date": "2026-12-23",
+            "section": "Attachments / Substats"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1069,
+      "name": "罗蕾莱",
+      "weapon": "狙击枪",
+      "weaponTypeId": 3,
+      "official": {
+        "set": "灼热增幅",
+        "effectId": 8,
+        "powerIdForPlan201": 24,
+        "suitType": 109,
+        "tipId": 53,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "灼热增幅",
+        "effectId": 8,
+        "powerIdForPlan201": 24,
+        "affixRef": "A",
+        "context": "燃烧队辅助兼顾个人输出，强化自身燃烧攻击。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Loreley",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/loreley",
+            "date": "2026-12-23",
+            "section": "Attachments / Substats"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1070,
+      "name": "夏安",
+      "weapon": "狙击枪",
+      "weaponTypeId": 3,
+      "official": {
+        "set": "实弹增幅",
+        "effectId": 7,
+        "powerIdForPlan201": 23,
+        "suitType": 108,
+        "tipId": 54,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "实弹增幅",
+        "effectId": 7,
+        "powerIdForPlan201": 23,
+        "affixRef": "A",
+        "context": "远程单体物理输出，按追求个人伤害上限选取。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Cheyanne",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/cheyanne",
+            "date": "2026-12-24",
+            "section": "Attachments / Substats"
+          },
+          {
+            "publisher": "TapTap",
+            "label": "Re Tempest《夏安》",
+            "date": "2025-12-23",
+            "url": "https://www.taptap.cn/moment/752636183149809615",
+            "section": "配件选择或养成建议"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1071,
+      "name": "贝丝蒂",
+      "weapon": "手枪",
+      "weaponTypeId": 1,
+      "official": {
+        "set": "强蚀增幅",
+        "effectId": 10,
+        "powerIdForPlan201": 26,
+        "suitType": 111,
+        "tipId": 55,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "强蚀增幅",
+        "effectId": 10,
+        "powerIdForPlan201": 26,
+        "affixRef": "A",
+        "context": "酸蚀队铺设毒雾，强化自身酸蚀输出。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Basti",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/basti",
+            "date": "2026-12-23",
+            "section": "Attachments / Substats"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1072,
+      "name": "刘莳",
+      "weapon": "狙击枪",
+      "weaponTypeId": 3,
+      "official": {
+        "set": "巅峰召唤",
+        "effectId": 16,
+        "powerIdForPlan201": 32,
+        "suitType": 117,
+        "tipId": 56,
+        "officialAffixIds": null,
+        "assembledAffixRef": "K",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "巅峰召唤",
+        "effectId": 16,
+        "powerIdForPlan201": 32,
+        "affixRef": "K",
+        "context": "面板攻击已达 600，召唤物持续在场。改堆双生命和暴击。",
+        "selection": "按条件或攻略图整理",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Liushih",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/liushih",
+            "date": "2026-12-24",
+            "section": "Attachments / Substats"
+          },
+          {
+            "publisher": "TapTap",
+            "label": "Re Tempest《刘莳》",
+            "date": "2026-02-04",
+            "url": "https://www.taptap.cn/moment/768099898401751150",
+            "section": "配件选择或养成建议"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1073,
+      "name": "六分仪",
+      "weapon": "刀",
+      "weaponTypeId": 7,
+      "official": {
+        "set": "迫近强攻",
+        "effectId": 15,
+        "powerIdForPlan201": 31,
+        "suitType": 116,
+        "tipId": 57,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "迫近强攻",
+        "effectId": 15,
+        "powerIdForPlan201": 31,
+        "affixRef": "A",
+        "context": "刀类近战支援，强化贴身输出及追击。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Sextans",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/sextans",
+            "date": "2026-12-23",
+            "section": "Attachments / Substats"
+          },
+          {
+            "publisher": "TapTap",
+            "label": "Re Tempest《六分仪》",
+            "date": "2026-02-25",
+            "url": "https://www.taptap.cn/moment/775825697514981549",
+            "section": "配件选择或养成建议"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1074,
+      "name": "OTs-14",
+      "weapon": "突击步枪",
+      "weaponTypeId": 4,
+      "official": {
+        "set": "灼热增幅",
+        "effectId": 8,
+        "powerIdForPlan201": 24,
+        "suitType": 109,
+        "tipId": 58,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "灼热增幅",
+        "effectId": 8,
+        "powerIdForPlan201": 24,
+        "affixRef": "A",
+        "context": "源谐可适配多种属性增幅。固定选灼热，方便统一配装。",
+        "selection": "按条件或攻略图整理",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "OTs-14",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/ots-14",
+            "date": "2026-12-23",
+            "section": "Attachments / Substats"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1075,
+      "name": "纳美西丝·衍光",
+      "weapon": "狙击枪",
+      "weaponTypeId": 3,
+      "official": {
+        "set": "强蚀增幅",
+        "effectId": 10,
+        "powerIdForPlan201": 26,
+        "suitType": 111,
+        "tipId": 59,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "强蚀增幅",
+        "effectId": 10,
+        "powerIdForPlan201": 26,
+        "affixRef": "A",
+        "context": "衍光形态的酸蚀协击，和普通纳美西丝分开配置。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Nemesis: Gnosis",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/nemesis-gnosis",
+            "date": "2026-12-23",
+            "section": "Attachments / Substats"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1076,
+      "name": "索普",
+      "weapon": "突击步枪",
+      "weaponTypeId": 4,
+      "official": {
+        "set": "异位打击",
+        "effectId": 3,
+        "powerIdForPlan201": 19,
+        "suitType": 104,
+        "tipId": 60,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "迫近强攻",
+        "effectId": 15,
+        "powerIdForPlan201": 31,
+        "affixRef": "A",
+        "context": "燃烧与冷凝交替，取不依赖单一属性的通用增伤。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "TapTap",
+            "label": "Re Tempest《索普》",
+            "date": "2026-04-07",
+            "url": "https://www.taptap.cn/moment/790631503959688340",
+            "section": "配件选择或养成建议"
+          },
+          {
+            "publisher": "GachaCalculator",
+            "label": "Soppo",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/soppo",
+            "date": "2026-12-23",
+            "section": "Attachments / Substats"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1077,
+      "name": "米蒂尔",
+      "weapon": "冲锋枪",
+      "weaponTypeId": 2,
+      "official": {
+        "set": "巅峰召唤",
+        "effectId": 16,
+        "powerIdForPlan201": 32,
+        "suitType": 117,
+        "tipId": 61,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "巅峰召唤",
+        "effectId": 16,
+        "powerIdForPlan201": 32,
+        "affixRef": "A",
+        "context": "全息召唤物在场时，提高本体和召唤物的输出。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Mityl",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/mityl",
+            "date": "2026-12-23",
+            "section": "Attachments / Substats"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1078,
+      "name": "芙铃",
+      "weapon": "突击步枪",
+      "weaponTypeId": 4,
+      "official": {
+        "set": "强蚀增幅",
+        "effectId": 10,
+        "powerIdForPlan201": 26,
+        "suitType": 111,
+        "tipId": 63,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "强蚀增幅",
+        "effectId": 10,
+        "powerIdForPlan201": 26,
+        "affixRef": "A",
+        "context": "以酸蚀地格和连续突击为主，强化主要伤害类型。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Faelynn",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/faelynn",
+            "date": "2026-12-23",
+            "section": "Attachments / Substats"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1079,
+      "name": "克莱妲",
+      "weapon": "突击步枪",
+      "weaponTypeId": 4,
+      "official": {
+        "set": "巅峰召唤",
+        "effectId": 16,
+        "powerIdForPlan201": 32,
+        "suitType": 117,
+        "tipId": 64,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "巅峰召唤",
+        "effectId": 16,
+        "powerIdForPlan201": 32,
+        "affixRef": "A",
+        "context": "以召唤载具为主要伤害来源，保持载具在场。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "GachaCalculator",
+            "label": "Koleda",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/koleda",
+            "date": "2026-12-23",
+            "section": "Attachments / Substats"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1080,
+      "name": "阿斯缇亚",
+      "weapon": "突击步枪",
+      "weaponTypeId": 4,
+      "official": {
+        "set": "实弹增幅",
+        "effectId": 7,
+        "powerIdForPlan201": 23,
+        "suitType": 108,
+        "tipId": 65,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "迫近强攻",
+        "effectId": 15,
+        "powerIdForPlan201": 31,
+        "affixRef": "A",
+        "context": "罪之刃按近战结算，搭配固键让制胜技能也享受近战增伤。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "TapTap",
+            "label": "Re Tempest《阿斯缇亚》",
+            "date": "2026-07-24",
+            "url": "https://www.taptap.cn/moment/829781792096519260",
+            "section": "配件选择或养成建议"
+          },
+          {
+            "publisher": "GachaCalculator",
+            "label": "Asteria",
+            "url": "https://gachacalculator.com/games/girls-frontline-2/characters/asteria",
+            "date": "2026-12-23",
+            "section": "Attachments / Substats"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1081,
+      "name": "伊格蕾塔",
+      "weapon": "手枪",
+      "weaponTypeId": 1,
+      "official": {
+        "set": "冰点增幅",
+        "effectId": 9,
+        "powerIdForPlan201": 25,
+        "suitType": 110,
+        "tipId": 66,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "冰点增幅",
+        "effectId": 9,
+        "powerIdForPlan201": 25,
+        "affixRef": "A",
+        "context": "选冷凝输出路线。手枪首件补暴伤，另三件双攻暴击。",
+        "selection": "按条件或攻略图整理",
+        "sources": [
+          {
+            "publisher": "TapTap",
+            "label": "Re Tempest《伊格蕾塔》",
+            "date": "2026-08-13",
+            "url": "https://www.taptap.cn/moment/837024332973606218",
+            "section": "角色攻略配件图与正文"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1082,
+      "name": "希丽雅",
+      "weapon": "突击步枪",
+      "weaponTypeId": 4,
+      "official": {
+        "set": "灼热增幅",
+        "effectId": 8,
+        "powerIdForPlan201": 24,
+        "suitType": 109,
+        "tipId": 67,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "灼热增幅",
+        "effectId": 8,
+        "powerIdForPlan201": 24,
+        "affixRef": "A",
+        "context": "6 椎燃烧协击路线，可利用溢出的暴击率提高普攻倍率。",
+        "selection": "按条件或攻略图整理",
+        "sources": [
+          {
+            "publisher": "TapTap",
+            "label": "Re Tempest《希丽雅》",
+            "date": "2026-09-03",
+            "url": "https://www.taptap.cn/moment/844652296322154523",
+            "section": "角色攻略配件图与正文"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1083,
+      "name": "代理人",
+      "weapon": "机枪",
+      "weaponTypeId": 5,
+      "official": {
+        "set": "激流增幅",
+        "effectId": 12,
+        "powerIdForPlan201": 28,
+        "suitType": 113,
+        "tipId": 68,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "激流增幅",
+        "effectId": 12,
+        "powerIdForPlan201": 28,
+        "affixRef": "A",
+        "context": "按浊刻输出选取。分身不属于实体召唤物，注意暴击溢出。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "TapTap",
+            "label": "Re Tempest《代理人》",
+            "date": "2026-09-25",
+            "url": "https://www.taptap.cn/moment/852528989242133236",
+            "section": "角色攻略配件图与正文"
+          },
+          {
+            "publisher": "NamuWiki",
+            "label": "代理人 무기 파츠",
+            "url": "https://www.namu.moe/w/%EC%97%90%EC%9D%B4%EC%A0%84%ED%8A%B8%28%EC%86%8C%EB%85%80%EC%A0%84%EC%84%A02%3A%20%EB%A7%9D%EB%AA%85%29",
+            "section": "武器配件推荐与优先属性",
+            "date": null
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1084,
+      "name": "寇尔芙·镜刻",
+      "weapon": "手枪",
+      "weaponTypeId": 1,
+      "official": {
+        "set": "迫近强攻",
+        "effectId": 15,
+        "powerIdForPlan201": 31,
+        "suitType": 116,
+        "tipId": 69,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "迫近强攻",
+        "effectId": 15,
+        "powerIdForPlan201": 31,
+        "affixRef": "A",
+        "context": "按二技能的近战浊刻伤害配装，侧重直接输出。",
+        "selection": "按攻略的套装与词条顺序分配",
+        "sources": [
+          {
+            "publisher": "NamuWiki",
+            "label": "寇尔芙·镜刻 무기 파츠",
+            "url": "https://www.namu.moe/w/%EC%BD%9C%ED%8E%9C%C2%B7%EB%8F%84%ED%94%8C%EA%B0%B1%EC%96%B4",
+            "section": "武器配件推荐与优先属性",
+            "date": null
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1085,
+      "name": "针",
+      "weapon": "刀",
+      "weaponTypeId": 7,
+      "official": {
+        "set": "迫近强攻",
+        "effectId": 15,
+        "powerIdForPlan201": 31,
+        "suitType": 116,
+        "tipId": 70,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "迫近强攻",
+        "effectId": 15,
+        "powerIdForPlan201": 31,
+        "affixRef": "A",
+        "context": "刀类近战爆发。1 椎后暴击率转暴伤有上限。",
+        "selection": "按条件或攻略图整理",
+        "sources": [
+          {
+            "publisher": "TapTap",
+            "label": "Re Tempest《针》",
+            "date": "2026-10-14",
+            "url": "https://www.taptap.cn/moment/859494303821465263",
+            "section": "角色攻略配件图与正文"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1088,
+      "name": "破坏者",
+      "weapon": "霰弹枪",
+      "weaponTypeId": 6,
+      "official": {
+        "set": "冰点增幅",
+        "effectId": 9,
+        "powerIdForPlan201": 25,
+        "suitType": 110,
+        "tipId": 71,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "冰点增幅",
+        "effectId": 9,
+        "powerIdForPlan201": 25,
+        "affixRef": "A",
+        "context": "冷凝输出路线，采用攻略中给出的属性增幅选择。",
+        "selection": "按条件或攻略图整理",
+        "sources": [
+          {
+            "publisher": "TapTap",
+            "label": "Re Tempest《破坏者》",
+            "date": "2026-11-03",
+            "url": "https://www.taptap.cn/moment/866789334274018837",
+            "section": "角色攻略配件图与正文"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1089,
+      "name": "卡萝",
+      "weapon": "突击步枪",
+      "weaponTypeId": 4,
+      "official": {
+        "set": "电场增幅",
+        "effectId": 11,
+        "powerIdForPlan201": 27,
+        "suitType": 112,
+        "tipId": 72,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "电场增幅",
+        "effectId": 11,
+        "powerIdForPlan201": 27,
+        "affixRef": "A",
+        "context": "按电导主力输出选取，侧重强化电导伤害。",
+        "selection": "按条件或攻略图整理",
+        "sources": [
+          {
+            "publisher": "TapTap",
+            "label": "Re Tempest《卡萝》",
+            "date": "2026-11-24",
+            "url": "https://www.taptap.cn/moment/874370240111183639",
+            "section": "角色攻略配件图与正文"
+          }
+        ]
+      }
+    },
+    {
+      "gunId": 1090,
+      "name": "莉丝贝特",
+      "weapon": "狙击枪",
+      "weaponTypeId": 3,
+      "official": {
+        "set": "实弹增幅",
+        "effectId": 7,
+        "powerIdForPlan201": 23,
+        "suitType": 108,
+        "tipId": 73,
+        "officialAffixIds": null,
+        "assembledAffixRef": "A",
+        "affixSource": "取自社区方案，非官方指定"
+      },
+      "community": {
+        "set": "实弹增幅",
+        "effectId": 7,
+        "powerIdForPlan201": 23,
+        "affixRef": "A",
+        "context": "以个人物理输出上限为目标，兼顾给队友提供的攻击收益。",
+        "selection": "按条件或攻略图整理",
+        "sources": [
+          {
+            "publisher": "TapTap",
+            "label": "Re Tempest《莉丝贝特》",
+            "date": "2026-12-16",
+            "url": "https://www.taptap.cn/moment/882342162543414610",
+            "section": "角色攻略配件图与正文"
+          }
+        ]
+      }
+    }
+  ],
+  "affixProfiles": {
+    "A": {
+      "first": [
+        29,
+        1,
+        9,
+        10
+      ],
+      "eachSetPart": [
+        29,
+        1,
+        9
+      ]
+    },
+    "B": {
+      "first": [
+        29,
+        1,
+        30,
+        33
+      ],
+      "eachSetPart": [
+        29,
+        1,
+        30
+      ]
+    },
+    "C": {
+      "first": [
+        29,
+        30,
+        33,
+        1
+      ],
+      "eachSetPart": [
+        29,
+        30,
+        33
+      ]
+    },
+    "D": {
+      "first": [
+        29,
+        33,
+        30,
+        1
+      ],
+      "eachSetPart": [
+        29,
+        33,
+        30
+      ]
+    },
+    "E": {
+      "first": [
+        30,
+        33,
+        2,
+        4
+      ],
+      "eachSetPart": [
+        30,
+        33,
+        2
+      ]
+    },
+    "F": {
+      "first": [
+        30,
+        2,
+        29,
+        1
+      ],
+      "eachSetPart": [
+        30,
+        2,
+        29
+      ]
+    },
+    "G": {
+      "first": [
+        30,
+        2,
+        29,
+        10
+      ],
+      "eachSetPart": [
+        30,
+        2,
+        29
+      ]
+    },
+    "H": {
+      "first": [
+        29,
+        1,
+        30,
+        10
+      ],
+      "eachSetPart": [
+        29,
+        1,
+        30
+      ]
+    },
+    "I": {
+      "first": [
+        33,
+        4,
+        29,
+        1
+      ],
+      "eachSetPart": [
+        33,
+        4,
+        29
+      ]
+    },
+    "J": {
+      "first": [
+        33,
+        4,
+        29,
+        10
+      ],
+      "eachSetPart": [
+        33,
+        4,
+        29
+      ]
+    },
+    "K": {
+      "first": [
+        30,
+        2,
+        9,
+        10
+      ],
+      "eachSetPart": [
+        30,
+        2,
+        9
+      ]
+    }
+  },
+  "attributes": [
+    {
+      "propertyId": 29,
+      "name": "攻击加成",
+      "unit": "permille",
+      "standardBaseRolls": [
+        26,
+        30,
+        34,
+        38
+      ],
+      "maxBase": 38,
+      "maxCalibrationPermille": 2000,
+      "maxFinal": 114,
+      "setSlotAllowed": true
+    },
+    {
+      "propertyId": 1,
+      "name": "攻击力",
+      "unit": "flat",
+      "standardBaseRolls": [
+        17,
+        19,
+        21,
+        23,
+        24
+      ],
+      "maxBase": 24,
+      "maxCalibrationPermille": 2000,
+      "maxFinal": 72,
+      "setSlotAllowed": true
+    },
+    {
+      "propertyId": 9,
+      "name": "暴击率",
+      "unit": "permille",
+      "standardBaseRolls": [
+        35,
+        40,
+        45,
+        50
+      ],
+      "maxBase": 50,
+      "maxCalibrationPermille": 2000,
+      "maxFinal": 150,
+      "setSlotAllowed": true
+    },
+    {
+      "propertyId": 10,
+      "name": "暴击伤害",
+      "unit": "permille",
+      "standardBaseRolls": [
+        35,
+        40,
+        45,
+        50
+      ],
+      "maxBase": 50,
+      "maxCalibrationPermille": 2000,
+      "maxFinal": 150,
+      "setSlotAllowed": false
+    },
+    {
+      "propertyId": 30,
+      "name": "生命加成",
+      "unit": "permille",
+      "standardBaseRolls": [
+        26,
+        30,
+        34,
+        38
+      ],
+      "maxBase": 38,
+      "maxCalibrationPermille": 2000,
+      "maxFinal": 114,
+      "setSlotAllowed": true
+    },
+    {
+      "propertyId": 2,
+      "name": "生命值",
+      "unit": "flat",
+      "standardBaseRolls": [
+        38,
+        43,
+        48,
+        53,
+        54
+      ],
+      "maxBase": 54,
+      "maxCalibrationPermille": 2000,
+      "maxFinal": 162,
+      "setSlotAllowed": true
+    },
+    {
+      "propertyId": 33,
+      "name": "防御加成",
+      "unit": "permille",
+      "standardBaseRolls": [
+        26,
+        30,
+        34,
+        38
+      ],
+      "maxBase": 38,
+      "maxCalibrationPermille": 2000,
+      "maxFinal": 114,
+      "setSlotAllowed": true
+    },
+    {
+      "propertyId": 4,
+      "name": "防御力",
+      "unit": "flat",
+      "standardBaseRolls": [
+        10,
+        12,
+        14,
+        16
+      ],
+      "maxBase": 16,
+      "maxCalibrationPermille": 2000,
+      "maxFinal": 48,
+      "setSlotAllowed": true
+    }
+  ],
+  "weaponTypes": [
+    {
+      "weapon": "手枪",
+      "weaponTypeId": 1,
+      "code": "HG",
+      "parts": [
+        {
+          "position": 1,
+          "partTypeId": 2041,
+          "name": "手枪枪口",
+          "affixCount": 4,
+          "hasSet": false
+        },
+        {
+          "position": 2,
+          "partTypeId": 1032,
+          "name": "手枪瞄准",
+          "affixCount": 3,
+          "hasSet": true
+        },
+        {
+          "position": 3,
+          "partTypeId": 9012,
+          "name": "手枪链接",
+          "affixCount": 3,
+          "hasSet": true
+        },
+        {
+          "position": 4,
+          "partTypeId": 11012,
+          "name": "手枪卡榫",
+          "affixCount": 3,
+          "hasSet": true
+        }
+      ]
+    },
+    {
+      "weapon": "冲锋枪",
+      "weaponTypeId": 2,
+      "code": "SMG",
+      "parts": [
+        {
+          "position": 1,
+          "partTypeId": 2012,
+          "name": "冲锋枪口",
+          "affixCount": 4,
+          "hasSet": false
+        },
+        {
+          "position": 2,
+          "partTypeId": 1012,
+          "name": "冲锋瞄准",
+          "affixCount": 3,
+          "hasSet": true
+        },
+        {
+          "position": 3,
+          "partTypeId": 12012,
+          "name": "冲锋握把",
+          "affixCount": 3,
+          "hasSet": true
+        },
+        {
+          "position": 4,
+          "partTypeId": 3012,
+          "name": "冲锋下挂",
+          "affixCount": 3,
+          "hasSet": true
+        }
+      ]
+    },
+    {
+      "weapon": "狙击枪",
+      "weaponTypeId": 3,
+      "code": "RF",
+      "parts": [
+        {
+          "position": 1,
+          "partTypeId": 2022,
+          "name": "狙击枪口",
+          "affixCount": 4,
+          "hasSet": false
+        },
+        {
+          "position": 2,
+          "partTypeId": 1021,
+          "name": "狙击瞄准",
+          "affixCount": 3,
+          "hasSet": true
+        },
+        {
+          "position": 3,
+          "partTypeId": 13012,
+          "name": "狙击脚架",
+          "affixCount": 3,
+          "hasSet": true
+        },
+        {
+          "position": 4,
+          "partTypeId": 3014,
+          "name": "狙击下挂",
+          "affixCount": 3,
+          "hasSet": true
+        }
+      ]
+    },
+    {
+      "weapon": "突击步枪",
+      "weaponTypeId": 4,
+      "code": "AR",
+      "parts": [
+        {
+          "position": 1,
+          "partTypeId": 2011,
+          "name": "突击枪口",
+          "affixCount": 4,
+          "hasSet": false
+        },
+        {
+          "position": 2,
+          "partTypeId": 1011,
+          "name": "突击瞄准",
+          "affixCount": 3,
+          "hasSet": true
+        },
+        {
+          "position": 3,
+          "partTypeId": 12011,
+          "name": "突击握把",
+          "affixCount": 3,
+          "hasSet": true
+        },
+        {
+          "position": 4,
+          "partTypeId": 3011,
+          "name": "突击下挂",
+          "affixCount": 3,
+          "hasSet": true
+        }
+      ]
+    },
+    {
+      "weapon": "机枪",
+      "weaponTypeId": 5,
+      "code": "MG",
+      "parts": [
+        {
+          "position": 1,
+          "partTypeId": 2021,
+          "name": "机枪枪口",
+          "affixCount": 4,
+          "hasSet": false
+        },
+        {
+          "position": 2,
+          "partTypeId": 1013,
+          "name": "机枪瞄准",
+          "affixCount": 3,
+          "hasSet": true
+        },
+        {
+          "position": 3,
+          "partTypeId": 13011,
+          "name": "机枪脚架",
+          "affixCount": 3,
+          "hasSet": true
+        },
+        {
+          "position": 4,
+          "partTypeId": 3013,
+          "name": "机枪下挂",
+          "affixCount": 3,
+          "hasSet": true
+        }
+      ]
+    },
+    {
+      "weapon": "霰弹枪",
+      "weaponTypeId": 6,
+      "code": "SG",
+      "parts": [
+        {
+          "position": 1,
+          "partTypeId": 2031,
+          "name": "霰弹枪口",
+          "affixCount": 4,
+          "hasSet": false
+        },
+        {
+          "position": 2,
+          "partTypeId": 1031,
+          "name": "霰弹瞄准",
+          "affixCount": 3,
+          "hasSet": true
+        },
+        {
+          "position": 3,
+          "partTypeId": 9011,
+          "name": "霰弹链接",
+          "affixCount": 3,
+          "hasSet": true
+        },
+        {
+          "position": 4,
+          "partTypeId": 11011,
+          "name": "霰弹卡榫",
+          "affixCount": 3,
+          "hasSet": true
+        }
+      ]
+    },
+    {
+      "weapon": "刀",
+      "weaponTypeId": 7,
+      "code": "BLD",
+      "parts": [
+        {
+          "position": 1,
+          "partTypeId": 4011,
+          "name": "前端锋刃",
+          "affixCount": 4,
+          "hasSet": false
+        },
+        {
+          "position": 2,
+          "partTypeId": 8011,
+          "name": "刀具调节",
+          "affixCount": 3,
+          "hasSet": true
+        },
+        {
+          "position": 3,
+          "partTypeId": 9013,
+          "name": "特殊链接",
+          "affixCount": 3,
+          "hasSet": true
+        },
+        {
+          "position": 4,
+          "partTypeId": 11013,
+          "name": "特殊卡榫",
+          "affixCount": 3,
+          "hasSet": true
+        }
+      ]
+    }
+  ],
+  "setEffects": [
+    {
+      "name": "制胜追进",
+      "suitType": 102,
+      "effectId": 1,
+      "powerIdForPlan201": 17,
+      "description": "制胜技能的伤害、治疗与护盾效果每层提高 5%，每次施放后叠加，最多 4 层。",
+      "nameTextId": 67008,
+      "descTextId": 85261
+    },
+    {
+      "name": "双重对策",
+      "suitType": 103,
+      "effectId": 2,
+      "powerIdForPlan201": 18,
+      "description": "敌人远离掩体时，精准伤害提高 10%。靠近掩体时，范围伤害提高 10%。",
+      "nameTextId": 67053,
+      "descTextId": 85418
+    },
+    {
+      "name": "异位打击",
+      "suitType": 104,
+      "effectId": 3,
+      "powerIdForPlan201": 19,
+      "description": "攻击带异位属性减益的目标时，伤害提高 15%。",
+      "nameTextId": 67138,
+      "descTextId": 85419
+    },
+    {
+      "name": "异位提振",
+      "suitType": 105,
+      "effectId": 4,
+      "powerIdForPlan201": 20,
+      "description": "主动技能造成克制时获得异位提升 I，持续 1 回合。双重克制时伤害提高 10%。",
+      "nameTextId": 67139,
+      "descTextId": 85421
+    },
+    {
+      "name": "应急修复",
+      "suitType": 106,
+      "effectId": 5,
+      "powerIdForPlan201": 21,
+      "description": "主动治疗使目标满血时，额外回复 2 点稳态，每回合至多 1 次。",
+      "nameTextId": 67140,
+      "descTextId": 85422
+    },
+    {
+      "name": "减伤支援",
+      "suitType": 107,
+      "effectId": 6,
+      "powerIdForPlan201": 22,
+      "description": "使用防护技能时，为友方施加范围防御 II，持续 2 回合。",
+      "nameTextId": 67142,
+      "descTextId": 85424
+    },
+    {
+      "name": "实弹增幅",
+      "suitType": 108,
+      "effectId": 7,
+      "powerIdForPlan201": 23,
+      "description": "物理伤害提高 20%。",
+      "nameTextId": 67143,
+      "descTextId": 136343
+    },
+    {
+      "name": "灼热增幅",
+      "suitType": 109,
+      "effectId": 8,
+      "powerIdForPlan201": 24,
+      "description": "燃烧伤害提高 20%。",
+      "nameTextId": 67145,
+      "descTextId": 136344
+    },
+    {
+      "name": "冰点增幅",
+      "suitType": 110,
+      "effectId": 9,
+      "powerIdForPlan201": 25,
+      "description": "冷凝伤害提高 20%。",
+      "nameTextId": 67146,
+      "descTextId": 136345
+    },
+    {
+      "name": "强蚀增幅",
+      "suitType": 111,
+      "effectId": 10,
+      "powerIdForPlan201": 26,
+      "description": "酸蚀伤害提高 20%。",
+      "nameTextId": 67147,
+      "descTextId": 136346
+    },
+    {
+      "name": "电场增幅",
+      "suitType": 112,
+      "effectId": 11,
+      "powerIdForPlan201": 27,
+      "description": "电导伤害提高 20%。",
+      "nameTextId": 67148,
+      "descTextId": 136347
+    },
+    {
+      "name": "激流增幅",
+      "suitType": 113,
+      "effectId": 12,
+      "powerIdForPlan201": 28,
+      "description": "浊刻伤害提高 20%。",
+      "nameTextId": 67150,
+      "descTextId": 136348
+    },
+    {
+      "name": "战术演算",
+      "suitType": 114,
+      "effectId": 13,
+      "powerIdForPlan201": 29,
+      "description": "支援攻击、伏击、反击、被动攻击等回合外伤害提高 25%。",
+      "nameTextId": 67152,
+      "descTextId": 136350
+    },
+    {
+      "name": "护盾守愈",
+      "suitType": 115,
+      "effectId": 14,
+      "powerIdForPlan201": 30,
+      "description": "自身有护盾时，受到的伤害降低 15%，受到的治疗提高 15%。",
+      "nameTextId": 67153,
+      "descTextId": 136352
+    },
+    {
+      "name": "迫近强攻",
+      "suitType": 116,
+      "effectId": 15,
+      "powerIdForPlan201": 31,
+      "description": "伤害提高 12%，近战伤害额外提高 24%。",
+      "nameTextId": 67155,
+      "descTextId": 136354
+    },
+    {
+      "name": "巅峰召唤",
+      "suitType": 117,
+      "effectId": 16,
+      "powerIdForPlan201": 32,
+      "description": "自身的实体召唤物在场时，本体和该召唤物的伤害提高 20%。",
+      "nameTextId": 67157,
+      "descTextId": 80301
+    }
+  ]
+}

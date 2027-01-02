@@ -22,6 +22,7 @@ import {
   Zap,
   RotateCcw,
   SlidersHorizontal,
+  Settings2,
   LayoutGrid,
 } from 'lucide-solid';
 import type { Language, TranslationKey } from '../i18n';
@@ -69,6 +70,11 @@ import { MissingSkin, SkinCard, SkinFilters, SkinInfo, skinName, skinText } from
 import { catalogLabel } from './catalogLabels';
 import { ItemHeading, ItemOverview, ItemPicker, ItemFilters, categoryName } from './ItemDirectory';
 import QuickHome, { quickTitle, GrantControls, grantSummary } from './QuickHome';
+import AttachmentPanel, { createAttachmentWorkspace } from './AttachmentPanel';
+import { createLoadoutWorkspace } from './LoadoutWorkspace';
+import { isLoadoutStep, liveSteps, type LiveReview, type LoadoutResult, type LoadoutSnapshot } from './loadoutApi';
+import type { LoadoutReview } from './loadoutSession';
+import { attachmentText } from './attachmentText';
 import { groupOf, groupItems, itemTabs, type ItemGroup } from './localItems';
 import {
   acceptsOutfit,
@@ -91,6 +97,7 @@ import '../styles/local-operations.css';
 import '../styles/armory-items.css';
 
 type Props = {
+  offlinePreview?: boolean;
   language: Language;
   t: (key: TranslationKey) => string;
   catalog: LocalCatalog;
@@ -104,14 +111,16 @@ type Props = {
   setLastAction: (text: string) => void;
 };
 
-type Standalone = 'quick' | 'darkov';
+type Standalone = 'quick' | 'darkov' | 'attachments';
 type Section = Kind | 'bulk' | Standalone;
-const standalone = (key: Section | Job): key is Standalone => key === 'quick' || key === 'darkov';
+const standalone = (key: Section | Job): key is Standalone =>
+  key === 'quick' || key === 'darkov' || key === 'attachments';
 const defaultWeaponOrder: EquipmentOrder = 'rarity';
-const sections: { id: Section; key: TranslationKey | 'bulk' | 'quick'; icon: typeof Users }[] = [
+const sections: { id: Section; key: TranslationKey | 'bulk' | 'quick' | 'attachments'; icon: typeof Users }[] = [
   { id: 'quick', key: 'quick', icon: LayoutGrid },
   { id: 'characters', key: 'characters', icon: Users },
   { id: 'weapons', key: 'weapons', icon: Crosshair },
+  { id: 'attachments', key: 'attachments', icon: Settings2 },
   { id: 'items', key: 'objects', icon: Package },
   { id: 'costumes', key: 'grantCostume', icon: Shirt },
   { id: 'weaponSkins', key: 'grantWeaponSkin', icon: Paintbrush },
@@ -268,6 +277,8 @@ const labels = {
 
 export default function LocalOperations(props: Props) {
   const t = props.t;
+  const simulate = props.offlinePreview === true;
+  const at = (key: Parameters<typeof attachmentText>[1]) => attachmentText(props.language,key);
   const l = () => labels[props.language];
   const words = () => directoryText[props.language];
   const [dates, setDates] = createSignal<DateVisibility>({ cn: false, en: false, squad: false });
@@ -296,6 +307,8 @@ export default function LocalOperations(props: Props) {
   const [account, setAccount] = createSignal<AccountSnapshot>();
   const [working, setWorking] = createSignal(false);
   const [kind, setKind] = createSignal<Section>('quick');
+  const attachments = createAttachmentWorkspace();
+  const loadout = createLoadoutWorkspace(attachments, props, entry => <Art entry={entry}/>, setAccount);
   const [bulk, setBulk] = createSignal<Bulk>('bulkDolls');
   const [query, setQuery] = createSignal('');
   const [filter, setFilter] = createSignal<'all' | 'owned' | 'missing'>('all');
@@ -314,6 +327,8 @@ export default function LocalOperations(props: Props) {
     steps: PlanStep[];
     summary: string;
     batch: boolean;
+    loadout?: LoadoutReview;
+    revision: number;
   }>();
   let modal!: HTMLDialogElement;
   let grid: HTMLDivElement | undefined;
@@ -321,7 +336,9 @@ export default function LocalOperations(props: Props) {
   const connected = () => props.connected && props.local;
   const locked = () => working() || props.busy;
   const index = createMemo(() => account() && accountIndex(account()!));
-  const loaded = () => connected() && String(account()?.account.uid) === uid();
+  const loaded = () => (simulate || connected()) && String(account()?.account.uid) === uid();
+  const canFit = () => simulate || loadout.snapshot()?.uid === Number(uid());
+  const showGear = () => !loaded() || canFit();
   const job = (): Job | Standalone => {
     const k = kind();
     return k === 'bulk' ? bulk() : k;
@@ -334,6 +351,7 @@ export default function LocalOperations(props: Props) {
   const name = (entry: CatalogEntry) => catalogName(entry, props.language);
   const cards = () => ['characters', 'weapons', 'costumes', 'weaponSkins'].includes(kind());
   const sectionName = ({ key }: (typeof sections)[number]) =>
+    key === 'attachments' ? attachmentText(props.language, 'title') :
     key === 'quick' ? quickTitle(props.language) : key === 'bulk' ? l().bulk : t(key);
   const searchLabel = () =>
     kind() === 'weapons'
@@ -499,12 +517,15 @@ export default function LocalOperations(props: Props) {
       : selection()
         ? name(selection())
         : '';
+  const dollPlan = createMemo(() => loaded() && kind() === 'characters' && selection()
+    ? planDoll(Number(uid()), selection().id, draft(), gun(), related(), index()!.costumes, options())
+    : undefined);
   const changes = createMemo<PlanStep[]>(() => {
     const action = job();
     if (!loaded() || standalone(action)) return [];
     const id = selection()?.id ?? 0;
     if (kind() === 'characters') {
-      return planDoll(Number(uid()), id, draft(), gun(), related(), index()!.costumes, options()) ?? [];
+      return dollPlan() ?? [];
     }
     if ((kind() === 'costumes' || kind() === 'weaponSkins') && owned(id)) return [];
     if (action === 'bulkDolls' || action === 'bulkWeapons')
@@ -512,7 +533,13 @@ export default function LocalOperations(props: Props) {
     const change = buildChange(action, Number(uid()), id, { count: Number(count()) });
     return change ? [change] : [];
   });
-  const allowed = () => loaded() && !locked() && changes().length > 0;
+  const allowed = () => {
+    if (!loaded() || locked()) return false;
+    if (kind() === 'attachments') return canFit() && !loadout.invalid();
+    if (!simulate && kind() !== 'characters') return changes().length > 0;
+    return kind() === 'characters' && !!dollPlan() && !!selection() &&
+      (changes().length > 0 || loadout.includeFor(selection().id));
+  };
 
   function resetList() {
     setPage(0);
@@ -615,8 +642,11 @@ export default function LocalOperations(props: Props) {
       setGrant(defaultGrant);
     })
   );
+  createEffect(on([job, selection,uid], () => loadout.clearDoll(), {defer:true}));
   function invalidate() {
     revision++;
+    if (simulate) loadout.selectAccount('');
+    else loadout.sync();
     setAccount(undefined);
     setFilter('all');
     setPending(undefined);
@@ -633,14 +663,34 @@ export default function LocalOperations(props: Props) {
     return result;
   }
 
+  async function refresh(target: string, token: number) {
+    const result = await readAccount(target);
+    if (token !== revision) return;
+    let inventory: LoadoutSnapshot | undefined;
+    if (result.loadoutApi === 1) {
+      const snapshot = await props.request<LoadoutSnapshot>('GET', 'accounts/' + target + '/loadouts');
+      if (snapshot?.uid !== Number(target) || !snapshot.version || !Array.isArray(snapshot.weapons) ||
+          !snapshot.starters || !Number.isInteger(snapshot.pending)) throw Error(t('uidInvalid'));
+      inventory = snapshot;
+    }
+    if (token !== revision) return;
+    loadout.sync(inventory);
+    setAccount(result);
+  }
+
   async function load() {
-    if (!connected() || locked() || !validUid(uid())) return;
+    if ((!simulate && !connected()) || locked() || !validUid(uid())) return;
+    if (simulate) {
+      revision++;
+      setPending(undefined);
+      setAccount(loadout.selectAccount(uid()));
+      return;
+    }
     invalidate();
     const token = revision;
     setWorking(true);
     try {
-      const result = await readAccount(uid());
-      if (token === revision) setAccount(result);
+      await refresh(uid(), token);
     } catch (error) {
       if (token === revision) props.notify(String(error), true);
     } finally {
@@ -650,6 +700,10 @@ export default function LocalOperations(props: Props) {
 
   function review() {
     if (!allowed()) return;
+    if (kind() === 'attachments') {
+      openReview([], '', false, loadout.reviewEditor());
+      return;
+    }
     const lines = [title() + (kind() === 'bulk' ? '' : '  #' + selection().id)];
     if (quantityLimit() && job() !== 'bulkWeapons') lines.push(t('quantity') + '  × ' + count());
     if (kind() === 'characters') {
@@ -674,7 +728,7 @@ export default function LocalOperations(props: Props) {
       if (d.helix) lines.push(l().oneHelix);
       const { signature, groups } = options();
       const terms = rewardText[props.language];
-      if (d.tier && signature)
+      if (d.tier && signature && !loadout.includeFor(selection().id))
         lines.push(
           terms.signature +
             ' · ' +
@@ -704,12 +758,20 @@ export default function LocalOperations(props: Props) {
       lines.splice(0, lines.length, ...grantSummary(props.language, group, grant(), count()));
     }
     if (job() === 'bulkItems') lines.push(t('giveAllCountItemsHint'));
-    openReview(changes(), lines.join('\n'), kind() === 'bulk');
+    const gear = canFit() && kind() === 'characters' ? loadout.reviewDoll(selection().id, draft()) : undefined;
+    openReview(changes(), lines.join('\n'), kind() === 'bulk', gear);
   }
 
-  function openReview(steps: PlanStep[], summary: string, batch: boolean) {
-    if (!loaded() || locked() || !steps.length) return;
-    setPending({ uid: uid(), steps, summary, batch });
+  function openReview(steps: PlanStep[], summary: string, batch: boolean, gear?: LoadoutReview | LiveReview) {
+    if (!loaded() || locked() || (!steps.length && !gear)) return;
+    const preview = gear && 'armory' in gear ? gear : undefined;
+    if (simulate ? !preview || !loadout.valid(preview) : !!preview) return;
+    if (gear && 'payload' in gear) {
+      if (simulate || gear.source !== loadout.snapshot() || !canFit()) return;
+      steps = liveSteps(Number(uid()), steps, gear);
+    }
+    const message = [summary,gear?.summary].filter(Boolean).join('\n');
+    setPending({ uid: uid(), steps, summary:message, batch, loadout:preview, revision });
     setRepeatUid('');
     modal.showModal();
   }
@@ -719,6 +781,8 @@ export default function LocalOperations(props: Props) {
     return (
       !!plan &&
       plan.uid === uid() &&
+      plan.revision === revision &&
+      (!simulate || (!!plan.loadout && loadout.valid(plan.loadout))) &&
       loaded() &&
       !locked() &&
       (kind() === 'quick' || allowed()) &&
@@ -733,10 +797,26 @@ export default function LocalOperations(props: Props) {
   async function apply() {
     const plan = pending();
     if (!plan || !canConfirm()) return;
+    // Offline reviews never fall through to the account request loop.
+    if (simulate) {
+      if (!plan.loadout) return;
+      modal.close();
+      setPending(undefined);
+      setAccount(loadout.confirm(plan.loadout, plan.steps));
+      if (kind() === 'characters') loadout.clearDoll();
+      if (kind() === 'attachments' && !attachments.useDraft()) attachments.maximize();
+      // The preview inventory already shows the result. A second toast covers the footer.
+      if (plan.loadout.armory === plan.loadout.before.armory) {
+        props.notify(at('offline') + ' · UID ' + plan.uid + ' · ' + l().done);
+      }
+      return;
+    }
+    if (plan.loadout) return;
     const token = revision;
     setApplying(true);
     let completed = 0;
     let pendingTier = false;
+    let issued: LoadoutResult | undefined;
     try {
       modal.close();
       setPending(undefined);
@@ -745,6 +825,7 @@ export default function LocalOperations(props: Props) {
       };
       for (const step of plan.steps) {
         checkAccount();
+        if (plan.steps.length > 1) setProgress((completed + 1) + ' / ' + plan.steps.length);
         if ('train' in step) {
           const id = Number(plan.uid);
           const changes =
@@ -767,7 +848,11 @@ export default function LocalOperations(props: Props) {
         const upgrade = step.signature && step.signature.tier > 1 ? step.signature : undefined;
         const before = upgrade ? await readAccount(plan.uid) : undefined;
         checkAccount();
-        await props.request('POST', step.path, step.body);
+        if (isLoadoutStep(step)) {
+          issued = await props.request<LoadoutResult>('POST', step.path, step.body);
+        } else {
+          await props.request('POST', step.path, step.body);
+        }
         if (before && upgrade) {
           pendingTier = true;
           checkAccount();
@@ -782,10 +867,18 @@ export default function LocalOperations(props: Props) {
       }
       props.setLastAction('UID ' + plan.uid + ' · ' + plan.summary.split('\n')[0]);
       if (token !== revision) return;
-      const refreshed = await readAccount(plan.uid);
+      setProgress(t('refresh'));
+      await refresh(plan.uid, token);
       if (token !== revision) return;
-      setAccount(refreshed);
-      props.notify(l().done + ' · UID ' + plan.uid);
+      const receipt = [l().done, 'UID ' + plan.uid];
+      if (issued) {
+        if (kind() === 'attachments' && !attachments.useDraft()) attachments.maximize();
+        if (issued.createdWeapons) receipt.push(at('newWeapons') + ' × ' + issued.createdWeapons);
+        if (issued.createdParts) receipt.push(at('newParts') + ' × ' + issued.createdParts);
+        if (issued.upgradedParts) receipt.push(at('upgraded') + ' × ' + issued.upgradedParts);
+        if (issued.returnedParts) receipt.push(at('oldParts') + ' × ' + issued.returnedParts);
+      }
+      props.notify(receipt.join(' · '));
     } catch (error) {
       if (token === revision) invalidate();
       // A failed response can follow a successful write. Never resend a partially applied plan.
@@ -906,7 +999,7 @@ export default function LocalOperations(props: Props) {
               setUid(e.currentTarget.value.trim());
             }}
           />
-          <button disabled={!connected() || locked() || !validUid(uid())}>
+          <button disabled={(!simulate && !connected()) || locked() || !validUid(uid())}>
             {working() ? <LoaderCircle class="animate-spin" size={14} /> : <RefreshCw size={14} />}
             {loaded() ? t('refresh') : l().load}
           </button>
@@ -919,11 +1012,14 @@ export default function LocalOperations(props: Props) {
         <div class="lo-identity" aria-live="polite">
           <Show
             when={loaded() && account()}
-            fallback={<span>{!props.local ? l().local : !connected() ? l().offline : l().loadFirst}</span>}
+            fallback={<span>{simulate ? at('readHint') : !props.local ? l().local : !connected() ? l().offline : l().loadFirst}</span>}
           >
             {(a) => (
               <>
-                <b>{a().account.email || t('guestAccount')}</b>
+                <b>{simulate ? at('mockAccount') + ' · ' + uid() : a().account.email || t('guestAccount')}</b>
+                <Show when={!canFit() && ['quick','characters','attachments'].includes(kind())}>
+                  <span>{at('serverUpdate')}</span>
+                </Show>
                 <Show when={a().commander}>{(c) => <span>Lv. {c().level}</span>}</Show>
                 <span>
                   {t('characters')} {a().inventory.guns.length}
@@ -953,8 +1049,14 @@ export default function LocalOperations(props: Props) {
         classList={{ 'lo-dolls': kind() === 'characters' }}
         inert={working()}
       >
+        <loadout.Dialogs />
         <Show when={kind() === 'quick'}>
           <QuickHome
+            offlinePreview={simulate}
+            loadout={showGear() ? args => <loadout.Quick {...args}/> : undefined}
+            pendingParts={loadout.pendingCount()}
+            ownedWeapons={loadout.held()}
+            starterWeapons={loadout.starterCount()}
             language={props.language}
             t={t}
             items={itemLookup()}
@@ -964,15 +1066,31 @@ export default function LocalOperations(props: Props) {
             uid={Number(uid())}
             loaded={loaded()}
             busy={locked()}
-            review={openReview}
+            review={(steps,summary,batch,gear) => openReview(steps,summary,batch,
+              gear && canFit() && (simulate || gear.copies || gear.refine || gear.weaponLevel || gear.parts || gear.ownedParts)
+                ? loadout.reviewBatch(gear) : undefined)}
             preview={l().preview}
             loadFirst={l().loadFirst}
-            warning={l().batchWarning}
+            warning={simulate ? at('retype') : l().batchWarning}
             openItems={() => {
               setCategory('');
               setSubtype('');
               switchSection('items');
             }}
+          />
+        </Show>
+        <Show when={kind() === 'attachments'}>
+          <AttachmentPanel
+            offlinePreview={simulate}
+            loadout={<loadout.Bar/>}
+            stock={<loadout.StockButton/>}
+            submit={<button class="lo-apply wl-submit" disabled={!allowed()} onClick={review}>
+              {!loaded() ? l().loadFirst : canFit() ? at('reviewGrant') : at('serverUpdate')}<ArrowRight size={15}/>
+            </button>}
+            workspace={attachments}
+            language={props.language}
+            entry={(id) => byId().get(id)}
+            art={(entry) => <Art entry={entry} />}
           />
         </Show>
         <Show when={kind() === 'darkov'}>
@@ -1324,6 +1442,7 @@ export default function LocalOperations(props: Props) {
                 <Show when={kind() === 'characters' && selection()?.id} keyed>
                   {(_id) => (
                     <DollEditor
+                      loadout={showGear() && <loadout.DollShortcut id={_id} tier={draft().tier} weaponLevel={draft().weaponLevel} />}
                       options={options()}
                       language={props.language}
                       draft={draft()}
@@ -1492,9 +1611,10 @@ export default function LocalOperations(props: Props) {
       </Show>
       <dialog
         class="lo-dialog"
+        classList={{'wl-review': simulate || !!pending()?.steps.some(isLoadoutStep)}}
         aria-labelledby="lo-review-title"
         ref={modal}
-        onClose={() => setPending(undefined)}
+        onClose={() => { if (!modal.open) setPending(undefined); }}
       >
         <Show when={pending()}>
           {(plan) => (
@@ -1503,7 +1623,10 @@ export default function LocalOperations(props: Props) {
                 {l().preview} · UID {plan().uid}
               </h3>
               <div>{plan().summary}</div>
-              <p>{plan().batch ? l().batchWarning : l().warning}</p>
+              <Show when={!simulate && plan().steps.some(isLoadoutStep)}>
+                <p>{at('liveHint')}</p>
+              </Show>
+              <p>{simulate ? at('reviewHint') + (plan().batch ? ' ' + at('retype') : '') : plan().batch ? l().batchWarning : l().warning}</p>
               <Show when={plan().batch}>
                 <input
                   aria-label={t('accountUid')}

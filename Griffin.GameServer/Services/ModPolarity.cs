@@ -124,6 +124,9 @@ namespace Griffin.GameServer.Services
 
         public static bool CanPolarize(ITableService tables, uint modStcId) => Levels(tables, modStcId).Count > 0;
 
+        public static uint[] Permilles(ITableService tables, uint modStcId) =>
+            Levels(tables, modStcId).Select(row => row.Permille).ToArray();
+
         public static uint Rank(ITableService tables, uint modStcId) =>
             tables.GetTable<WeaponModData>().Where(row => row.Id == modStcId).Select(row => TableFields.U(row, 3)).FirstOrDefault();
 

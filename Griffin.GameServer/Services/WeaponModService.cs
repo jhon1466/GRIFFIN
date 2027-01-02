@@ -102,7 +102,7 @@ namespace Griffin.GameServer.Services
         // Mod uids are unique in the database across server restarts: seed the counter from the clock (milliseconds << 12) instead of 0.
         private static long nextUid = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() << 12;
 
-        private static ulong GenerateUid() => (ulong)Interlocked.Increment(ref nextUid);
+        public static ulong GenerateUid() => (ulong)Interlocked.Increment(ref nextUid);
     }
 
     public interface IWeaponModService : IGameService

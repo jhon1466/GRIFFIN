@@ -204,7 +204,7 @@ async fn gm_request(
         "DELETE" => Method::DELETE,
         _ => return Err("Método no permitido.".to_string()),
     };
-    if !is_allowed_route(&method, &path) {
+    if !is_allowed_route(&method, &path) || (remote && path.split('?').next().unwrap_or("").ends_with("/loadouts")) {
         return Err("La ruta no pertenece a las operaciones GM permitidas.".to_string());
     }
 
@@ -363,6 +363,9 @@ fn is_allowed_route(method: &Method, path: &str) -> bool {
         (&Method::GET, ["accounts", uid]) => uid.parse::<u32>().is_ok_and(|id| id > 0),
         (&Method::DELETE, ["accounts", uid]) => uid.parse::<u32>().is_ok_and(|id| id > 0),
         (&Method::POST, ["commands"]) => true,
+        (&Method::GET | &Method::POST, ["accounts", uid, "loadouts"]) => {
+            uid.parse::<u32>().is_ok_and(|id| id > 0)
+        }
         (&Method::POST, ["accounts", uid, operation]) => {
             uid.parse::<u32>().is_ok_and(|id| id > 0)
                 && matches!(*operation, "items" | "characters" | "weapons" | "costumes" | "weapon-skins" | "clean" | "give-all" | "commander-level" | "password" | "love-max" | "helix-max")
@@ -533,6 +536,10 @@ mod tests {
         assert!(is_allowed_route(&Method::POST, "accounts/123/remoulding/traits"));
         assert!(is_allowed_route(&Method::GET, "remoulding/traits-catalog"));
         assert!(is_allowed_route(&Method::GET, "accounts/123/weapon-mods"));
+        assert!(is_allowed_route(&Method::GET, "accounts/123/loadouts"));
+        assert!(is_allowed_route(&Method::POST, "accounts/123/loadouts"));
+        assert!(!is_allowed_route(&Method::POST, "accounts/0/loadouts"));
+        assert!(!is_allowed_route(&Method::DELETE, "accounts/123/loadouts"));
         assert!(is_allowed_route(&Method::POST, "accounts/123/weapon-mods/456"));
         assert!(is_allowed_route(&Method::POST, "accounts/123/weapons/789/stats"));
         assert!(!is_allowed_route(&Method::POST, "accounts/123/weapon-mods/0"));

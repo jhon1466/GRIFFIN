@@ -15,6 +15,7 @@ export type Job =
   | 'cleanItems'
   | 'cleanResources';
 export type AccountSnapshot = {
+  loadoutApi?: number;
   account: { uid: number; email?: string };
   commander?: { level: number };
   inventory: {
