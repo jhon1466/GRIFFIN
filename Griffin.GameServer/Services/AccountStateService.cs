@@ -35,6 +35,9 @@ namespace Griffin.GameServer.Services
         private static readonly ConcurrentDictionary<(uint Uid, string Key), (object Value, long ExpiresAt)> Cache = new();
         private static long lastPruneTicks;
 
+        // A multi-table writer must evict only after its database transaction commits.
+        public static void Invalidate(uint accountUid, string key) => Cache.TryRemove((accountUid, key), out _);
+
         public T? Get<T>(uint accountUid, string key)
         {
             long now = Environment.TickCount64;

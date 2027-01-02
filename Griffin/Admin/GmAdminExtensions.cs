@@ -51,7 +51,7 @@ internal static class GmFailures
     }
 }
 
-public static class GmAdminExtensions
+public static partial class GmAdminExtensions
 {
     private static readonly DateTime StartedAtUtc = DateTime.UtcNow;
 
@@ -66,7 +66,8 @@ public static class GmAdminExtensions
             // Remote administration (the GM Tools on another machine reaching the Pixel through the VPS) is off unless GRIFFIN_GM_REMOTE=1.
             // A tunnel (frp) makes every client look like 127.0.0.1, so then the protection is HTTPS + a long token + a failure limit (R-88).
             bool remoteAllowed = Environment.GetEnvironmentVariable("GRIFFIN_GM_REMOTE") == "1";
-            if (!remoteAllowed && (remote is null || !IPAddress.IsLoopback(remote)
+            bool localOnly = http.Request.Path.Value?.TrimEnd('/').EndsWith("/loadouts", StringComparison.OrdinalIgnoreCase) == true;
+            if ((!remoteAllowed || localOnly) && (remote is null || !IPAddress.IsLoopback(remote)
                 || !(host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
                     || IPAddress.TryParse(host, out IPAddress? hostAddress) && IPAddress.IsLoopback(hostAddress))))
                 return Results.NotFound();
@@ -107,6 +108,8 @@ public static class GmAdminExtensions
 
             return await next(context);
         });
+
+        MapLoadouts(app, api);
 
         api.MapGet("/status", async (GriffinDbContext db, ConnectionManager connections) =>
         {
@@ -205,6 +208,7 @@ public static class GmAdminExtensions
                 account = new { account.Uid, account.Email, account.IsGuest, account.TimeCreated, account.TimeLastLogin, account.BackgroundId },
                 commander = new { fresh = FreshStartOptions.IsEnabled, level = playerLevel.GetLevel(uid), exp = playerLevel.GetExp(uid) },
                 online,
+                loadoutApi = 1,
                 inventory = new { items, guns, weapons,
                     costumes = await db.Costumes.AsNoTracking().Where(x => x.Account.Uid == uid).Select(x => x.CostumeId).ToListAsync(),
                     costumeParts = await db.CostumeParts.AsNoTracking().Where(x => x.Account.Uid == uid).Select(x => x.CostumePartId).ToListAsync(),

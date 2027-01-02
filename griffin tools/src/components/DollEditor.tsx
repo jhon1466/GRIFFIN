@@ -116,6 +116,7 @@ export function PresetNumber(p: {
 }
 
 export default function DollEditor(p: {
+  loadout?: JSX.Element;
   language: Language;
   options: DollOptions;
   hasGun: boolean;
@@ -307,6 +308,7 @@ export default function DollEditor(p: {
         </section>
       </Show>
       <DollRewards
+        loadout={p.loadout}
         language={p.language}
         options={p.options}
         draft={p.draft}
