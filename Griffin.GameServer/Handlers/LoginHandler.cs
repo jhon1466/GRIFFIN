@@ -21,6 +21,7 @@ namespace Griffin.GameServer.Handlers
         IProfileService profileService,
         IAccountStateService accountState,
         IProvisioningService provisioning,
+        ILobbyProgressService lobbyProgress,
         IStaminaService staminaService,
         IPlayerLevelService playerLevel,
         IMonthCardService monthCards,
@@ -65,7 +66,11 @@ namespace Griffin.GameServer.Handlers
             bool? storedMode = accountState.Get<bool?>(account.Uid, FreshStartOptions.StateKey);
             bool freshAccount = storedMode ?? (account.Guns.Count == 0 && FreshStartOptions.NewAccountsFresh);
             if (storedMode is null)
+            {
+                // This is the first login, not a migration of an existing floor.
+                if (freshAccount) lobbyProgress.InitializeNew(account.Uid);
                 accountState.Set<bool?>(account.Uid, FreshStartOptions.StateKey, freshAccount);
+            }
             FreshStartOptions.Remember(account.Uid, freshAccount);
             using IDisposable modeScope = FreshStartOptions.Enter(account.Uid);
 

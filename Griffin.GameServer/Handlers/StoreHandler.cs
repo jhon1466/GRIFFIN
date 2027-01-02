@@ -362,7 +362,16 @@ namespace Griffin.GameServer.Handlers
             }
 
             List<IMessage> granted = [];
-            int delivered = rewards.Count(reward => rewardService.Grant(uid, reward.ItemId, (int)Math.Min(int.MaxValue, (long)reward.Count * quantity), granted).Granted);
+            int delivered = 0;
+            int ambience = 0;
+            foreach (var reward in rewards)
+            {
+                int amount = (int)Math.Min(int.MaxValue, (long)reward.Count * quantity);
+                var result = rewardService.GrantPurchase(uid, reward.ItemId, amount, granted);
+                if (!result.Granted) continue;
+                delivered++;
+                ambience = checked(ambience + (int)result.LobbyExperience);
+            }
             if (delivered != rewards.Count)
             {
                 // nothing could be delivered: give the money back instead of charging for nothing
@@ -377,6 +386,7 @@ namespace Griffin.GameServer.Handlers
             purchases[good.Id] = bought + quantity;
             // the client counts purchases from SC_StoreHistoryUp (LODBPMDNMIG.LIEKIMODFLE): without it a limited goods never showed sold out
             messages.Add(new SC_StoreHistoryUp { Id = good.Id, History = new StoreHistory { Count = bought + quantity, Total = LimitOf(good) } });
+            if (ambience > 0) obtained.Add((ILobbyProgressService.ExpItem, ambience));
             obtained.AddRange(rewards.Select(reward => (reward.ItemId, (int)Math.Min(int.MaxValue, (long)reward.Count * quantity))));
             SavePurchases(uid, purchases, good);
 

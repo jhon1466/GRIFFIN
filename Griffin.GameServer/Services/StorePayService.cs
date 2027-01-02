@@ -86,9 +86,16 @@ namespace Griffin.GameServer.Services
 
                 List<(uint ItemId, int Count)> obtained = [];
                 List<IMessage> granted = [];
+                int ambience = 0;
                 foreach ((uint itemId, int count) in rewardService.ParseRewards(good.Reward))
-                    if (itemId > 0 && count > 0 && rewardService.Grant(uid, itemId, count, granted).Granted)
-                        obtained.Add((itemId, count));
+                {
+                    if (itemId == 0 || count <= 0) continue;
+                    var result = rewardService.GrantPurchase(uid, itemId, count, granted);
+                    if (!result.Granted) continue;
+                    obtained.Add((itemId, count));
+                    ambience = checked(ambience + (int)result.LobbyExperience);
+                }
+                if (ambience > 0) obtained.Insert(0, (ILobbyProgressService.ExpItem, ambience));
                 if (obtained.Count == 0)
                     Log.Warning("StorePay: goods {GoodsId} has nothing deliverable ('{Reward}').", good.Id, good.Reward);
 

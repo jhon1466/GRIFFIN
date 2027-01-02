@@ -4,6 +4,8 @@ using Griffin.Common.Proto;
 using Griffin.Common.Protocol;
 using Griffin.Common.Table;
 using Griffin.Database.Entities;
+using Griffin.Database.Core;
+using Microsoft.EntityFrameworkCore;
 using Griffin.Database.Services;
 using Griffin.GameServer.Extensions;
 using Griffin.GameServer.Services;
@@ -47,7 +49,7 @@ namespace Griffin.GameServer.Handlers
         }
     }
 
-    public sealed class LobbyHandler(ILobbyGardenService garden, ILobbyProgressService lobbyProgress, IAccountStateService accountState, IAccountService accountService, IRewardService rewardService, ITableService tableService, ILobbyCookingService cooking, IDailyQuestProgressService questProgress, IItemUseService itemUse, ILobbyHeatService heat, ILobbyMiniGameService miniGames, ILobbyPartyService parties, IInventoryService inventoryService, ILobbyChallengeService challenges) : LobbyHandlerBase
+    public sealed class LobbyHandler(ILobbyGardenService garden, ILobbyProgressService lobbyProgress, IAccountStateService accountState, IAccountService accountService, IRewardService rewardService, ITableService tableService, ILobbyCookingService cooking, IDailyQuestProgressService questProgress, IItemUseService itemUse, ILobbyHeatService heat, ILobbyMiniGameService miniGames, ILobbyPartyService parties, IInventoryService inventoryService, ILobbyChallengeService challenges, GriffinDbContext db) : LobbyHandlerBase
     {
         public override void HandleLobbyGetEventInfo(CS_LobbyGetEventInfo request, Connection connection)
         {
@@ -123,6 +125,17 @@ namespace Griffin.GameServer.Handlers
                 DBNONLHDHLM = { },
                 HINGCIJFHAC = { 3, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21 },
             };
+            if (connection.Account != null)
+            {
+                uint uid = connection.Account.Uid;
+                if (accountState.Get<bool>(uid, LobbyProgressService.NewFloorKey))
+                {
+                    info = new SC_LobbyGetEventInfo { ELPBKBNCKBP = { [30400] = true }, DAHKBJPOFCP = { 38003, 43001, 43019 } };
+                    foreach (uint id in new uint[] { 30100, 31000, 31501 }
+                        .Concat(accountState.Get<List<uint>>(uid, TriggeredEvents) ?? []))
+                        info.MAPKAGCPLIM[id] = new KMIAGEBIMIP { EventId = id, CGPNIPFNENP = nowUnix };
+                }
+            }
             // the events the account finished (anecdotes...) are finished for good: listed as done and no longer offered as active; they
             // used to come back as new after logging in again because only the fixed captured list was sent (A-233)
             if (connection.Account is not null)
@@ -136,135 +149,54 @@ namespace Griffin.GameServer.Handlers
 
         private const string FinishedEventsKey = "lobby.events.finished";
 
-        private const string PartsKey = "lobby.parts";
-        private const string BedroomKey = "lobby.bedroom";
+        private LobbyConstruction Construction =>
+            new(tableService, accountState, lobbyProgress, itemUse, rewardService, heat);
 
-        /// <summary>
-        /// Rebuild of the central bedroom (A-84): <c>LobbyBedroomUnlockData</c> col 5 = steps that must be done first, col 7 = price (items), col 9 = reward. The steps done
-        /// are stored in <c>lobby.bedroom</c> and sent in field 2 of the build info extra (<c>ABOOLELFBEE</c>); before they were not kept ("after logging back in, the state resets").
-        /// </summary>
-        public override void HandleLobbyBedRoomRebuildUnlock(CS_LobbyBedRoomRebuildUnlock request, Connection connection)
+        private void SettleConstruction(Connection connection, MsgId request,
+            Func<uint, List<IMessage>, HNINDAOJCKP> settle)
         {
-            if (connection.Account is null)
-                return;
-
+            if (connection.Account is null) return;
             uint uid = connection.Account.Uid;
-            IMessage? row = tableService.GetTable<LobbyBedroomUnlockData>().FirstOrDefault(r => TableFields.U(r, 1) == request.FKDDKKFIKCA);
-            List<uint> done = accountState.Get<List<uint>>(uid, BedroomKey) ?? [];
-            if (row is null)
-            {
-                connection.Refuse(MsgId.MsgCsLobbyBedRoomRebuildUnlock, HNINDAOJCKP.LobbyBedroomPreConditionNotFinish);
-                return;
-            }
-
-            if (done.Contains(request.FKDDKKFIKCA))
-            {
-                connection.Refuse(MsgId.MsgCsLobbyBedRoomRebuildUnlock, HNINDAOJCKP.LobbyBedroomUnlockRepeat);
-                return;
-            }
-
-            if (TableFields.List(row, 5).Any(need => need != 0 && !done.Contains(need)))
-            {
-                connection.Refuse(MsgId.MsgCsLobbyBedRoomRebuildUnlock, HNINDAOJCKP.LobbyBedroomPreConditionNotFinish);
-                return;
-            }
-
             List<IMessage> messages = [];
-            Dictionary<uint, int> cost = TableFields.Map(row, 7).Where(p => p.Value > 0).ToDictionary(p => p.Key, p => (int)p.Value);
-            if (cost.Count > 0 && !itemUse.Spend(uid, cost, messages))
+            HNINDAOJCKP error;
+            lock (AccountLock.For(uid))
             {
-                connection.Refuse(MsgId.MsgCsLobbyBedRoomRebuildUnlock, HNINDAOJCKP.ItemNotEnough);
+                try
+                {
+                    // Spend, unlock, ambience and any automatic level rewards must
+                    // commit together, before a disconnected client can retry.
+                    using var transaction = db.Database.BeginTransaction();
+                    error = settle(uid, messages);
+                    if (error == HNINDAOJCKP.None)
+                        transaction.Commit();
+                    else
+                        AccountStateService.InvalidateAfterRollback(uid);
+                }
+                catch
+                {
+                    AccountStateService.InvalidateAfterRollback(uid);
+                    throw;
+                }
+            }
+            if (error != HNINDAOJCKP.None)
+            {
+                connection.Refuse(request, error);
                 return;
             }
-
-            foreach ((uint item, uint count) in TableFields.Map(row, 9))
-                rewardService.Grant(uid, item, (int)count, messages);
-            done.Add(request.FKDDKKFIKCA);
-            accountState.Set(uid, BedroomKey, done);
-            messages.Add(new SC_LobbyBedRoomRebuildUnlock { FKDDKKFIKCA = request.FKDDKKFIKCA });
             connection.SendAutoEncrypted(messages.ToArray());
         }
 
-        private ABOOLELFBEE BedroomState(Connection connection)
-        {
-            ABOOLELFBEE extra = new() { DAAAANLMKAA = 35 };
-            if (connection.Account is not null)
-                extra.HKCFCDNFCAE.AddRange(accountState.Get<List<uint>>(connection.Account.Uid, BedroomKey) ?? []);
-            return extra;
-        }
+        public override void HandleLobbyBedRoomRebuildUnlock(CS_LobbyBedRoomRebuildUnlock request, Connection connection) =>
+            SettleConstruction(connection, MsgId.MsgCsLobbyBedRoomRebuildUnlock,
+                (uid, messages) => Construction.Rebuild(uid, request.FKDDKKFIKCA, messages));
 
-        /// <summary>The parts the player unlocked (LobbyUnlockPart) are added to the room of each part (LobbyPartData col 2) in the build info.</summary>
-        private SC_LobbyGetBuildInfo WithUnlockedParts(Connection connection, SC_LobbyGetBuildInfo info)
-        {
-            if (connection.Account is null)
-                return info;
-
-            // rooms without a cleaning cost (LobbyRoomData column 21 empty, e.g. 110 历战连廊) are open from the start on the official server; the
-            // client cannot clean them (it reads the first cost entry) and showed "clear the area first" on their furniture
-            IEnumerable<uint> freeRooms = tableService.GetTable<LobbyRoomData>()
-                .Where(r => TableFields.Map(r, 21).All(p => p.Value == 0))
-                .Select(r => TableFields.U(r, 1));
-            foreach (uint unlockedRoom in (accountState.Get<List<uint>>(connection.Account.Uid, RoomsKey) ?? []).Concat(freeRooms))
-                if (!info.CPJOGIOCNMM.ContainsKey(unlockedRoom))
-                    info.CPJOGIOCNMM[unlockedRoom] = new OICGGHHHFBI();
-
-            foreach (uint part in accountState.Get<List<uint>>(connection.Account.Uid, PartsKey) ?? [])
-            {
-                IMessage? row = tableService.GetTable<LobbyPartData>().FirstOrDefault(r => TableFields.U(r, 1) == part);
-                if (row is null)
-                    continue;
-
-                uint room = TableFields.U(row, 2);
-                if (!info.CPJOGIOCNMM.TryGetValue(room, out OICGGHHHFBI? entry))
-                    info.CPJOGIOCNMM[room] = entry = new OICGGHHHFBI();
-                if (!entry.KICFGBGNDGF.Contains(part))
-                    entry.KICFGBGNDGF.Add(part);
-            }
-
-            return info;
-        }
-
-        /// <summary>
-        /// Unlocks a lobby part (decoration level of a room): the price is the item map of <c>LobbyPartData</c> col 6 and the part is stored in
-        /// <c>lobby.parts</c>. ASSUMPTION: the chain order of the parts (col 14) is not enforced.
-        /// </summary>
-        public override void HandleLobbyUnlockPart(CS_LobbyUnlockPart request, Connection connection)
-        {
-            if (connection.Account is null)
-                return;
-
-            uint uid = connection.Account.Uid;
-            IMessage? part = tableService.GetTable<LobbyPartData>().FirstOrDefault(r => TableFields.U(r, 1) == request.EGINIIGDCBO);
-            if (part is null)
-            {
-                connection.Refuse(MsgId.MsgCsLobbyUnlockPart, HNINDAOJCKP.LobbyPartLocked);
-                return;
-            }
-
-            List<uint> unlocked = accountState.Get<List<uint>>(uid, PartsKey) ?? [];
-            if (unlocked.Contains(request.EGINIIGDCBO))
-            {
-                connection.Refuse(MsgId.MsgCsLobbyUnlockPart, HNINDAOJCKP.LobbyPartAlreadyUnlocked);
-                return;
-            }
-
-            List<IMessage> messages = [];
-            Dictionary<uint, int> cost = TableFields.Map(part, 6).Where(p => p.Value > 0).ToDictionary(p => p.Key, p => (int)p.Value);
-            if (cost.Count > 0 && !itemUse.Spend(uid, cost, messages))
-            {
-                connection.Refuse(MsgId.MsgCsLobbyUnlockPart, HNINDAOJCKP.ItemNotEnough);
-                return;
-            }
-
-            unlocked.Add(request.EGINIIGDCBO);
-            accountState.Set(uid, PartsKey, unlocked);
-            messages.Add(new SC_LobbyUnlockPart { EGINIIGDCBO = request.EGINIIGDCBO });
-            connection.SendAutoEncrypted(messages.ToArray());
-        }
+        public override void HandleLobbyUnlockPart(CS_LobbyUnlockPart request, Connection connection) =>
+            SettleConstruction(connection, MsgId.MsgCsLobbyUnlockPart,
+                (uid, messages) => Construction.UnlockPart(uid, request.EGINIIGDCBO, connection.GameClockSeconds(), messages));
 
         public override void HandleLobbyGetBuildInfo(CS_LobbyGetBuildInfo request, Connection connection)
         {
-                    LobbyProgress progressNow = connection.Account is null ? new LobbyProgress(49, ILobbyProgressService.BaseExp, []) : lobbyProgress.Get(connection.Account.Uid);
+                    if (connection.Account is null) return;
 
                     connection.Send(
                         new SC_PlayerStatusCounterSync
@@ -428,68 +360,17 @@ namespace Griffin.GameServer.Handlers
                                 new PELLFAAPKOL { SystemId = 63, UniqueId = 1561 },
                             },
                         },
-                        WithUnlockedParts(connection, new SC_LobbyGetBuildInfo
-                        {
-                            CPJOGIOCNMM =
-                            {
-                                [101] = new OICGGHHHFBI { KICFGBGNDGF = { 10131, 10101, 10122, 10123, 10115, 10130, 10108, 10125, 10128, 10132, 10124, 10136, 10116, 10153, 10133 } },
-                                [102] = new OICGGHHHFBI { KICFGBGNDGF = { 10204, 10205, 10212, 10226, 10231, 10211, 10201, 10206, 10218 } },
-                                [103] = new OICGGHHHFBI { KICFGBGNDGF = { 10304, 10302, 10301 } },
-                                [104] = new OICGGHHHFBI { KICFGBGNDGF = { 10401, 10402 } },
-                                [106] = new OICGGHHHFBI { KICFGBGNDGF = { 10601, 10602, 10603, 10607 } },
-                                [107] = new OICGGHHHFBI { KICFGBGNDGF = { 10716, 10701, 10702, 10704, 10703 } },
-                                [109] = new OICGGHHHFBI { KICFGBGNDGF = { } },
-                                [201] = new OICGGHHHFBI { KICFGBGNDGF = { } },
-                                [202] = new OICGGHHHFBI { KICFGBGNDGF = { 20202, 20203 } },
-                            },
-                            Level = progressNow.Level,
-                            CFOCLIHKKJL = { progressNow.ClaimedLevels },
-                            Exp = progressNow.Exp,
-                            KAFLIJKLBKO = BedroomState(connection),
-                        }));
-
+                        Construction.Build(connection.Account.Uid));
         }
 
         public override void HandleLobbyGetSchemeV2(CS_LobbyGetSchemeV2 request, Connection connection)
         {
+            // Keep saved edits. The post-tutorial layout has one selected seat.
             connection.Send(WithStoredScheme(connection, new SC_LobbyGetSchemeV2
             {
                 CNLAIIIHBIK = new AFHDBEJPOHJ
                 {
-                    PKDLBOBNCBJ =
-                    {
-                        [101] = new AGGNMOGPNDI
-                        {
-                            Guns = { },
-                            PPKDIKDPBIG = { },
-                            ThemeId = 0,
-                            HOCKKBJALMM = { },
-                            // No stickers by default: the walls of the capture carried stickers of that account, which this one does not own, and
-                            // the client counts every placed sticker against the owned ones before saving any wall ("Insuficiente", R-123).
-                            JOCPKDIKBPF = { },
-                        },
-                        [102] = new AGGNMOGPNDI
-                        {
-                            Guns = { },
-                            PPKDIKDPBIG =
-                            {
-                                [10202] = 202802,
-                                [10204] = 113204,
-                                [10201] = 202801,
-                            },
-                            ThemeId = 0,
-                            HOCKKBJALMM = { },
-                            JOCPKDIKBPF = { },
-                        },
-                    },
-                    Name = "",
-                },
-                MPDOHKILMCA =
-                {
-                    new AFHDBEJPOHJ { PKDLBOBNCBJ = { }, Name = "" },
-                    new AFHDBEJPOHJ { PKDLBOBNCBJ = { }, Name = "" },
-                    new AFHDBEJPOHJ { PKDLBOBNCBJ = { }, Name = "" },
-                    new AFHDBEJPOHJ { PKDLBOBNCBJ = { }, Name = "" },
+                    PKDLBOBNCBJ = { [102] = new AGGNMOGPNDI { PPKDIKDPBIG = { [10204] = 113204 } } },
                 },
             }));
         }
@@ -538,6 +419,7 @@ namespace Griffin.GameServer.Handlers
             if (RemoveCapturedStickers(stored))
                 accountState.Set(connection.Account.Uid, SchemeKey, Convert.ToBase64String(stored.ToByteArray()));
             ApplyScheme(reply.CNLAIIIHBIK, stored);
+            Construction.HideLockedSlots(connection.Account.Uid, reply.CNLAIIIHBIK);
             return reply;
         }
 
@@ -592,15 +474,44 @@ namespace Griffin.GameServer.Handlers
         /// The client sends only what changed (here two rooms with the layers or costumes edited), so each room is merged into the saved one: maps
         /// per key, characters and theme when present (ASSUMPTION A-22). The saved scheme is returned by <c>LobbyGetSchemeV2</c>.
         /// </summary>
+        // Only a changed placement counts. The client resends unchanged
+        // rooms, and retries can arrive after the original reply was lost.
+        internal static bool SaveScheme(IAccountStateService state, uint uid, AFHDBEJPOHJ changes)
+        {
+            lock (AccountLock.For(uid))
+            {
+                AFHDBEJPOHJ saved = state.Get<string>(uid, SchemeKey) is { } text ? AFHDBEJPOHJ.Parser.ParseFrom(Convert.FromBase64String(text)) : new AFHDBEJPOHJ();
+                bool edited = false;
+                foreach (var (room, edit) in changes.PKDLBOBNCBJ)
+                {
+                    saved.PKDLBOBNCBJ.TryGetValue(room, out var current);
+                    foreach (var (slot, value) in edit.PPKDIKDPBIG)
+                    {
+                        uint previous = current is not null && current.PPKDIKDPBIG.TryGetValue(slot, out uint item)
+                            ? item : room == 102 && slot == 10204 ? 113204u : 0u;
+                        if (value != previous) edited = true;
+                    }
+                    foreach (var (slot, wall) in edit.JOCPKDIKBPF)
+                        if (current is null || !current.JOCPKDIKBPF.TryGetValue(slot, out var old) || !wall.Equals(old)) edited = true;
+                }
+                ApplyScheme(saved, changes);
+                state.Set(uid, SchemeKey, Convert.ToBase64String(saved.ToByteArray()));
+                return edited;
+            }
+        }
+
         public override void HandleLobbySetSchemeV2(CS_LobbySetSchemeV2 request, Connection connection)
         {
-            if (connection.Account is not null && request.PNMFJCGGKNC is { } changes)
+            if (connection.Account is not null && request.PNMFJCGGKNC is { } input)
             {
-                uint uid = connection.Account.Uid;
-                AFHDBEJPOHJ saved = accountState.Get<string>(uid, SchemeKey) is { } text ? AFHDBEJPOHJ.Parser.ParseFrom(Convert.FromBase64String(text)) : new AFHDBEJPOHJ();
-                ApplyScheme(saved, changes);
-
-                accountState.Set(uid, SchemeKey, Convert.ToBase64String(saved.ToByteArray()));
+                var changes = input.Clone();
+                Construction.HideLockedSlots(connection.Account.Uid, changes);
+                var reply = new SC_LobbySetSchemeV2 { PNMFJCGGKNC = changes };
+                if (SaveScheme(accountState, connection.Account.Uid, changes))
+                    AddHeat(connection, 99006, () => connection.Send(reply));
+                else
+                    connection.Send(reply);
+                return;
             }
 
             connection.Send(new SC_LobbySetSchemeV2 { PNMFJCGGKNC = request.PNMFJCGGKNC });
@@ -672,15 +583,10 @@ namespace Griffin.GameServer.Handlers
                     });
         }
 
-        /// <summary>Daily and weekly heat of the lobby (ASSUMPTION A-17: field 1 = today, 2 = week, as in <c>SC_LobbyQuestHeatUpdate</c>).</summary>
         public override void HandleLobbyGetQuestInfo(CS_LobbyGetQuestInfo request, Connection connection)
         {
             LobbyHeatSnapshot snapshot = connection.Account is null ? new LobbyHeatSnapshot(0, 0, false, [], new Dictionary<uint, uint>()) : heat.Get(connection.Account.Uid, connection.GameClockSeconds());
-            SC_LobbyGetQuestInfo reply = new() { PAKHJDKPENP = snapshot.Today, LNJNKGNGBAC = snapshot.Week };
-            reply.GKPAAEMKODB.AddRange(snapshot.Claimed);
-            foreach ((uint source, uint count) in snapshot.Counts)
-                reply.KCABBIEIGCJ[source] = count;
-            connection.Send(reply);
+            connection.Send(LobbyHeatService.QuestInfo(snapshot));
         }
 
         /// <summary>Counts a lobby activity as heat and tells the client (also pays the first-interaction reward of the day).</summary>
@@ -723,78 +629,46 @@ namespace Griffin.GameServer.Handlers
             });
         }
 
+        private static readonly uint[] LegacyGroups = [1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1010, 2002, 2003, 2004, 2005, 2006, 2007, 2008, 2010, 3007, 10031, 10041, 10051, 10081, 10091, 10101, 10102, 30100, 30200, 30300, 30310, 30410, 30510, 30610, 30710, 30810, 30900, 31000, 31010, 31110, 31210, 31310, 31910];
+        private const string TutorialGroups = "lobby.tutorial.groups";
+        private const string TutorialPages = "lobby.tutorial.pages";
+        private const string TriggeredEvents = "lobby.events.triggered";
+
+        private void RememberTutorial(uint uid, string key, IEnumerable<uint> ids)
+        {
+            lock (AccountLock.For(uid))
+            {
+                var known = accountState.Get<List<uint>>(uid, key) ?? [];
+                accountState.Set(uid, key, known.Union(ids).ToList());
+            }
+        }
+
         public override void HandleLobbyTutorialInfo(CS_LobbyTutorialInfo request, Connection connection)
         {
-                    connection.Send(1, new SC_LobbyTutorialInfo
-                    {
-                        Sends =
-                        {
-                            [100210] = true,
-                            [100306] = true,
-                            [100307] = true,
-                            [100407] = true,
-                            [200210] = true,
-                            [200306] = true,
-                            [200307] = true,
-                            [200407] = true,
-                        },
-                        DIPIDKNFNPH =
-                        {
-                            [1001] = true,
-                            [1002] = true,
-                            [1003] = true,
-                            [1004] = true,
-                            [1005] = true,
-                            [1006] = true,
-                            [1007] = true,
-                            [1008] = true,
-                            [1010] = true,
-                            [2002] = true,
-                            [2003] = true,
-                            [2004] = true,
-                            [2005] = true,
-                            [2006] = true,
-                            [2007] = true,
-                            [2008] = true,
-                            [2010] = true,
-                            [3007] = true,
-                            [10031] = true,
-                            [10041] = true,
-                            [10051] = true,
-                            [10081] = true,
-                            [10091] = true,
-                            [10101] = true,
-                            [10102] = true,
-                            [30100] = true,
-                            [30200] = true,
-                            [30300] = true,
-                            [30310] = true,
-                            [30410] = true,
-                            [30510] = true,
-                            [30610] = true,
-                            [30710] = true,
-                            [30810] = true,
-                            [30900] = true,
-                            [31000] = true,
-                            [31010] = true,
-                            [31110] = true,
-                            [31210] = true,
-                            [31310] = true,
-                            [31910] = true,
-                        },
-                    });
+            if (connection.Account is null) return;
+            uint uid = connection.Account.Uid;
+            SC_LobbyTutorialInfo reply = new();
+            foreach (uint page in new uint[] { 100210, 100306, 100307, 100407, 200210, 200306, 200307, 200407 }
+                .Concat(accountState.Get<List<uint>>(uid, TutorialPages) ?? []))
+                reply.Sends[page] = true;
+            foreach (uint group in new uint[] { 1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1010, 2002, 2003,
+                2004, 2005, 2006, 2007, 2008, 2010, 3007, 10031, 10041, 10051, 10081, 10091, 10101, 10102, 30410 }
+                .Concat(accountState.Get<List<uint>>(uid, TutorialGroups) ?? []))
+                reply.DIPIDKNFNPH[group] = true;
+            if (!accountState.Get<bool>(uid, LobbyProgressService.NewFloorKey))
+                foreach (uint group in LegacyGroups) reply.DIPIDKNFNPH[group] = true;
+            connection.Send(1, reply);
         }
 
         public override void HandleLobbyTutorialFinish(CS_LobbyTutorialFinish request, Connection connection)
         {
-            connection.Send(new SC_LobbyTutorialFinish
-            {
-                Groups = { request.Groups },
-            });
+            if (connection.Account is not null) RememberTutorial(connection.Account.Uid, TutorialGroups, request.Groups);
+            connection.Send(new SC_LobbyTutorialFinish { Groups = { request.Groups } });
         }
 
         public override void HandleLobbyTutorialSend(CS_LobbyTutorialSend request, Connection connection)
         {
+            if (connection.Account is not null) RememberTutorial(connection.Account.Uid, TutorialPages, [request.PageId]);
             connection.Send(new SC_LobbyTutorialSend
             {
                 KMHOOBIHPPE = { { request.PageId, 1u } },
@@ -1692,42 +1566,9 @@ namespace Griffin.GameServer.Handlers
             AddHeat(connection, level == 1 ? 99009u : 99010u);
         }
 
-        private const string RoomsKey = "lobby.rooms";
-
-        /// <summary>The rooms the build info lists from the start (the others are cleaned and paid for from the build list).</summary>
-        private static readonly uint[] StartingRooms = [101, 102, 103, 104, 106, 107, 109, 201, 202];
-
-        /// <summary>
-        /// "Clean" a room of the build list (洗浴间...): the price is <c>LobbyRoomData</c> column 21 (item, amount; 30 x item 202 for the bathroom) and the room is kept in
-        /// <c>lobby.rooms</c> and listed in the build info (A-103). It used to be refused with "already unlocked" (error -18008, "undefined:18008" in the client).
-        /// </summary>
-        public override void HandleLobbyUnlockRoom(CS_LobbyUnlockRoom request, Connection connection)
-        {
-            if (connection.Account is null)
-                return;
-
-            uint uid = connection.Account.Uid;
-            IMessage? room = tableService.GetTable<LobbyRoomData>().FirstOrDefault(r => TableFields.U(r, 1) == request.IAAPPCGFLMD);
-            List<uint> unlocked = accountState.Get<List<uint>>(uid, RoomsKey) ?? [];
-            if (room is null || StartingRooms.Contains(request.IAAPPCGFLMD) || unlocked.Contains(request.IAAPPCGFLMD))
-            {
-                connection.Refuse(MsgId.MsgCsLobbyUnlockRoom, room is null ? HNINDAOJCKP.LobbyRoomLocked : HNINDAOJCKP.LobbyRoomAlreadyUnlocked);
-                return;
-            }
-
-            List<IMessage> messages = [];
-            Dictionary<uint, int> cost = TableFields.Map(room, 21).Where(p => p.Value > 0).ToDictionary(p => p.Key, p => (int)p.Value);
-            if (cost.Count > 0 && !itemUse.Spend(uid, cost, messages))
-            {
-                connection.Refuse(MsgId.MsgCsLobbyUnlockRoom, HNINDAOJCKP.ItemNotEnough);
-                return;
-            }
-
-            unlocked.Add(request.IAAPPCGFLMD);
-            accountState.Set(uid, RoomsKey, unlocked);
-            messages.Add(new SC_LobbyUnlockRoom { IAAPPCGFLMD = request.IAAPPCGFLMD, Info = new OICGGHHHFBI() });
-            connection.SendAutoEncrypted(messages.ToArray());
-        }
+        public override void HandleLobbyUnlockRoom(CS_LobbyUnlockRoom request, Connection connection) =>
+            SettleConstruction(connection, MsgId.MsgCsLobbyUnlockRoom,
+                (uid, messages) => Construction.UnlockRoom(uid, request.IAAPPCGFLMD, connection.GameClockSeconds(), messages));
 
         /// <summary>Level rewards (see <see cref="ILobbyProgressService"/>).</summary>
         public override void HandleLobbyClaimLevelReward(CS_LobbyClaimLevelReward request, Connection connection)
@@ -1744,7 +1585,7 @@ namespace Griffin.GameServer.Handlers
             }
 
             SC_LobbyClaimLevelReward response = new();
-            response.CFOCLIHKKJL.AddRange(done);
+            response.CFOCLIHKKJL.AddRange(lobbyProgress.Get(connection.Account.Uid).ClaimedLevels);
             messages.Add(response);
             connection.SendAutoEncrypted(messages.ToArray());
         }
@@ -1792,9 +1633,12 @@ namespace Griffin.GameServer.Handlers
         }
 
         // ---- affection earned while a character is in the lobby: this server does not accumulate it (see LobbySetGun), so a claim
-        // gives nothing (0 gained) and restarts the clock; no value is invented.
-        public override void HandleLobbyClaimSingleLove(CS_LobbyClaimSingleLove request, Connection connection) =>
+        // gives no extra affection. Collecting still counts for activity-room heat.
+        public override void HandleLobbyClaimSingleLove(CS_LobbyClaimSingleLove request, Connection connection)
+        {
             connection.Send(new SC_LobbyClaimSingleLove { GunId = request.GunId, PBAHFGJLCEJ = 0, PLNPMMBGMLB = DateTimeOffset.UtcNow.ToUnixTimeSeconds() });
+            if (request.GunId != 0) AddHeat(connection, 99007);
+        }
 
         public override void HandleLobbyClaimAllLove(CS_LobbyClaimAllLove request, Connection connection)
         {
@@ -1807,7 +1651,8 @@ namespace Griffin.GameServer.Handlers
                     response.PLNPMMBGMLB[gun] = now;
                 }
 
-            connection.Send(response);
+            if (connection.Account is null) connection.Send(response);
+            else AddHeat(connection, 99007, () => connection.Send(response));
         }
 
         // 3d dorm lobby missing handler impl starts here
@@ -1908,8 +1753,6 @@ namespace Griffin.GameServer.Handlers
         public override void HandleLobbyMessageBoardLike(CS_LobbyMessageBoardLike request, Connection connection)
         {
             connection.Send(new SC_LobbyMessageBoardLike { Timestamp = request.Timestamp, DOIFGIIIKJD = request.DOIFGIIIKJD });
-            if (request.DOIFGIIIKJD)
-                AddHeat(connection, 99007);
         }
 
         public override void HandleLobbyMessageBoardCreate(CS_LobbyMessageBoardCreate request, Connection connection)
@@ -2069,38 +1912,40 @@ namespace Griffin.GameServer.Handlers
             connection.Send(response);
         }
 
-        /// <summary>
-        /// A lobby event (<c>LobbyEventData</c>, col 17 = reward list: lobby experience, tokens, gold) was played to its end. ASSUMPTION (A-18): the reward
-        /// is paid once per event and game day, the answer repeats the event id.
-        /// </summary>
+        // Intro events with a lobby EXP reward are one-time goals. Preserve the
+        // existing daily settlement rule for ordinary repeatable anecdotes.
         public override void HandleLobbyFinishEvent(CS_LobbyFinishEvent request, Connection connection)
         {
-            if (connection.Account is null)
-                return;
-
+            if (connection.Account is null) return;
             uint uid = connection.Account.Uid;
-            IMessage? row = tableService.GetTable<LobbyEventData>().FirstOrDefault(r => TableFields.U(r, 1) == request.EventId);
+            uint id = request.EventId;
             List<IMessage> messages = [];
-            HashSet<uint> finished = accountState.Get<HashSet<uint>>(uid, FinishedEventsKey) ?? [];
-            if (finished.Add(request.EventId))
-                accountState.Set(uid, FinishedEventsKey, finished);
-            if (row is not null)
+            lock (AccountLock.For(uid))
             {
-                Dictionary<string, List<uint>> done = accountState.Get<Dictionary<string, List<uint>>>(uid, "lobby.events.done") ?? [];
-                string day = GameDay.Key();
-                done = done.Where(p => p.Key == day).ToDictionary(p => p.Key, p => p.Value);
-                List<uint> today = done.GetValueOrDefault(day) ?? [];
-                if (!today.Contains(request.EventId))
+                var row = tableService.GetTable<LobbyEventData>().FirstOrDefault(r => TableFields.U(r, 1) == id);
+                if (row is not null)
                 {
-                    foreach ((uint item, uint count) in TableFields.Map(row, 17))
-                        rewardService.Grant(uid, item, (int)count, messages);
-                    today.Add(request.EventId);
-                    done[day] = today;
-                    accountState.Set(uid, "lobby.events.done", done);
+                    HashSet<uint> finished = new(accountState.Get<HashSet<uint>>(uid, FinishedEventsKey) ?? []);
+                    bool freshFloor = accountState.Get<bool>(uid, LobbyProgressService.NewFloorKey);
+                    bool first = finished.Add(id) && !(freshFloor && id == 30400);
+                    var rewards = TableFields.Map(row, 17).ToArray();
+                    bool intro = rewards.Any(r => r.Key == ILobbyProgressService.ExpItem);
+                    string day = GameDay.Key();
+                    var previous = accountState.Get<Dictionary<string, List<uint>>>(uid, "lobby.events.done");
+                    List<uint> today = new(previous?.GetValueOrDefault(day) ?? []);
+                    if (!today.Contains(id) && (!intro || first))
+                    {
+                        foreach (var (item, count) in rewards)
+                            rewardService.Grant(uid, item, checked((int)count), messages);
+                        today.Add(id);
+                        accountState.Set(uid, "lobby.events.done", new Dictionary<string, List<uint>> { [day] = today });
+                        if (TableFields.U(row, 4) == 3)
+                            messages.AddRange(heat.Add(uid, 503, connection.GameClockSeconds()));
+                    }
+                    if (first) accountState.Set(uid, FinishedEventsKey, finished);
                 }
             }
-
-            messages.Add(new SC_LobbyFinishEvent { EventId = request.EventId });
+            messages.Add(new SC_LobbyFinishEvent { EventId = id });
             connection.SendAutoEncrypted(messages.ToArray());
         }
 
@@ -2146,6 +1991,9 @@ namespace Griffin.GameServer.Handlers
 
         public override void HandleLobbyTriggerEvent(CS_LobbyTriggerEvent request, Connection connection)
         {
+            if (connection.Account is not null && accountState.Get<bool>(connection.Account.Uid, LobbyProgressService.NewFloorKey)
+                && tableService.GetTable<LobbyEventData>().Any(r => TableFields.U(r, 1) == request.HIOILHEPJCK))
+                RememberTutorial(connection.Account.Uid, TriggeredEvents, [request.HIOILHEPJCK]);
             connection.Send(new SC_LobbyTriggerEvent
             {
                 ABAPKEKAPCJ = new KMIAGEBIMIP

@@ -8,12 +8,9 @@ namespace Griffin.GameServer.Services
     public sealed record LobbyHeatSnapshot(uint Today, uint Week, bool FirstClaimed, IReadOnlyList<uint> Claimed, IReadOnlyDictionary<uint, uint> Counts, uint Total = 0);
 
     /// <summary>
-    /// Lobby heat. Every lobby activity (interactions with a character, cooking, watering plants, upgrades, messages...) is a row of
-    /// <c>LobbyDailyHeatData</c> (1 = source id, 2 = heat given, 3 = times per day that count, 0 = every time). The heat of a day is limited by
-    /// <c>LobbyConfigData</c> col 15 (100) and the one of a week by col 16 (400); <c>LobbyWeeklyRewardData</c> (1 = id, 2 = heat needed,
-    /// 3 = reward) pays the weekly rewards. ASSUMPTIONS (docs/assumptions.md A-17): those columns, the daily cap 100 / weekly cap 400, the
-    /// Monday 05:00 China week start (same reset hour as <see cref="GameDay"/>), and that the "first interaction of the day" reward is
-    /// <c>LobbyConfigData</c> col 13, paid with the first heat of the day.
+    /// Activity-room heat. The initial snapshot sends week then day, while
+    /// live notifications send day then week. Source IDs are in field 4 of
+    /// the notification. Furniture edits and unlocks can each count repeatedly.
     /// </summary>
     public interface ILobbyHeatService : IGameService
     {
@@ -29,7 +26,23 @@ namespace Griffin.GameServer.Services
     public sealed class LobbyHeatService(ITableService tableService, IAccountStateService accountState, IRewardService rewardService) : ILobbyHeatService
     {
         private const string StateKey = "lobby.heat";
-        private static readonly System.Collections.Concurrent.ConcurrentDictionary<uint, object> Locks = new();
+
+        public static SC_LobbyGetQuestInfo QuestInfo(LobbyHeatSnapshot snapshot)
+        {
+            SC_LobbyGetQuestInfo reply = new() { PAKHJDKPENP = snapshot.Week, LNJNKGNGBAC = snapshot.Today };
+            reply.GKPAAEMKODB.AddRange(snapshot.Claimed);
+            foreach ((uint source, uint count) in snapshot.Counts)
+                reply.KCABBIEIGCJ[source] = count;
+            return reply;
+        }
+
+        private static SC_LobbyQuestHeatUpdate Update(HeatState state, uint source) => new()
+        {
+            IHGKOKKEKDJ = state.Today,
+            ELMAEDKKCGF = state.WeekHeat,
+            MODEFLLOFOL = source,
+            NGCBPMPCMMJ = state.FirstClaimed,
+        };
 
         public sealed class HeatState
         {
@@ -78,7 +91,7 @@ namespace Griffin.GameServer.Services
 
         public LobbyHeatSnapshot Get(uint uid, long now)
         {
-            lock (Locks.GetOrAdd(uid, static _ => new object()))
+            lock (AccountLock.For(uid))
             {
                 HeatState s = Load(uid, now);
                 return new LobbyHeatSnapshot(s.Today, s.WeekHeat, s.FirstClaimed, s.Claimed.ToList(), new Dictionary<uint, uint>(s.Counts), s.TotalHeat.GetValueOrDefault());
@@ -92,10 +105,13 @@ namespace Griffin.GameServer.Services
             if (row is null)
                 return messages;
 
-            lock (Locks.GetOrAdd(uid, static _ => new object()))
+            lock (AccountLock.For(uid))
             {
                 HeatState state = Load(uid, now);
-                uint limit = TableFields.U(row, 3);
+                // Column 3 is a flag. The two observed edits (layout and
+                // wall) both paid 5, and both unlocks were in the count map.
+                // Retain the existing policy for unrelated activities.
+                uint limit = source is 99006 or 99016 ? 0 : TableFields.U(row, 3);
                 uint done = state.Counts.GetValueOrDefault(source);
                 if (limit != 0 && done >= limit)
                     return messages;
@@ -108,26 +124,25 @@ namespace Griffin.GameServer.Services
                     return messages;
                 }
 
-                state.Today += heat;
-                state.WeekHeat += heat;
-                state.TotalHeat = (uint)Math.Min(uint.MaxValue, (ulong)state.TotalHeat.GetValueOrDefault() + heat);
                 if (!state.FirstClaimed)
                 {
                     state.FirstClaimed = true;
                     if (Config is { } config)
+                    {
+                        List<(uint ItemId, int Count)> obtained = [];
                         foreach ((uint item, uint count) in TableFields.Map(config, 13))
-                            rewardService.Grant(uid, item, (int)count, messages);
+                            if (rewardService.Grant(uid, item, checked((int)count), messages).Granted)
+                                obtained.Add((item, (int)count));
+                        PurchaseFeedback.Add(messages, obtained);
+                    }
+                    // The first daily grant is signalled before counting the action.
+                    messages.Add(Update(state, source));
                 }
-
+                state.Today += heat;
+                state.WeekHeat += heat;
+                state.TotalHeat = (uint)Math.Min(uint.MaxValue, (ulong)state.TotalHeat.GetValueOrDefault() + heat);
                 accountState.Set(uid, StateKey, state);
-                messages.Add(new SC_LobbyQuestHeatUpdate
-                {
-                    IHGKOKKEKDJ = state.Today,
-                    ELMAEDKKCGF = state.WeekHeat,
-                    EKMDGLKBILM = source,
-                    MODEFLLOFOL = heat,
-                    NGCBPMPCMMJ = state.FirstClaimed,
-                });
+                messages.Add(Update(state, source));
             }
 
             return messages;
@@ -137,7 +152,7 @@ namespace Griffin.GameServer.Services
         {
             error = HNINDAOJCKP.LobbyWeeklyHeatNotEnough;
             List<uint> done = [];
-            lock (Locks.GetOrAdd(uid, static _ => new object()))
+            lock (AccountLock.For(uid))
             {
                 HeatState state = Load(uid, now);
                 foreach (uint id in ids.Distinct())

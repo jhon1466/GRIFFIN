@@ -35,6 +35,14 @@ namespace Griffin.GameServer.Services
         private static readonly ConcurrentDictionary<(uint Uid, string Key), (object Value, long ExpiresAt)> Cache = new();
         private static long lastPruneTicks;
 
+        // A failed construction transaction has rolled back its writes. Drop any
+        // values cached by this account's request before allowing a retry.
+        internal static void InvalidateAfterRollback(uint uid)
+        {
+            foreach (var key in Cache.Keys)
+                if (key.Uid == uid) Cache.TryRemove(key, out _);
+        }
+
         public T? Get<T>(uint accountUid, string key)
         {
             long now = Environment.TickCount64;

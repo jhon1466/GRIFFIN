@@ -1,3 +1,4 @@
+using Griffin.GameServer.Extensions;
 using Griffin.Common.Networking;
 using Griffin.Common.Packets;
 
@@ -8,7 +9,7 @@ namespace Griffin.GameServer.Services
     /// 29055 = {1: {map wall id → wall}}; 29056 saves one wall {1: id, 2: wall} and expects 29057 with the same body. They were answered
     /// empty, so what was put on a wall was gone after a restart. Each wall is kept per account as the bytes the client sent.
     /// </summary>
-    public sealed class CustomwallRawHandler(IAccountStateService accountState) : IRawPacketHandler
+    public sealed class CustomwallRawHandler(IAccountStateService accountState, ILobbyHeatService heat) : IRawPacketHandler
     {
         private const ushort GetInfo = 29054, GetInfoReply = 29055, Set = 29056, SetReply = 29057;
         private const string Key = "lobby.customwall";
@@ -22,13 +23,20 @@ namespace Griffin.GameServer.Services
             if (rawMsgId == Set)
             {
                 (uint id, byte[]? wall) = ReadSet(payload);
+                List<Google.Protobuf.IMessage> changes = [];
                 lock (AccountLock.For(uid))
                 {
                     Dictionary<uint, string> walls = accountState.Get<Dictionary<uint, string>>(uid, Key) ?? [];
-                    walls[id] = Convert.ToBase64String(wall ?? []);
-                    accountState.Set(uid, Key, walls);
+                    string encoded = Convert.ToBase64String(wall ?? []);
+                    if (id != 0 && walls.GetValueOrDefault(id, "") != encoded)
+                    {
+                        walls[id] = encoded;
+                        accountState.Set(uid, Key, walls);
+                        changes = heat.Add(uid, 99006, connection.GameClockSeconds());
+                    }
                 }
 
+                if (changes.Count > 0) connection.SendAutoEncrypted(changes.ToArray());
                 connection.SendRawPacket(SetReply, payload);
                 return true;
             }
