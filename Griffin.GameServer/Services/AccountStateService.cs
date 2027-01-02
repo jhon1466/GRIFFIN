@@ -38,6 +38,14 @@ namespace Griffin.GameServer.Services
         // A multi-table writer must evict only after its database transaction commits.
         public static void Invalidate(uint accountUid, string key) => Cache.TryRemove((accountUid, key), out _);
 
+        // A failed construction transaction has rolled back its writes. Drop any
+        // values cached by this account's request before allowing a retry.
+        internal static void InvalidateAfterRollback(uint uid)
+        {
+            foreach (var key in Cache.Keys)
+                if (key.Uid == uid) Cache.TryRemove(key, out _);
+        }
+
         public T? Get<T>(uint accountUid, string key)
         {
             long now = Environment.TickCount64;

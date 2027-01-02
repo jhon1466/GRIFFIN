@@ -6,77 +6,125 @@ namespace Griffin.GameServer.Services
 {
     public sealed record LobbyProgress(uint Level, ulong Exp, IReadOnlyList<uint> ClaimedLevels);
 
-    /// <summary>
-    /// Lobby (dormitory) level and its rewards. <c>LobbyLevelExpData</c>: 1 = level, 2 = accumulated experience, 3 = reward list.
-    /// Assumptions: the base state is the one the server has always announced (experience 40360, rewards of levels 2..49
-    /// already claimed) plus the item 201 ("大休息室经验", the lobby experience item) the account owns, so any reward that grants
-    /// that item raises the lobby level; claimed levels are stored in <c>lobby.levels</c>. The weekly heat (<c>LobbyWeeklyRewardData</c>)
-    /// has no source on this server and stays 0, so weekly rewards are refused.
-    /// </summary>
     public interface ILobbyProgressService : IGameService
     {
         const ulong BaseExp = 40360;
         const uint ExpItem = 201;
 
         LobbyProgress Get(uint uid);
-
-        /// <summary>Claims the rewards of the given levels; returns the claimed ones (empty when nothing is claimable).</summary>
+        void InitializeNew(uint uid);
+        void AddExperience(uint uid, uint amount, List<IMessage> messages);
         IReadOnlyList<uint> Claim(uint uid, IEnumerable<uint> levels, List<IMessage> messages, out HNINDAOJCKP error);
     }
 
+    /// <summary>The authoritative balance is item 201. Send the new level and cumulative
+    /// experience even when a grant does not cross a level boundary.</summary>
     public sealed class LobbyProgressService(
         ITableService tableService,
         IAccountStateService accountState,
         IItemService itemService,
         IRewardService rewardService) : ILobbyProgressService
     {
+        internal const string NewFloorKey = "lobby.tutorial-start.v1";
         private const string StateKey = "lobby.levels";
+
+        // Called once for a newly created fresh-start account. Only carry over permanent
+        // lobby tutorial progress, never a captured player's daily/weekly counters.
+        public void InitializeNew(uint uid)
+        {
+            lock (AccountLock.For(uid))
+            {
+                if (accountState.Get<bool>(uid, NewFloorKey)) return;
+                // Seed the three owned items directly. Their ambience is already included.
+                foreach (var (id, amount) in new (uint, int)[] {
+                    (201, 770), (202, 10), (1610000, 360), (1620003, 1), (1620004, 1), (1620064, 1)
+                })
+                {
+                    int missing = amount - itemService.GetBalance(uid, id);
+                    if (missing > 0)
+                    {
+                        var row = tableService.GetTable<ItemData>().Single(x => x.Id == id);
+                        itemService.Grant(uid, id, row.Type, missing);
+                    }
+                }
+                accountState.Set(uid, StateKey, new List<uint> { 2, 3 });
+                accountState.Set(uid, NewFloorKey, true);
+            }
+        }
 
         public LobbyProgress Get(uint uid)
         {
-            ulong baseExp = FreshStartOptions.IsEnabled ? 0UL : ILobbyProgressService.BaseExp;
-            ulong exp = baseExp
+            // Store delivery can run outside the player's network request.
+            bool fresh = accountState.Get<bool?>(uid, FreshStartOptions.StateKey) ?? FreshStartOptions.IsFresh(uid);
+            ulong exp = (fresh ? 0UL : ILobbyProgressService.BaseExp)
                 + (ulong)Math.Max(0, itemService.GetBalance(uid, ILobbyProgressService.ExpItem));
             uint level = 1;
-            foreach (IMessage row in tableService.GetTable<LobbyLevelExpData>().OrderBy(r => TableFields.U(r, 1)))
-                if (TableFields.U(row, 2) <= exp || TableFields.U(row, 1) == 1)
-                    level = TableFields.U(row, 1);
+            foreach (var row in tableService.GetTable<LobbyLevelExpData>())
+                if (TableFields.U(row, 2) <= exp)
+                    level = Math.Max(level, TableFields.U(row, 1));
 
-            List<uint> claimed = FreshStartOptions.IsEnabled
-                ? []
-                : Enumerable.Range(2, 48).Select(l => (uint)l).ToList();
-            claimed.AddRange(accountState.Get<List<uint>>(uid, StateKey) ?? []);
-            return new LobbyProgress(level, exp, claimed.Distinct().OrderBy(l => l).ToList());
+            var claimed = new HashSet<uint>(accountState.Get<List<uint>>(uid, StateKey) ?? []);
+            if (!fresh) claimed.UnionWith(Enumerable.Range(2, 48).Select(n => (uint)n));
+            return new LobbyProgress(level, exp, claimed.Order().ToArray());
+        }
+
+        public void AddExperience(uint uid, uint amount, List<IMessage> messages)
+        {
+            if (amount == 0) return;
+            lock (AccountLock.For(uid))
+            {
+                var before = Get(uid);
+                const uint id = ILobbyProgressService.ExpItem;
+                var row = tableService.GetTable<ItemData>().Single(x => x.Id == id);
+                itemService.Grant(uid, id, row.Type, checked((int)amount));
+                var after = Get(uid);
+                messages.Add(new SC_LobbyUpGrade { JLHFICPMAEI = after.Level, JKGBIKEDACK = after.Exp });
+                if (after.Level <= before.Level) return;
+
+                // The client expects automatic payout and a cumulative claim list.
+                // Never pay earlier, unclaimed levels as part of a new win.
+                var levels = Enumerable.Range((int)before.Level + 1, (int)(after.Level - before.Level)).Select(i => (uint)i);
+                if (Claim(uid, levels, messages, out _).Count > 0)
+                    messages.Add(ClaimedMessage(uid));
+            }
+        }
+
+        internal SC_LobbyClaimLevelReward ClaimedMessage(uint uid)
+        {
+            var response = new SC_LobbyClaimLevelReward();
+            response.CFOCLIHKKJL.AddRange(Get(uid).ClaimedLevels);
+            return response;
         }
 
         public IReadOnlyList<uint> Claim(uint uid, IEnumerable<uint> levels, List<IMessage> messages, out HNINDAOJCKP error)
         {
-            error = HNINDAOJCKP.LobbyLevelRewardClaimed;
-            LobbyProgress progress = Get(uid);
-            List<uint> stored = accountState.Get<List<uint>>(uid, StateKey) ?? [];
-            List<uint> done = [];
-            foreach (uint level in levels.Distinct())
+            lock (AccountLock.For(uid))
             {
-                if (progress.ClaimedLevels.Contains(level))
-                    continue;
-
-                IMessage? row = tableService.GetTable<LobbyLevelExpData>().FirstOrDefault(r => TableFields.U(r, 1) == level);
-                if (row is null || level > progress.Level)
+                error = HNINDAOJCKP.LobbyLevelRewardClaimed;
+                var progress = Get(uid);
+                List<uint> done = [];
+                foreach (uint level in levels.Distinct().Order())
                 {
-                    error = HNINDAOJCKP.LobbyLevelNotEnough;
-                    continue;
+                    if (progress.ClaimedLevels.Contains(level)) continue;
+                    var row = tableService.GetTable<LobbyLevelExpData>().FirstOrDefault(r => TableFields.U(r, 1) == level);
+                    if (row is null || level > progress.Level)
+                    {
+                        error = HNINDAOJCKP.LobbyLevelNotEnough;
+                        continue;
+                    }
+                    foreach ((uint item, uint count) in TableFields.Map(row, 3))
+                        rewardService.Grant(uid, item, checked((int)count), messages);
+                    done.Add(level);
                 }
-
-                foreach ((uint item, uint count) in TableFields.Map(row, 3))
-                    rewardService.Grant(uid, item, (int)count, messages);
-
-                stored.Add(level);
-                done.Add(level);
+                if (done.Count > 0)
+                {
+                    // A level reward can itself be a new piece of furniture with XP.
+                    var stored = accountState.Get<List<uint>>(uid, StateKey) ?? [];
+                    accountState.Set(uid, StateKey, stored.Union(done).Order().ToList());
+                    error = HNINDAOJCKP.None;
+                }
+                return done;
             }
-
-            if (done.Count > 0)
-                accountState.Set(uid, StateKey, stored);
-            return done;
         }
     }
 }

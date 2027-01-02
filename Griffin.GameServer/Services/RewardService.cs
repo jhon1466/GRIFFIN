@@ -17,7 +17,12 @@ namespace Griffin.GameServer.Services
         IReadOnlyList<uint>? ModIds = null,
         uint TranItem = 0,
         uint TranCount = 1,
-        bool FirstWeapon = false);
+        bool FirstWeapon = false)
+    {
+        // For the shop's single obtained-items window. This is the actual
+        // incremental credit, not the cumulative value in SC_LobbyUpGrade.
+        public uint LobbyExperience { get; init; }
+    }
 
     /// <summary>
     /// Gives items to an account from an item id, the way the shop, gacha, mail and quests all need it: characters (with
@@ -27,6 +32,9 @@ namespace Griffin.GameServer.Services
     public interface IRewardService : IGameService
     {
         GrantResult Grant(uint accountUid, uint itemId, int count, List<IMessage> messages);
+
+        GrantResult GrantPurchase(uint accountUid, uint itemId, int count, List<IMessage> messages)
+            => Grant(accountUid, itemId, count, messages);
 
         /// <summary>True when the account already has this outfit, outfit part, weapon skin or accessory skin (the things only owned once).</summary>
         bool OwnsAppearance(uint accountUid, uint itemId);
@@ -51,8 +59,18 @@ namespace Griffin.GameServer.Services
     {
         private const uint StaminaItemId = 101;
         private const uint CommanderExpItemId = 200;
+        // Resolve only during a grant. The progress service uses IRewardService to
+        // deliver newly reached level rewards, including furniture at some levels.
+        private ILobbyProgressService Lobby => (ILobbyProgressService)(services.GetService(typeof(ILobbyProgressService))
+            ?? throw new InvalidOperationException("Lobby progress service is missing."));
 
         public GrantResult Grant(uint accountUid, uint itemId, int count, List<IMessage> messages)
+            => Deliver(accountUid, itemId, count, messages, purchase: false);
+
+        public GrantResult GrantPurchase(uint accountUid, uint itemId, int count, List<IMessage> messages)
+            => Deliver(accountUid, itemId, count, messages, purchase: true);
+
+        private GrantResult Deliver(uint accountUid, uint itemId, int count, List<IMessage> messages, bool purchase)
         {
             RewardDrops.depth++;
             try
@@ -65,7 +83,7 @@ namespace Griffin.GameServer.Services
                     ? services.GetService(typeof(Services.Darkov.IDarkovSeasonService)) as Services.Darkov.IDarkovSeasonService
                     : null;
                 uint dkLevel = dkSeason?.CurrentLevel(accountUid) ?? 1;
-                GrantResult result = GrantCore(accountUid, itemId, count, messages);
+                GrantResult result = GrantCore(accountUid, itemId, count, messages, purchase);
                 if (result.Granted)
                 {
                     pass?.AddLevelUp(accountUid, passLevel, messages);
@@ -85,7 +103,7 @@ namespace Griffin.GameServer.Services
             }
         }
 
-        private GrantResult GrantCore(uint accountUid, uint itemId, int count, List<IMessage> messages)
+        private GrantResult GrantCore(uint accountUid, uint itemId, int count, List<IMessage> messages, bool purchase = false)
         {
             if (itemId == 0 || count <= 0)
                 return new GrantResult(false);
@@ -173,6 +191,12 @@ namespace Griffin.GameServer.Services
                     if (itemService.GetBalance(accountUid, gift) <= 0 && !ownedParts.Contains(gift))
                         GrantCore(accountUid, gift, 1, messages);
                 return new GrantResult(true, Relate: itemId);
+            }
+
+            if (itemId == ILobbyProgressService.ExpItem)
+            {
+                Lobby.AddExperience(accountUid, checked((uint)count), messages);
+                return new GrantResult(true);
             }
 
             if (itemId == StaminaItemId)
@@ -277,7 +301,33 @@ namespace Griffin.GameServer.Services
                 messages.Add(new SC_AddIndex { Type = CostumePartItemType, Id = itemId, Ts = 0 });
             }
 
-            if (data.Type == ResourceService.ResourceItemType)
+            if (data.Type is 161 or 164 or 169)
+            {
+                lock (AccountLock.For(accountUid))
+                {
+                    // Only migrated accounts have a list of prefilled copies that
+                    // have never been credited. A normal grant or an equip must
+                    // never convert one of those copies into a purchase.
+                    bool first = itemService.GetBalance(accountUid, itemId) <= 0;
+                    const string key = "lobby.uncredited-store-furniture.v1";
+                    var pending = purchase || first ? accountState.Get<HashSet<uint>>(accountUid, key) : null;
+                    bool prefilled = pending?.Contains(itemId) == true;
+                    itemService.Grant(accountUid, itemId, data.Type, count);
+                    int total = itemService.GetBalance(accountUid, itemId);
+                    if (total <= 0) return new GrantResult(false);
+                    uint xp = first || prefilled ? LobbyConstruction.FurnitureExperience(tableService, data.Type, itemId) : 0;
+                    if (xp > 0) Lobby.AddExperience(accountUid, xp, messages);
+                    if (prefilled)
+                    {
+                        var remaining = new HashSet<uint>(pending!);
+                        remaining.Remove(itemId);
+                        accountState.Set(accountUid, key, remaining);
+                    }
+                    messages.Add(new SC_UpdateItem { ItemId = itemId, ItemNum = total });
+                    return new GrantResult(true) { LobbyExperience = xp };
+                }
+            }
+            else if (data.Type == ResourceService.ResourceItemType)
                 messages.Add(resourceService.Add(accountUid, new Dictionary<uint, int> { [itemId] = count }));
             else
             {
