@@ -88,9 +88,50 @@ namespace Griffin.GameServer.Services.Darkov
 
         public static bool IsStepDone(uint step, uint progress) => progress >= GoalOf(step);
 
+        /// <summary>
+        /// Ensures quest-unlocked dolls exist permanently in <see cref="DarkovProfile.Heroes"/>:
+        /// Groza (1017) on Q1108/Q21108 claimed or step 110803/2110803 done;
+        /// Leva (1056) on Q1211/Q21211 claimed or step 121106/2121106 done;
+        /// Vepley (1015) only when Q1307 is claimed; Macchiato (1034) only when Q1404 is claimed.
+        /// </summary>
+        public static List<uint> EnsureQuestRecruitedHeroes(DarkovProfile profile)
+        {
+            var added = new List<uint>();
+
+            bool IsDone(uint qid, uint step) =>
+                profile.Quests.TryGetValue(qid, out DQuest? q) && (q.Claimed || q.Steps.GetValueOrDefault(step) >= 1);
+            bool IsClaimed(uint qid) =>
+                profile.Quests.TryGetValue(qid, out DQuest? q) && q.Claimed;
+
+            if ((IsDone(1108, 110803) || IsDone(21108, 2110803)) && !profile.Heroes.Any(h => h.HeroId == 1017))
+            {
+                DHero h = profile.EnsureHero(1017, 1010170, 3072001);
+                h.WeaponLevel = Math.Max(1u, h.WeaponLevel);
+                added.Add(1017);
+            }
+            if ((IsDone(1211, 121106) || IsDone(21211, 2121106)) && !profile.Heroes.Any(h => h.HeroId == 1056))
+            {
+                DHero h = profile.EnsureHero(1056, 1010560, 3071002);
+                h.WeaponLevel = Math.Max(4u, h.WeaponLevel);
+                added.Add(1056);
+            }
+            if (IsClaimed(1307) && !profile.Heroes.Any(h => h.HeroId == 1015))
+            {
+                profile.EnsureHero(1015);
+                added.Add(1015);
+            }
+            if (IsClaimed(1404) && !profile.Heroes.Any(h => h.HeroId == 1034))
+            {
+                profile.EnsureHero(1034);
+                added.Add(1034);
+            }
+            return added;
+        }
+
         /// <summary>Synchronizes lobby-completable quest steps (weapon star 19, talent nodes 102, facility upgrades 104, crafting 106, store buys 113, equipment repairs 116) from current profile state and returns progressed quest ids.</summary>
         public static List<uint> SyncLobbyProgress(DarkovProfile profile, int repairedCount = 0, uint craftedItem = 0, uint craftedCount = 0, uint boughtCount = 0)
         {
+            EnsureQuestRecruitedHeroes(profile);
             var progressed = new List<uint>();
             foreach ((uint qid, DQuest quest) in profile.Quests.Where(p => !p.Value.Claimed))
             {
@@ -294,6 +335,7 @@ namespace Griffin.GameServer.Services.Darkov
                     // Exclusive Weapon task chain (EsExclusiveWeaponTaskData 1001..1008): grant blueprints (3201001..3201004),
                     // activate Exclusive Weapon (1056001 试作型·银铁血狐), or unlock stream skills (105651 / 105661).
                     ApplyExclusiveWeaponRewards(quest, profile, changed, money, grantMain, drops);
+                    var newHeroes = EnsureQuestRecruitedHeroes(profile);
 
                     if (row.U(5) == 4 && !hadWeekPointsItem)
                     {
@@ -315,6 +357,8 @@ namespace Griffin.GameServer.Services.Darkov
                         packets.Add(DarkovHub.ContainerCapSync(1, profile));
                     if (profile.EffectiveStashSlots() != stashBefore)
                         packets.Add(DarkovHub.ContainerCapSync(3, profile));
+                    if (newHeroes.Count > 0)
+                        packets.Add((26001, DarkovWire.Info(profile)));
                     return (packets, true);
                 }
             }

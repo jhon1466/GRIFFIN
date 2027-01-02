@@ -367,10 +367,44 @@ namespace Griffin.GameServer.Services.Darkov
 
         private void ActivateBatch(uint id, DQuest q, uint frame, List<PbW> comps)
         {
+            bool questUpdated = false;
+            bool hasGrozaKey = Preset == 0 && Stage == 1001
+                && Profile.Bag.Concat(Profile.SafeBox).Any(i => i is not null && i.Cfg == 302255002 && i.Count > 0);
             foreach (uint tid in DarkovQuestRules.Current(id, q, Stage))
             {
                 if (!activatedTargets.Add((id, tid))) continue;
                 if (!RawTables.ById("EsQuestTargetData").TryGetValue(tid, out PbMsg? row)) continue;
+                if (Preset == 0 && Stage == 1001 && tid is 110802 or 2110802 && hasGrozaKey)
+                {
+                    q.Steps[tid] = DarkovQuests.GoalOf(tid);
+                    questUpdated = true;
+                    foreach (ulong eid in row.Nums(6))
+                        if (eid != 0) ExecuteTargetEffect(id, (uint)eid, frame, comps);
+                    ActivateBatch(id, q, frame, comps);
+                    continue;
+                }
+                if (Preset == 0 && Stage == 1001 && tid is 110806 or 2110806)
+                {
+                    DUnit? gate = units.Values.FirstOrDefault(u => !u.Enemy && u.Cfg == 10015012);
+                    if (gate is { State: 308 })
+                    {
+                        q.Steps[tid] = DarkovQuests.GoalOf(tid);
+                        questUpdated = true;
+                        ActivateBatch(id, q, frame, comps);
+                        continue;
+                    }
+                    foreach (ulong eid in row.Nums(5))
+                        if (eid != 0) ExecuteTargetEffect(id, (uint)eid, frame, comps);
+                    if (!hasGrozaKey)
+                    {
+                        uint keyTid = id == 1108 ? 110802u : 2110802u;
+                        if (RawTables.ById("EsQuestTargetData").TryGetValue(keyTid, out PbMsg? keyRow))
+                            foreach (ulong eid in keyRow.Nums(5))
+                                if (eid != 0) ExecuteTargetEffect(id, (uint)eid, frame, comps);
+                    }
+                    PrepareQuestEntities(q, tid, frame, comps);
+                    continue;
+                }
                 foreach (ulong eid in row.Nums(5))
                     if (eid != 0) ExecuteTargetEffect(id, (uint)eid, frame, comps);
                 if (DarkovQuestRules.Timer(tid))
@@ -380,6 +414,8 @@ namespace Griffin.GameServer.Services.Darkov
                 }
                 PrepareQuestEntities(q, tid, frame, comps);
             }
+            if (questUpdated)
+                comps.Add(Comp(14, new PbW().M(1, DarkovQuests.Write(id, q))));
         }
 
         private bool HasGroup(uint group) => units.Values.Any(u => u.Enemy && u.Group == group && !deadEnemies.Contains(u.Id));

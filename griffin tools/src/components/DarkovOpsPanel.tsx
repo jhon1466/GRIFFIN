@@ -1,4 +1,5 @@
 import DarkovStoryControl from './DarkovStoryControl';
+import DarkovQuestChainControl from './DarkovQuestChainControl';
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js';
 import {
   Boxes, Check, Coins, Gift, LoaderCircle, Package, PanelsTopLeft, Plus, RefreshCw, Search, Shield, Sparkles, Trash2, Wrench, Zap,
@@ -875,6 +876,10 @@ export default function DarkovOpsPanel(props: {
       <div class="darkov-panels">
         <DarkovStoryControl language={props.language} local={props.local} connected={props.connected}
           target={uid()} loadedUid={profile()?.uid}/>
+        <DarkovQuestChainControl language={props.language} connected={props.connected} busy={props.busy || working()}
+          target={uid()} loadedUid={profile()?.uid} inRaid={profile()?.inRaid}
+          request={props.request} notify={props.notify} setLastAction={props.setLastAction}
+          onApplied={() => loadProfile(true)}/>
         <section class="surface-card dv-account" aria-busy={working()}>
           <form class="dv-top-actions" onSubmit={(e) => { e.preventDefault(); void loadProfile(false); }}>
             <h3 class="card-title">
