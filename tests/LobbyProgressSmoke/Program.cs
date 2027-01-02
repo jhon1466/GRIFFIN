@@ -466,6 +466,20 @@ hide.Invoke(build, [uid, wire]);
 Check(wire.PKDLBOBNCBJ[102].PPKDIKDPBIG[10231] == 46, "restored layout after part unlock");
 Console.WriteLine("Legacy layout, multi-slot masks, unlock and restore PASS");
 
+// A veteran account keeps every room and part it has always had; a fresh one still has to clean them.
+Init(77, 0);
+FreshStartOptions.Remember(uid, false);
+db.Set<bool?>(uid, FreshStartOptions.StateKey, false);
+Check(Info().Level == 49 && new uint[] { 101, 102, 103, 104, 106, 107, 109, 110, 201, 202 }.All(Info().CPJOGIOCNMM.ContainsKey), "veteran rooms stay open");
+Check(Info().CPJOGIOCNMM[101].KICFGBGNDGF.Count == 15 && Info().CPJOGIOCNMM[104].KICFGBGNDGF.Count == 2, "veteran parts stay open");
+Check(Unlock("UnlockPart", 10231) == HNINDAOJCKP.LobbyPartAlreadyUnlocked && Stub.Bag[(uid, 202)] == 5000, "veteran is not charged again");
+wire = legacyLayout.Clone();
+hide.Invoke(build, [uid, wire]);
+Check(wire.Equals(legacyLayout), "veteran layout fully shown");
+Init(78, 5650);
+Check(!Info().CPJOGIOCNMM.ContainsKey(104) && Info().CPJOGIOCNMM[101].KICFGBGNDGF.Count == 5, "fresh account unchanged");
+Console.WriteLine("Veteran accounts keep their rooms PASS");
+
 Console.WriteLine("PASS " + count);
 
 // Serialize as the store would, so updates cannot leak through shared references.

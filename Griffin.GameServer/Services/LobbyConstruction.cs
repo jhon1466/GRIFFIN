@@ -19,6 +19,20 @@ internal sealed class LobbyConstruction(
         [103] = [], [106] = [], [109] = [], [110] = [], [201] = [], [202] = [20202],
     };
 
+    // Veteran accounts start at lobby level 49 with every level reward taken, so they gain nothing from cleaning again: the rooms and
+    // parts this server has always given them stay open. Fresh-start accounts earn them, as on the official server.
+    private static readonly Dictionary<uint, uint[]> Veteran = new()
+    {
+        [101] = [10131, 10101, 10122, 10123, 10115, 10130, 10108, 10125, 10128, 10132, 10124, 10136, 10116, 10153, 10133],
+        [102] = [10204, 10205, 10212, 10226, 10231, 10211, 10201, 10206, 10218],
+        [103] = [10304, 10302, 10301], [104] = [10401, 10402], [106] = [10601, 10602, 10603, 10607],
+        [107] = [10716, 10701, 10702, 10704, 10703], [109] = [], [110] = [], [201] = [], [202] = [20202, 20203],
+    };
+
+    internal bool IsVeteran(uint uid) => !(state.Get<bool?>(uid, FreshStartOptions.StateKey) ?? FreshStartOptions.IsFresh(uid));
+
+    private Dictionary<uint, uint[]> Open(uint uid) => IsVeteran(uid) ? Veteran : Starter;
+
     // Some column names in the generated outfit protocol refer to older builds.
     // The client item id and numeric ambience are (2,16), (2,14) and (4,34).
     internal static uint FurnitureExperience(ITableService tables, int type, uint itemId)
@@ -51,7 +65,7 @@ internal sealed class LobbyConstruction(
 
     private HashSet<uint> Rooms(uint uid, HashSet<uint> parts)
     {
-        HashSet<uint> rooms = [.. Starter.Keys, .. state.Get<List<uint>>(uid, RoomsKey) ?? []];
+        HashSet<uint> rooms = [.. Open(uid).Keys, .. state.Get<List<uint>>(uid, RoomsKey) ?? []];
         // Old installations could save a part without saving its parent room.
         foreach (var row in tables.GetTable<LobbyPartData>())
             if (parts.Contains(TableFields.U(row, 1))) rooms.Add(TableFields.U(row, 2));
@@ -64,11 +78,12 @@ internal sealed class LobbyConstruction(
     internal void HideLockedSlots(uint uid, AFHDBEJPOHJ scheme)
     {
         var parts = new HashSet<uint>(state.Get<List<uint>>(uid, PartsKey) ?? []);
+        var initial = Open(uid);
         foreach (var row in tables.GetTable<LobbyPartData>())
         {
             uint id = TableFields.U(row, 1);
             uint room = TableFields.U(row, 2);
-            if (parts.Contains(id) || (Starter.TryGetValue(room, out var open) && open.Contains(id))) continue;
+            if (parts.Contains(id) || (initial.TryGetValue(room, out var open) && open.Contains(id))) continue;
             if (!scheme.PKDLBOBNCBJ.TryGetValue(room, out var placement)) continue;
             foreach (uint slot in row.Furniture)
                 placement.PPKDIKDPBIG.Remove(slot);
@@ -88,10 +103,11 @@ internal sealed class LobbyConstruction(
             result.KAFLIJKLBKO.HKCFCDNFCAE.AddRange(state.Get<List<uint>>(uid, BedroomKey) ?? []);
             result.CFOCLIHKKJL.AddRange(current.ClaimedLevels);
             var parts = new HashSet<uint>(state.Get<List<uint>>(uid, PartsKey) ?? []);
+            var open = Open(uid);
             foreach (uint room in Rooms(uid, parts))
             {
                 var entry = new OICGGHHHFBI();
-                if (Starter.TryGetValue(room, out var initial)) entry.KICFGBGNDGF.AddRange(initial);
+                if (open.TryGetValue(room, out var initial)) entry.KICFGBGNDGF.AddRange(initial);
                 result.CPJOGIOCNMM[room] = entry;
             }
             foreach (var row in tables.GetTable<LobbyPartData>())
@@ -134,7 +150,7 @@ internal sealed class LobbyConstruction(
             if (row is null) return HNINDAOJCKP.LobbyPartLocked;
             uint room = TableFields.U(row, 2);
             HashSet<uint> parts = new(state.Get<List<uint>>(uid, PartsKey) ?? []);
-            if ((Starter.TryGetValue(room, out var defaults) && defaults.Contains(id)) || parts.Contains(id))
+            if ((Open(uid).TryGetValue(room, out var defaults) && defaults.Contains(id)) || parts.Contains(id))
                 return HNINDAOJCKP.LobbyPartAlreadyUnlocked;
             if (!Rooms(uid, parts).Contains(room) || progress.Get(uid).Level < TableFields.U(row, 5))
                 return HNINDAOJCKP.LobbyPartLocked;

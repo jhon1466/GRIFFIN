@@ -366,13 +366,20 @@ namespace Griffin.GameServer.Handlers
         public override void HandleLobbyGetSchemeV2(CS_LobbyGetSchemeV2 request, Connection connection)
         {
             // Keep saved edits. The post-tutorial layout has one selected seat.
-            connection.Send(WithStoredScheme(connection, new SC_LobbyGetSchemeV2
+            SC_LobbyGetSchemeV2 reply = new()
             {
                 CNLAIIIHBIK = new AFHDBEJPOHJ
                 {
                     PKDLBOBNCBJ = { [102] = new AGGNMOGPNDI { PPKDIKDPBIG = { [10204] = 113204 } } },
                 },
-            }));
+            };
+            // the furniture a veteran account has always started with, in the parts that stay open for it
+            if (connection.Account is not null && Construction.IsVeteran(connection.Account.Uid))
+            {
+                reply.CNLAIIIHBIK.PKDLBOBNCBJ[102].PPKDIKDPBIG[10201] = 202801;
+                reply.CNLAIIIHBIK.PKDLBOBNCBJ[102].PPKDIKDPBIG[10202] = 202802;
+            }
+            connection.Send(WithStoredScheme(connection, reply));
         }
 
         private const string SchemeKey = "lobby.scheme.v2";
